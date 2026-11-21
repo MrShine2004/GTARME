@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111d20">
+  <meta name="description" content="Свободная поездка по улицам Козьмодемьянска за рулём ВАЗ-2114.">
+  <title>Козьмодемьянск · Свободная поездка</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="city-data.js" defer></script>
+  <script src="art.js" defer></script>
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <main class="game" aria-label="Козьмодемьянск — свободная поездка">
+    <canvas id="gameCanvas" class="game-canvas" tabindex="-1" aria-label="Игровой вид на город сверху">
+      Для игры нужен браузер с поддержкой Canvas.
+    </canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <header class="game-heading">
+      <p class="game-mode"><span></span>Свободная поездка</p>
+      <h1>Козьмодемьянск</h1>
+      <p class="game-region">Республика Марий Эл <span></span> Волга</p>
+    </header>
+
+    <aside class="navigation panel" aria-label="Навигация">
+      <div class="mini-map-wrap">
+        <canvas id="miniMap" width="220" height="138" aria-label="Мини-карта города. Север вверху." aria-describedby="miniMapScale"></canvas>
+        <span id="miniMapScale" class="visually-hidden"></span>
+        <span class="map-north" aria-hidden="true"><i></i>С</span>
+      </div>
+      <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
+        <span class="map-icon" aria-hidden="true"></span>
+        Карта города
+        <kbd>M</kbd>
+      </button>
+      <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+    </aside>
+
+    <section class="driving-tools" aria-label="Управление">
+      <div class="keyboard-guide panel">
+        <div class="guide-item" role="group" aria-label="Движение">
+          <kbd>WASD</kbd><span class="guide-alternate">или</span><kbd><span aria-hidden="true">↑↓←→</span><span class="visually-hidden">стрелки</span></kbd><span class="guide-driving-label">Ехать</span>
+        </div>
+        <div class="guide-item">
+          <kbd>Пробел</kbd><span>Ручник</span>
+        </div>
+      </div>
+      <button id="resetButton" class="tool-button panel" type="button" title="Вернуть машину на старт (R)" aria-label="Вернуть машину на старт" aria-keyshortcuts="R">
+        <span class="reset-icon" aria-hidden="true"></span>
+      </button>
+      <button id="soundButton" class="tool-button panel" type="button" title="Звук двигателя" aria-label="Включить звук" aria-pressed="false">
+        <span class="sound-icon" aria-hidden="true"><i></i></span>
+      </button>
+    </section>
+
+    <section class="dashboard panel" aria-label="Приборная панель ВАЗ-2114">
+      <div class="dashboard-top">
+        <div class="current-street"><span class="location-icon" aria-hidden="true"></span><span id="districtValue">Козьмодемьянск</span></div>
+        <span class="car-name">ВАЗ-2114</span>
+      </div>
+      <div class="dashboard-middle">
+        <div class="speed-readout"><span id="speedValue">0</span><span class="speed-unit">км/ч</span></div>
+        <div class="gear-readout"><span id="gearValue" aria-label="Передача">N</span><span>Передача</span></div>
+      </div>
+      <div class="speed-scale" aria-hidden="true"><div class="speed-fill"></div></div>
+    </section>
+
+    <div class="touch-controls" aria-label="Сенсорное управление">
+      <div class="touch-group">
+        <button type="button" class="touch-button panel" data-action="left" aria-label="Влево">◀</button>
+        <button type="button" class="touch-button panel" data-action="right" aria-label="Вправо">▶</button>
+      </div>
+      <button type="button" class="touch-button touch-brake panel" data-action="brake" aria-label="Ручник">Ручник</button>
+      <div class="touch-group touch-pedals">
+        <button type="button" class="touch-button touch-reverse panel" data-action="down" aria-label="Назад">▼</button>
+        <button type="button" class="touch-button touch-gas panel" data-action="up" aria-label="Газ">▲</button>
+      </div>
+    </div>
+
+    <dialog id="mapPanel" class="map-overlay" aria-labelledby="mapHeading" hidden>
+      <div class="map-dialog panel">
+        <header class="map-dialog-header">
+          <div>
+            <h2 id="mapHeading">Карта города</h2>
+            <p>Схема улиц Козьмодемьянска</p>
+          </div>
+          <button id="closeMapButton" class="tool-button panel" type="button" aria-label="Закрыть карту" title="Закрыть карту (Esc)" aria-keyshortcuts="Escape">×</button>
+        </header>
+        <div class="overview-wrap">
+          <canvas id="overviewCanvas" width="960" height="660" aria-label="Обзорная карта Козьмодемьянска. Север вверху." aria-describedby="overviewMapScale"></canvas>
+          <span id="overviewMapScale" class="visually-hidden"></span>
+          <span class="map-north" aria-hidden="true"><i></i>С</span>
+        </div>
+        <footer class="map-dialog-footer">
+          <span class="player-key"><i></i>Ваша машина</span>
+          <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+          <kbd>Esc</kbd>
+        </footer>
+      </div>
+    </dialog>
+  </main>
+</body>
+</html>
