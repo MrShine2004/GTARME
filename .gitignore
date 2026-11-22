@@ -1,1 +1,8 @@
 /outputs/
+/checkpoints/
+node_modules/
+checkpoints/
+outputs/
+.env
+.env.*
+!.env.example

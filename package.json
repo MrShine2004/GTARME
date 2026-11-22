@@ -1,0 +1,12 @@
+{
+  "name": "mari-el-drive-multiplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Марий Эл — браузерная игра с мультиплеером",
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "scripts": {
+    "start": "node serve-lan.cjs"
+  }
+}

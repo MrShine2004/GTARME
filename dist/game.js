@@ -1,11 +1,12 @@
 (() => {
   'use strict';
 
-  const city = window.CityData;
+  const district = window.DistrictData;
   const art = window.CityArt;
   const byId = (id) => document.getElementById(id);
   const canvas = byId('gameCanvas');
-  const view = canvas.getContext('2d', { alpha: false });
+  const view = canvas.getContext('2d', { alpha: true });
+  view.imageSmoothingQuality = 'high';
   const miniMap = byId('miniMap');
   const overview = byId('overviewCanvas');
   const mapPanel = byId('mapPanel');
@@ -16,31 +17,56 @@
   const speedDial = speedValue.closest('.dashboard');
   const gearValue = byId('gearValue');
   const locationValue = byId('districtValue');
-  const width = city.width;
-  const height = city.height;
-  const water = city.water || [];
-  const parks = city.parks || [];
-  const landmarks = city.landmarks || [];
-  const metersPerUnit = city.metersPerUnit || 1;
+  const width = district.width;
+  const height = district.height;
+  const landmarks = district.landmarks || [];
+  const settlements = district.settlements || [];
+  const advanced = new URLSearchParams(window.location.search).get('version') === 'advanced';
+  const bundledYandexApiKey = '60e508c7-6120-451a-9fd7-30255130d9f2';
+  const metersPerUnit = district.metersPerUnit || 1;
   const tau = Math.PI * 2;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const distance = (x, y, otherX, otherY) => Math.hypot(x - otherX, y - otherY);
   const isNamed = (road) => typeof road.name === 'string' && road.name.trim();
-  const roads = city.roads.map((road) => ({ ...road, width: road.width || (isNamed(road) ? 7 : 4.5) }));
+  const roads = district.roads.map((road) => ({
+    ...road,
+    width: road.width || (isNamed(road) ? 7 : 4.5),
+    paving: pavement(road),
+  }));
+
+  function pavement(road) {
+    const surface = road.surface || '';
+    if (/gravel|fine_gravel|compacted|pebblestone/.test(surface)) return 'gravel';
+    if (/ground|dirt|earth|grass|mud|sand|unpaved/.test(surface)) return 'dirt';
+    if (/sett|paving_stones|cobblestone|concrete/.test(surface)) return 'stone';
+    return !surface && road.kind === 'track' ? 'dirt' : 'asphalt';
+  }
 
   const tileSize = 128;
   const tileColumns = Math.ceil(width / tileSize);
   const tileRows = Math.ceil(height / tileSize);
-  const tiles = Array.from({ length: tileColumns * tileRows }, () => ({ segments: [], buildings: [], trees: [], props: [] }));
-  const tileAt = (x, y) => tiles[clamp(Math.floor(y / tileSize), 0, tileRows - 1) * tileColumns + clamp(Math.floor(x / tileSize), 0, tileColumns - 1)];
+  const tiles = new Map();
+  const emptyTile = { segments: [], buildings: [], props: [] };
+  const tileKey = (x, y) => y * tileColumns + x;
+  const columnAt = (x) => clamp(Math.floor(x / tileSize), 0, tileColumns - 1);
+  const rowAt = (y) => clamp(Math.floor(y / tileSize), 0, tileRows - 1);
+  const tileAt = (x, y) => tiles.get(tileKey(columnAt(x), rowAt(y))) || emptyTile;
 
-  function useTiles(x, y, endX, endY, visit) {
-    const minY = clamp(Math.floor(y / tileSize), 0, tileRows - 1);
-    const maxY = clamp(Math.floor(endY / tileSize), 0, tileRows - 1);
-    const minX = clamp(Math.floor(x / tileSize), 0, tileColumns - 1);
-    const maxX = clamp(Math.floor(endX / tileSize), 0, tileColumns - 1);
+  function useTiles(x, y, endX, endY, visit, create = true) {
+    const minY = rowAt(y);
+    const maxY = rowAt(endY);
+    const minX = columnAt(x);
+    const maxX = columnAt(endX);
     for (let row = minY; row <= maxY; row++) {
-      for (let col = minX; col <= maxX; col++) visit(tiles[row * tileColumns + col]);
+      for (let col = minX; col <= maxX; col++) {
+        const key = tileKey(col, row);
+        let tile = tiles.get(key);
+        if (!tile && create) {
+          tile = { segments: [], buildings: [], props: [] };
+          tiles.set(key, tile);
+        }
+        if (tile) visit(tile);
+      }
     }
   }
 
@@ -69,8 +95,12 @@
     return inside;
   }
 
+  function segmentPosition(x, y, segment) {
+    return clamp(((x - segment.x) * segment.dx + (y - segment.y) * segment.dy) / (segment.length * segment.length), 0, 1);
+  }
+
   function segmentDistance(x, y, segment) {
-    const along = clamp(((x - segment.x) * segment.dx + (y - segment.y) * segment.dy) / (segment.length * segment.length), 0, 1);
+    const along = segmentPosition(x, y, segment);
     return distance(x, y, segment.x + along * segment.dx, segment.y + along * segment.dy);
   }
 
@@ -95,6 +125,18 @@
     return nearest;
   }
 
+  function roadUnder(x, y) {
+    let best = Infinity;
+    let road = null;
+    for (const segment of tileAt(x, y).segments) {
+      const clearance = segmentDistance(x, y, segment) - segment.road.width / 2;
+      if (clearance > 0 || clearance >= best) continue;
+      best = clearance;
+      road = segment.road;
+    }
+    return road;
+  }
+
   let seed = 382017;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -114,18 +156,6 @@
     ctx.fill();
   }
 
-  const mapRoads = new Map();
-  for (const road of roads) {
-    if (!mapRoads.has(road.width)) mapRoads.set(road.width, new Path2D());
-    const lines = mapRoads.get(road.width);
-    lines.moveTo(road.points[0][0], road.points[0][1]);
-    for (const point of road.points.slice(1)) lines.lineTo(point[0], point[1]);
-  }
-
-  function dry(x, y) {
-    return !water.some((polygon) => pointInPolygon(x, y, polygon));
-  }
-
   function boundsOf(points) {
     let left = Infinity;
     let top = Infinity;
@@ -140,6 +170,102 @@
     return { left, top, right, bottom };
   }
 
+  const landCellSize = 1536;
+  const landColumns = Math.ceil(width / landCellSize) + 2;
+  const landIndex = new Map();
+  const landLayers = ['fields', 'forests', 'parks', 'streams', 'water', 'boundary', 'districtBoundary'];
+  const land = Object.fromEntries(landLayers.map((layer) => [layer, []]));
+
+  function useLandCells(left, top, right, bottom, visit) {
+    const maxY = Math.floor(bottom / landCellSize);
+    const maxX = Math.floor(right / landCellSize);
+    for (let y = Math.floor(top / landCellSize); y <= maxY; y++) {
+      for (let x = Math.floor(left / landCellSize); x <= maxX; x++) visit(y * landColumns + x);
+    }
+  }
+
+  function riverEdges(ring) {
+    if (ring.length < 110) return null;
+    const rows = new Map();
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      let [ax, ay] = ring[i];
+      let [bx, by] = ring[j];
+      if (ay === by) continue;
+      if (ay > by) {
+        [ax, bx] = [bx, ax];
+        [ay, by] = [by, ay];
+      }
+      const edge = { ax, ay, by, slope: (bx - ax) / (by - ay) };
+      for (let row = Math.floor(ay / tileSize); row <= Math.floor(by / tileSize); row++) {
+        if (!rows.has(row)) rows.set(row, []);
+        rows.get(row).push(edge);
+      }
+    }
+    return rows;
+  }
+
+  function geometryRings(geometry) {
+    if (Array.isArray(geometry)) return typeof geometry[0]?.[0] === 'number' ? [geometry] : geometry;
+    return geometry.rings || (geometry.points ? [geometry.points, ...(geometry.holes || [])] : []);
+  }
+
+  for (const layer of landLayers) {
+    for (const geometry of district[layer] || []) {
+      const rings = geometryRings(geometry).filter((ring) => ring.length >= (layer === 'streams' ? 2 : 3));
+      if (!rings.length) continue;
+      const bounds = boundsOf(rings[0]);
+      const feature = { rings, bounds, layer, kind: geometry.kind, width: Number(geometry.width) || 1.1 };
+      if (layer === 'water') feature.edges = rings.map(riverEdges);
+      land[layer].push(feature);
+      if (layer === 'boundary' || layer === 'districtBoundary') continue;
+      useLandCells(bounds.left - 5, bounds.top - 5, bounds.right + 5, bounds.bottom + 5, (key) => {
+        if (!landIndex.has(key)) landIndex.set(key, []);
+        landIndex.get(key).push(feature);
+      });
+    }
+  }
+
+  function drawPath(feature) {
+    if (feature.path) return feature.path;
+    const result = new Path2D();
+    for (const ring of feature.rings) path(result, ring, feature.layer !== 'streams');
+    feature.path = result;
+    return result;
+  }
+
+  function landIn(left, top, right, bottom) {
+    const result = new Set();
+    useLandCells(left, top, right, bottom, (key) => {
+      for (const feature of landIndex.get(key) || []) {
+        const b = feature.bounds;
+        if (b.right + 5 >= left && b.left - 5 <= right && b.bottom + 5 >= top && b.top - 5 <= bottom) result.add(feature);
+      }
+    });
+    return result;
+  }
+
+  function containsLand(feature, x, y) {
+    const { left, top, right, bottom } = feature.bounds;
+    if (x < left || x > right || y < top || y > bottom) return false;
+    let inside = false;
+    for (let i = 0; i < feature.rings.length; i++) {
+      const rows = feature.edges?.[i];
+      if (!rows) {
+        if (pointInPolygon(x, y, feature.rings[i])) inside = !inside;
+        continue;
+      }
+      for (const edge of rows.get(Math.floor(y / tileSize)) || []) {
+        if (y >= edge.ay && y < edge.by && x < edge.ax + (y - edge.ay) * edge.slope) inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function dry(x, y) {
+    const key = Math.floor(y / landCellSize) * landColumns + Math.floor(x / landCellSize);
+    return !(landIndex.get(key) || []).some((feature) => feature.layer === 'water' && containsLand(feature, x, y));
+  }
+
   function indexBuilding(building) {
     const { x, y, width, height, points } = building;
     const radius = Math.hypot(width, height) / 2;
@@ -149,7 +275,7 @@
   }
 
   function populate() {
-    for (const entry of city.buildings || []) {
+    for (const entry of district.buildings || []) {
       if (!entry.points) {
         indexBuilding(entry);
         continue;
@@ -161,73 +287,300 @@
         y: (top + bottom) / 2,
         width: right - left,
         height: bottom - top,
+        heightMeters: entry.height,
         variant: Math.floor(random() * 8),
       });
     }
 
-    for (let row = 0; row < tileRows; row++) {
-      for (let column = 0; column < tileColumns; column++) {
-        const originX = column * tileSize;
-        const originY = row * tileSize;
-        const tile = tiles[row * tileColumns + column];
-        if (!tile.segments.length && !tile.buildings.length) continue;
-        for (let i = 0; i < 27; i++) {
-          const x = originX + random() * tileSize;
-          const y = originY + random() * tileSize;
-          const size = 1.45 + random() * 3.35;
-          if (x > width || y > height || !dry(x, y) || roadClearance(x, y) < size + 0.8) continue;
-          if (tile.buildings.some((building) => distance(x, y, building.x, building.y) < building.radius + size + 0.6)) continue;
-          const grove = Math.sin(x * 0.027 + Math.cos(y * 0.034)) * Math.cos(y * 0.032);
-          const park = parks.some((polygon) => pointInPolygon(x, y, polygon));
-          if (random() > (park ? 0.86 : 0.3 + Math.max(0, grove) * 0.46)) continue;
-          const tree = { x, y, size, variant: Math.floor(random() * 8) };
-          useTiles(x - size - 3, y - size - 3, x + size + 3, y + size + 3, (neighbor) => neighbor.trees.push(tree));
-        }
-      }
-    }
-
     for (const segment of segments) {
-      if (segment.road.width < 6.5 || segment.length < 19 || random() > 0.14) continue;
+      if (segment.road.width < 6.5 || segment.road.paving !== 'asphalt' || segment.length < 19 || random() > 0.095) continue;
       const angle = Math.atan2(segment.dy, segment.dx);
       const along = 0.28 + random() * 0.43;
-      const offset = (segment.road.width / 2 - 1.04) * (random() < 0.5 ? -1 : 1);
+      const offset = (segment.road.width / 2 + 1.15) * (random() < 0.5 ? -1 : 1);
       const x = segment.x + segment.dx * along - Math.sin(angle) * offset;
       const y = segment.y + segment.dy * along + Math.cos(angle) * offset;
-      if (distance(x, y, city.spawn.x, city.spawn.y) < 24 || !dry(x, y)) continue;
-      const otherRoad = tileAt(x, y).segments.some((candidate) => candidate.road !== segment.road && segmentDistance(x, y, candidate) < candidate.road.width / 2 + 3);
+      if (distance(x, y, district.spawn.x, district.spawn.y) < 24 || !dry(x, y)) continue;
+      const tile = tileAt(x, y);
+      if (tile.buildings.length < 3 || hitsBuilding(x, y)) continue;
+      const otherRoad = tile.segments.some((candidate) => candidate.road !== segment.road && segmentDistance(x, y, candidate) < candidate.road.width / 2 + 3);
       if (otherRoad) continue;
       const prop = { x, y, angle, color: ['#a9a092', '#65818b', '#8b6e64', '#959982'][Math.floor(random() * 4)] };
-      useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => tile.props.push(prop));
+      useTiles(x - 3, y - 3, x + 3, y + 3, (neighbor) => neighbor.props.push(prop));
     }
   }
 
-  function paintWater(ctx, x, y) {
-    for (const polygon of water) {
-      ctx.beginPath();
-      path(ctx, polygon, true);
-      ctx.save();
-      ctx.clip();
-      ctx.fillStyle = '#315a65';
-      ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
-      ctx.strokeStyle = '#80a2984a';
-      ctx.lineWidth = 4.4;
-      ctx.stroke();
-      ctx.strokeStyle = '#acbda878';
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-      for (let i = 0; i < 35; i++) {
-        const startX = x + random() * (tileSize - 16);
-        const startY = y + random() * (tileSize - 2) + 1;
-        const length = 2 + random() * 13;
-        ctx.strokeStyle = i % 4 === 0 ? '#dce9df38' : '#b0d4cb28';
-        ctx.lineWidth = i % 4 === 0 ? 0.32 : 0.2;
-        ctx.beginPath();
-        ctx.moveTo(startX, startY);
-        ctx.quadraticCurveTo(startX + length * 0.45, startY + 0.6, startX + length, startY - 0.75);
-        ctx.stroke();
-      }
-      ctx.restore();
+  const vegetation = new Map();
+
+  function worldCoverClassAt(x, y) {
+    const data = terrain?.landCover;
+    if (!data || !terrain?.west || !terrain?.east || !terrain?.north || !terrain?.south) return null;
+    const districtBounds = district.geoBounds;
+    const longitude = districtBounds.west + x / width * (districtBounds.east - districtBounds.west);
+    const latitude = districtBounds.north - y / height * (districtBounds.north - districtBounds.south);
+    if (longitude < terrain.west || longitude > terrain.east || latitude < terrain.south || latitude > terrain.north) return null;
+    const column = clamp(Math.floor((longitude - terrain.west) / (terrain.east - terrain.west) * data.columns), 0, data.columns - 1);
+    const row = clamp(Math.floor((terrain.north - latitude) / (terrain.north - terrain.south) * data.rows), 0, data.rows - 1);
+    return data.classes[row * data.columns + column];
+  }
+
+  function treesForTile(column, row) {
+    const index = tileKey(column, row);
+    if (vegetation.has(index)) return vegetation.get(index);
+    const x = column * tileSize;
+    const y = row * tileSize;
+    const tile = tiles.get(index) || emptyTile;
+    const cover = [...landIn(x, y, x + tileSize, y + tileSize)];
+    const woods = cover.filter((feature) => feature.layer === 'parks' || feature.layer === 'forests');
+    const fields = cover.filter((feature) => feature.layer === 'fields');
+    const water = cover.filter((feature) => feature.layer === 'water');
+    const attempts = woods.length ? 140 : 32;
+    const trees = [];
+    const oldSeed = seed;
+    seed = (527861 + Math.imul(index, 6679303)) >>> 0;
+    for (let i = 0; i < attempts; i++) {
+      const treeX = x + random() * tileSize;
+      const treeY = y + random() * tileSize;
+      const size = 1.35 + random() * 3.55;
+      if (treeX >= width || treeY >= height) continue;
+      const wooded = woods.some((feature) => containsLand(feature, treeX, treeY));
+      const coverClass = worldCoverClassAt(treeX, treeY);
+      if (!wooded && coverClass !== 10) continue;
+      if (fields.some((feature) => containsLand(feature, treeX, treeY))) continue;
+      if (water.some((feature) => containsLand(feature, treeX, treeY))) continue;
+      if (roadClearance(treeX, treeY) < size + 0.75) continue;
+      if (tile.buildings.some((building) => distance(treeX, treeY, building.x, building.y) < building.radius + size + 0.6)) continue;
+      trees.push({ x: treeX, y: treeY, size, variant: Math.floor(random() * 8) });
     }
+    seed = oldSeed;
+    vegetation.set(index, trees);
+    if (vegetation.size > 420) vegetation.delete(vegetation.keys().next().value);
+    return trees;
+  }
+
+  const worldColors = {
+    fields: '#76754e',
+    forests: '#354f3e',
+    parks: '#465b44',
+    streams: '#396677',
+    water: '#315a65',
+  };
+
+  function terrainHash(x, y, seed) {
+    let value = Math.imul(x ^ seed, 0x45d9f3b);
+    value = Math.imul(value ^ y, 0x45d9f3b);
+    value ^= value >>> 16;
+    return (value >>> 0) / 4294967295;
+  }
+
+  function valueNoise(x, y, cells, seed) {
+    const gridX = x / 256 * cells;
+    const gridY = y / 256 * cells;
+    const left = Math.floor(gridX);
+    const top = Math.floor(gridY);
+    const smoothX = (gridX - left) ** 2 * (3 - 2 * (gridX - left));
+    const smoothY = (gridY - top) ** 2 * (3 - 2 * (gridY - top));
+    const a = terrainHash(left % cells, top % cells, seed);
+    const b = terrainHash((left + 1) % cells, top % cells, seed);
+    const c = terrainHash(left % cells, (top + 1) % cells, seed);
+    const d = terrainHash((left + 1) % cells, (top + 1) % cells, seed);
+    const upper = a + (b - a) * smoothX;
+    const lower = c + (d - c) * smoothX;
+    return upper + (lower - upper) * smoothY;
+  }
+
+  function createTerrainPattern(colors, seed) {
+    const size = 256;
+    const texture = document.createElement('canvas');
+    texture.width = size;
+    texture.height = size;
+    const context = texture.getContext('2d');
+    const pixels = context.createImageData(size, size);
+    const shades = colors.map((color) => [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16)));
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const broad = valueNoise(x, y, 4, seed) * 0.42;
+        const medium = valueNoise(x, y, 16, seed + 13) * 0.28;
+        const small = valueNoise(x, y, 64, seed + 29) * 0.20;
+        const grain = valueNoise(x, y, 256, seed + 47) * 0.10;
+        const value = broad + medium + small + grain;
+        const shade = value < 0.5 ? 0 : 1;
+        const amount = Math.min(0.58, Math.abs(value - 0.5) * 2.05);
+        const offset = (y * size + x) * 4;
+        for (let channel = 0; channel < 3; channel++) {
+          const from = shades[1][channel];
+          const to = shades[shade === 0 ? 0 : 2][channel];
+          pixels.data[offset + channel] = Math.round(from + (to - from) * amount);
+        }
+        pixels.data[offset + 3] = 255;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    return context.createPattern(texture, 'repeat');
+  }
+
+  const terrainPatterns = {
+    ground: createTerrainPattern(['#465640', '#52644d', '#687655'], 191),
+    fields: createTerrainPattern(['#625d3d', '#76754e', '#92865b'], 307),
+    forests: createTerrainPattern(['#2c4236', '#354f3e', '#4a674a'], 491),
+    parks: createTerrainPattern(['#3a523b', '#465b44', '#647a52'], 733),
+    water: createTerrainPattern(['#294653', '#315a65', '#467483'], 907),
+    asphalt: createTerrainPattern(['#444b49', '#5c625e', '#74756d'], 1123),
+    gravel: createTerrainPattern(['#6c5e4e', '#897a63', '#a08a69'], 1297),
+    dirt: createTerrainPattern(['#64553c', '#857353', '#a18a5e'], 1451),
+    stone: createTerrainPattern(['#50524e', '#70716b', '#898982'], 1601),
+  };
+
+  function geographicLayer(image, source) {
+    const bounds = source.west !== undefined ? source : district.geoBounds;
+    const horizontal = width / (bounds.east - bounds.west);
+    const vertical = height / (bounds.north - bounds.south);
+    return {
+      image,
+      left: (source.west - bounds.west) * horizontal,
+      top: (bounds.north - source.north) * vertical,
+      width: (source.east - source.west) * horizontal,
+      height: (source.north - source.south) * vertical,
+    };
+  }
+
+  function buildRelief() {
+    const elevation = window.ElevationData;
+    const bounds = district.geoBounds;
+    if (!elevation || !bounds) return null;
+    const { columns, rows, heights } = elevation;
+    const image = document.createElement('canvas');
+    image.width = columns;
+    image.height = rows;
+    const context = image.getContext('2d');
+    const pixels = context.createImageData(columns, rows);
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < columns; col++) {
+        const i = row * columns + col;
+        const east = heights[row * columns + Math.min(col + 1, columns - 1)];
+        const west = heights[row * columns + Math.max(col - 1, 0)];
+        const north = heights[Math.max(row - 1, 0) * columns + col];
+        const south = heights[Math.min(row + 1, rows - 1) * columns + col];
+        const light = clamp((west - east + (north - south) * 0.7) * 2.2 + (heights[i] - 80) * 0.17, -49, 47);
+        pixels.data[i * 4] = light > 0 ? 231 : 13;
+        pixels.data[i * 4 + 1] = light > 0 ? 210 : 36;
+        pixels.data[i * 4 + 2] = light > 0 ? 151 : 37;
+        pixels.data[i * 4 + 3] = Math.abs(light);
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    return geographicLayer(image, elevation);
+  }
+
+  const relief = buildRelief();
+  const terrain = advanced ? window.AdvancedData : null;
+  const coverageColors = {
+    10: [43, 75, 49, 138], 20: [76, 91, 50, 110], 30: [106, 115, 63, 107],
+    40: [131, 119, 67, 130], 50: [129, 120, 107, 78], 60: [146, 124, 89, 103],
+    80: [45, 83, 100, 95], 90: [65, 100, 71, 97],
+  };
+  let satellite = null;
+  let satelliteEnabled = true;
+
+  function buildLandCover() {
+    if (!terrain?.landCover) return null;
+    const { columns, rows, classes } = terrain.landCover;
+    const image = document.createElement('canvas');
+    image.width = columns;
+    image.height = rows;
+    const context = image.getContext('2d');
+    const pixels = context.createImageData(columns, rows);
+    for (let i = 0; i < classes.length; i++) {
+      const rgba = coverageColors[classes[i]];
+      if (rgba) pixels.data.set(rgba, i * 4);
+    }
+    context.putImageData(pixels, 0, 0);
+    return geographicLayer(image, terrain);
+  }
+
+  const landCover = buildLandCover();
+
+  function paintRaster(ctx, layer, left, top, right, bottom) {
+    if (!layer) return;
+    const x = Math.max(left, layer.left);
+    const y = Math.max(top, layer.top);
+    const spanX = Math.min(right, layer.left + layer.width) - x;
+    const spanY = Math.min(bottom, layer.top + layer.height) - y;
+    if (spanX <= 0 || spanY <= 0) return;
+    const factorX = (layer.image.naturalWidth || layer.image.width) / layer.width;
+    const factorY = (layer.image.naturalHeight || layer.image.height) / layer.height;
+    ctx.drawImage(layer.image, (x - layer.left) * factorX, (y - layer.top) * factorY,
+      spanX * factorX, spanY * factorY, x, y, spanX, spanY);
+  }
+
+  function paintRelief(ctx, left, top, right, bottom) {
+    paintRaster(ctx, relief, left, top, right, bottom);
+  }
+
+  function paintSatellite(ctx, left, top, right, bottom, opacity) {
+    if (!satellite || !satelliteEnabled) return;
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.filter = 'brightness(1.1) contrast(1.12) saturate(1.08)';
+    paintRaster(ctx, satellite, left, top, right, bottom);
+    ctx.restore();
+  }
+
+  function paintLand(ctx, x, y) {
+    const features = [...landIn(x, y, x + tileSize, y + tileSize)];
+    for (const layer of landLayers) {
+      if (layer === 'boundary') continue;
+      if (layer === 'streams') {
+        paintSatellite(ctx, x, y, x + tileSize, y + tileSize, 0.55);
+        paintRelief(ctx, x, y, x + tileSize, y + tileSize);
+      }
+      ctx.fillStyle = terrainPatterns[layer] || worldColors[layer];
+      for (const feature of features) {
+        if (feature.layer !== layer) continue;
+        const geometry = drawPath(feature);
+        if (layer === 'streams') {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = worldColors.streams;
+          ctx.lineWidth = feature.width;
+          ctx.stroke(geometry);
+          continue;
+        }
+        ctx.fill(geometry, 'evenodd');
+        if (layer === 'fields') {
+          ctx.save();
+          ctx.clip(geometry, 'evenodd');
+          ctx.strokeStyle = '#d1bb8033';
+          ctx.lineWidth = 0.24;
+          ctx.beginPath();
+          for (let line = Math.floor((y - x - tileSize) / 5) * 5; line <= y - x + tileSize; line += 5) {
+            ctx.moveTo(x, x + line);
+            ctx.lineTo(x + tileSize, x + tileSize + line);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (layer === 'water') {
+          ctx.strokeStyle = '#a8c0aa49';
+          ctx.lineWidth = 0.85;
+          ctx.stroke(geometry);
+        }
+      }
+    }
+    if (!features.some((feature) => feature.layer === 'water')) return;
+    ctx.save();
+    const waves = new Path2D();
+    for (let i = 0; i < 40; i++) {
+      const startX = x + random() * (tileSize - 16);
+      const startY = y + random() * (tileSize - 2) + 1;
+      const length = 2 + random() * 13;
+      if (dry(startX, startY) || dry(startX + length, startY - 0.6)) continue;
+      waves.moveTo(startX, startY);
+      waves.quadraticCurveTo(startX + length * 0.45, startY + 0.6, startX + length, startY - 0.6);
+    }
+    ctx.strokeStyle = '#dce9df42';
+    ctx.lineWidth = 0.27;
+    ctx.stroke(waves);
+    ctx.restore();
   }
 
   function paintParkedCar(ctx, prop) {
@@ -253,27 +606,55 @@
       return;
     }
     ctx.save();
-    ctx.translate(1.3, 2.5);
+    const levels = clamp(Number(building.levels) || Number(building.heightMeters) / 3 || (building.kind === 'apartments' ? 4 : 1), 1, 10);
+    ctx.translate(0.85 + levels * 0.48, 1.7 + levels * 0.67);
     shape(ctx, points, '#26382b6d');
     ctx.restore();
     ctx.beginPath();
     path(ctx, points, true);
-    ctx.fillStyle = roofs[variant % roofs.length];
+    const mappedColor = advanced && /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
+    ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
     ctx.fill();
     ctx.strokeStyle = '#2d372d77';
     ctx.lineWidth = 0.36;
     ctx.stroke();
+    if (advanced && building.roof === 'flat') return;
     ctx.save();
     ctx.clip();
     ctx.fillStyle = '#221e2133';
-    if (width >= height) {
-      ctx.fillRect(x - width / 2, y, width, height / 2);
-      ctx.fillStyle = '#eadac158';
-      ctx.fillRect(x - width / 2, y - 0.2, width, 0.4);
+    let longest = 0;
+    let direction = 0;
+    for (let i = 1; i < points.length; i++) {
+      const dx = points[i][0] - points[i - 1][0];
+      const dy = points[i][1] - points[i - 1][1];
+      const edgeLength = dx * dx + dy * dy;
+      if (edgeLength <= longest) continue;
+      longest = edgeLength;
+      direction = Math.atan2(dy, dx);
+    }
+    const roofSpan = width + height;
+    ctx.translate(x, y);
+    ctx.rotate(direction);
+    ctx.fillRect(-roofSpan / 2, 0, roofSpan, roofSpan / 2);
+    ctx.fillStyle = '#eadac158';
+    ctx.fillRect(-roofSpan / 2, -0.16, roofSpan, 0.32);
+    ctx.restore();
+  }
+
+  function paintBuildingFootprint(ctx, building) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(214, 194, 160, .36)';
+    ctx.strokeStyle = 'rgba(34, 44, 39, .9)';
+    ctx.lineWidth = 0.42;
+    if (building.points) {
+      path(ctx, building.points, true);
+      ctx.fill();
+      ctx.stroke();
     } else {
-      ctx.fillRect(x, y - height / 2, width / 2, height);
-      ctx.fillStyle = '#eadac158';
-      ctx.fillRect(x - 0.2, y - height / 2, 0.4, height);
+      ctx.translate(building.x, building.y);
+      ctx.rotate(building.angle || 0);
+      ctx.fillRect(-building.width / 2, -building.height / 2, building.width, building.height);
+      ctx.strokeRect(-building.width / 2, -building.height / 2, building.width, building.height);
     }
     ctx.restore();
   }
@@ -281,14 +662,16 @@
   function paintRoadTile(ctx, tile) {
     const groups = new Map();
     for (const segment of tile.segments) {
-      if (!groups.has(segment.road.width)) groups.set(segment.road.width, new Path2D());
-      const lines = groups.get(segment.road.width);
+      const { width, paving } = segment.road;
+      const key = `${width}:${paving}`;
+      if (!groups.has(key)) groups.set(key, { width, paving, lines: new Path2D() });
+      const { lines } = groups.get(key);
       lines.moveTo(segment.x, segment.y);
       lines.lineTo(segment.endX, segment.endY);
     }
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const [roadWidth, lines] of groups) {
+    for (const { width: roadWidth, lines } of groups.values()) {
       ctx.strokeStyle = '#333f35';
       ctx.lineWidth = roadWidth + 1.8;
       ctx.stroke(lines);
@@ -296,9 +679,10 @@
       ctx.lineWidth = roadWidth + 1.05;
       ctx.stroke(lines);
     }
-    const narrowFirst = [...groups.entries()].sort((a, b) => a[0] - b[0]);
-    for (const [roadWidth, lines] of narrowFirst) {
-      ctx.strokeStyle = roadWidth >= 8 ? '#6c7066' : roadWidth >= 5 ? '#626860' : '#777766';
+    const narrowFirst = [...groups.values()].sort((a, b) => a.width - b.width);
+    const textures = { asphalt: terrainPatterns.asphalt, gravel: terrainPatterns.gravel, dirt: terrainPatterns.dirt, stone: terrainPatterns.stone };
+    for (const { width: roadWidth, paving, lines } of narrowFirst) {
+      ctx.strokeStyle = textures[paving] || textures.asphalt;
       ctx.lineWidth = roadWidth;
       ctx.stroke(lines);
     }
@@ -306,70 +690,131 @@
     ctx.setLineDash([1.8, 2.05]);
     ctx.strokeStyle = '#ddd6b184';
     ctx.lineWidth = 0.2;
-    for (const [roadWidth, lines] of narrowFirst) {
-      if (roadWidth >= 8.5) ctx.stroke(lines);
+    for (const { width: roadWidth, paving, lines } of narrowFirst) {
+      if (roadWidth >= 8.5 && paving === 'asphalt') ctx.stroke(lines);
     }
     ctx.setLineDash([]);
   }
 
   const sceneCache = new Map();
-  const tileResolution = 3;
+  const satelliteSceneCache = new Map();
+  const tileResolution = 5;
+  const satelliteOverlays = {
+    roads: readPreference('hm-drive-overlay-roads') !== 'off',
+    buildings: readPreference('hm-drive-overlay-buildings') !== 'off',
+    trees: readPreference('hm-drive-overlay-trees') !== 'off',
+    parkedCars: readPreference('hm-drive-overlay-cars') !== 'off',
+  };
 
-  function makeSceneTile(column, row) {
-    const index = row * tileColumns + column;
-    const content = tiles[index];
+  function makeSceneTile(column, row, satelliteOverlay = false) {
+    const index = tileKey(column, row);
+    const content = tiles.get(index) || emptyTile;
     const scene = document.createElement('canvas');
     scene.width = tileSize * tileResolution;
     scene.height = tileSize * tileResolution;
-    const ctx = scene.getContext('2d', { alpha: false });
+    // The overlay draws only game objects; transparent pixels must reveal map tiles.
+    const ctx = scene.getContext('2d', { alpha: true });
+    ctx.imageSmoothingQuality = 'high';
     const x = column * tileSize;
     const y = row * tileSize;
     ctx.setTransform(tileResolution, 0, 0, tileResolution, -x * tileResolution, -y * tileResolution);
-    ctx.fillStyle = '#52644d';
-    ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
-    for (const park of parks) shape(ctx, park, '#465b44');
-    const oldSeed = seed;
-    seed = 170581 + index * 12227;
-    for (let i = 0; i < 650; i++) {
-      const speckX = x + random() * tileSize;
-      const speckY = y + random() * tileSize;
-      ctx.fillStyle = ['#bbaa7a27', '#3142363c', '#a4ab802e'][i % 3];
-      ctx.fillRect(speckX, speckY, 0.18 + random() * 0.82, 0.18 + random() * 0.57);
+    if (!satelliteOverlay) {
+      ctx.fillStyle = terrainPatterns.ground;
+      ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
+      paintRaster(ctx, landCover, x, y, x + tileSize, y + tileSize);
+      const oldSeed = seed;
+      seed = 170581 + index * 12227;
+      paintLand(ctx, x, y);
+      for (let i = 0; i < 260; i++) {
+        const speckX = x + random() * tileSize;
+        const speckY = y + random() * tileSize;
+        ctx.fillStyle = ['#bbaa7a20', '#31423630', '#a4ab8022'][i % 3];
+        ctx.fillRect(speckX, speckY, 0.25 + random() * 1.15, 0.2 + random() * 0.8);
+      }
+      seed = oldSeed;
     }
-    paintWater(ctx, x, y);
-    seed = oldSeed;
-    paintRoadTile(ctx, content);
-    for (const prop of content.props) paintParkedCar(ctx, prop);
-    for (const building of content.buildings) paintBuilding(ctx, building);
-    for (const tree of content.trees) art.drawTree(ctx, tree.x, tree.y, tree.size, tree.variant);
+    if (!satelliteOverlay || satelliteOverlays.roads) paintRoadTile(ctx, content);
+    if (!satelliteOverlay || satelliteOverlays.parkedCars) {
+      for (const prop of content.props) paintParkedCar(ctx, prop);
+    }
+    if (!satelliteOverlay || satelliteOverlays.buildings) {
+      for (const building of content.buildings) {
+        if (satelliteOverlay) paintBuildingFootprint(ctx, building);
+        else paintBuilding(ctx, building);
+      }
+    }
+    const nearby = [];
+    if (!satelliteOverlay || satelliteOverlays.trees) {
+      for (let treeRow = Math.max(0, row - 1); treeRow <= Math.min(tileRows - 1, row + 1); treeRow++) {
+        for (let treeColumn = Math.max(0, column - 1); treeColumn <= Math.min(tileColumns - 1, column + 1); treeColumn++) {
+          for (const tree of treesForTile(treeColumn, treeRow)) {
+            if (tree.x + tree.size + 3 >= x && tree.x - tree.size <= x + tileSize && tree.y + tree.size + 3 >= y && tree.y - tree.size <= y + tileSize) nearby.push(tree);
+          }
+        }
+      }
+    }
+    if (satelliteOverlay) ctx.globalAlpha = 0.76;
+    for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(ctx, tree.x, tree.y, tree.size, tree.variant);
+    if (satelliteOverlay) ctx.globalAlpha = 1;
     return scene;
   }
 
-  function sceneTile(column, row) {
-    const key = row * tileColumns + column;
-    const cached = sceneCache.get(key);
+  function sceneTile(column, row, satelliteOverlay = false) {
+    const key = tileKey(column, row);
+    const cache = satelliteOverlay ? satelliteSceneCache : sceneCache;
+    const cached = cache.get(key);
     if (cached) {
-      sceneCache.delete(key);
-      sceneCache.set(key, cached);
+      cache.delete(key);
+      cache.set(key, cached);
       return cached;
     }
-    const scene = makeSceneTile(column, row);
-    sceneCache.set(key, scene);
-    if (sceneCache.size > 84) sceneCache.delete(sceneCache.keys().next().value);
+    const scene = makeSceneTile(column, row, satelliteOverlay);
+    cache.set(key, scene);
+    const cacheLimit = Math.max(16, Math.floor(15_000_000 / (tileSize * tileResolution) ** 2));
+    if (cache.size > cacheLimit) cache.delete(cache.keys().next().value);
     return scene;
   }
 
   populate();
 
   const car = { x: 0, y: 0, angle: 0, speed: 0, drift: 0 };
+  const pedestrian = { x: 0, y: 0, angle: 0 };
+  let playerMode = 'car';
+  let playerHealth = 3;
+  let playerScore = 0;
+  let deathTimer = 0;
+  let shotCooldown = 0;
+  let shotCounter = 0;
+  const pendingShots = [];
+  const visibleShots = [];
+  const seenShots = new Set();
+  const carModels = {
+    vaz: { name: 'ВАЗ-2114', speed: 1, acceleration: 1, handling: 1 },
+    sport: { name: 'Спорткупе', speed: 1.28, acceleration: 1.25, handling: 1.1 },
+    suv: { name: 'Внедорожник', speed: 0.94, acceleration: 0.96, handling: 0.94 },
+    taxi: { name: 'Такси', speed: 0.98, acceleration: 1.04, handling: 1.04 },
+  };
+  let selectedCar = 'vaz';
+  let nitroCharge = 100;
+  let nitroActive = false;
   const camera = { x: 0, y: 0, zoom: 6, mode: 1 };
+  let yandexMap = null;
+  let yandexApiLoading = false;
+  let yandexWorldActive = false;
+  let yandexCameraTimer = 0;
+  let lastYandexCamera = null;
   const keys = new Set();
   const touch = new Map();
+  let aimPointer = null;
   const particles = [];
   const skidMarks = [];
+  const multiplayerPlayers = new Map();
+  let multiplayerId = '';
+  let multiplayerTimer = 0;
   const codeActions = {
     KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
     KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'brake',
+    ShiftLeft: 'nitro', ShiftRight: 'nitro',
   };
   function action(name) {
     for (const key of keys) if (codeActions[key] === name) return true;
@@ -386,13 +831,46 @@
   let ratio = 1;
   let audio = null;
   let muted = true;
+  let selectedStart = district.spawn;
+  let crossing = null;
+  const ferryRoutes = [];
+  const traffic = window.RoadTraffic.create(segments, lineworkIn, (x, y) => dry(x, y) && !hitsBuilding(x, y));
+  const settingsButton = byId('settingsButton');
+  const settingsPanel = byId('settingsPanel');
+  const closeSettingsButton = byId('closeSettingsButton');
+  const colorInput = byId('carColor');
+  const carModelInput = byId('carModel');
+  const densityInput = byId('trafficDensity');
+  const densityValue = byId('trafficDensityValue');
+  const ferryPrompt = byId('ferryPrompt');
+  const ferryButton = byId('ferryButton');
+  const ferryStatus = byId('ferryStatus');
+  const activityHint = byId('activityHint');
+  let settingsOpen = false;
+  let ferryNearby = null;
+  let carColor = '#25282b';
+  let activityNotice = '';
+  let activityNoticeUntil = 0;
+  const nitroFill = byId('nitroFill');
+  const nitroPercent = byId('nitroPercent');
+  const nitroReadout = document.querySelector('.nitro-readout');
 
-  function reset() {
-    Object.assign(car, city.spawn, { speed: 0, drift: 0 });
+  function reset(position = selectedStart) {
+    Object.assign(car, position, { speed: 0, drift: 0 });
+    playerMode = 'car';
+    Object.assign(pedestrian, position);
     camera.x = car.x;
     camera.y = car.y;
     particles.length = 0;
     skidMarks.length = 0;
+    lastMap = 0;
+    crossing = null;
+    traffic.reset();
+  }
+
+  function showActivityNotice(message) {
+    activityNotice = message;
+    activityNoticeUntil = performance.now() + 1800;
   }
 
   function hitsBuilding(x, y) {
@@ -419,7 +897,107 @@
       const sine = Math.sin(prop.angle);
       if (Math.abs(dx * cosine + dy * sine) < 2.08 && Math.abs(dy * cosine - dx * sine) < 0.86) return true;
     }
-    return tileAt(x, y).trees.some((tree) => tree.size > 3.5 && distance(x, y, tree.x, tree.y) < 0.45);
+    return treesForTile(columnAt(x), rowAt(y)).some((tree) => tree.size > 3.5 && distance(x, y, tree.x, tree.y) < 0.46);
+  }
+
+  function pedestrianBlocked(x, y) {
+    return !dry(x, y) || hitsBuilding(x, y) || hitsProps(x, y);
+  }
+
+  function toggleVehicleMode() {
+    if (!advanced || playerHealth <= 0) return;
+    if (playerMode === 'car') {
+      if (crossing) return;
+      car.speed = 0;
+      const sideX = -Math.sin(car.angle) * 3.1;
+      const sideY = Math.cos(car.angle) * 3.1;
+      const candidates = [1, -1].map((side) => ({ x: car.x + sideX * side, y: car.y + sideY * side }));
+      const exit = candidates.find((point) => !pedestrianBlocked(point.x, point.y)) || candidates[0];
+      Object.assign(pedestrian, exit, { angle: car.angle });
+      playerMode = 'foot';
+      showActivityNotice('Вы вышли из машины.');
+      return;
+    }
+    if (distance(pedestrian.x, pedestrian.y, car.x, car.y) > 7) {
+      showActivityNotice('Подойдите ближе к своей машине, чтобы сесть.');
+      return;
+    }
+    playerMode = 'car';
+    pedestrian.x = car.x;
+    pedestrian.y = car.y;
+    showActivityNotice('Вы сели в машину.');
+  }
+
+  function fireWeapon(angle = pedestrian.angle) {
+    if (playerMode !== 'foot' || playerHealth <= 0 || shotCooldown > 0) return;
+    const shot = {
+      id: `${multiplayerId || 'local'}-${++shotCounter}`,
+      x: pedestrian.x + Math.cos(angle) * 0.65,
+      y: pedestrian.y + Math.sin(angle) * 0.65,
+      angle,
+    };
+    const obstruction = shotBlockDistance(shot.x, shot.y, angle, 28);
+    shot.length = Math.min(28, obstruction ?? 28);
+    shotCooldown = 0.34;
+    pedestrian.angle = angle;
+    pendingShots.push(shot);
+    visibleShots.push({ ...shot, color: carColor, life: 0.16 });
+    seenShots.add(shot.id);
+    if (pendingShots.length > 12) pendingShots.shift();
+    if (seenShots.size > 500) seenShots.clear();
+  }
+
+  function shotBlockDistance(x, y, angle, range) {
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    for (let along = 0.12; along <= range; along += 0.12) {
+      if (pedestrianBlocked(x + cosine * along, y + sine * along)) return along;
+    }
+    return null;
+  }
+
+  function worldPointAtScreen(clientX, clientY) {
+    const bounds = canvas.getBoundingClientRect();
+    const screenCenterY = viewportHeight * (viewportWidth < 580 ? 0.49 : 0.53);
+    return {
+      x: camera.x + (clientX - bounds.left - viewportWidth / 2) / camera.zoom,
+      y: camera.y + (clientY - bounds.top - screenCenterY) / camera.zoom,
+    };
+  }
+
+  function aimPedestrianAt(clientX, clientY) {
+    const target = worldPointAtScreen(clientX, clientY);
+    const dx = target.x - pedestrian.x;
+    const dy = target.y - pedestrian.y;
+    if (Math.hypot(dx, dy) > 0.05) pedestrian.angle = Math.atan2(dy, dx);
+  }
+
+  function updatePedestrian(dt) {
+    shotCooldown = Math.max(0, shotCooldown - dt);
+    nitroActive = false;
+    if (playerHealth <= 0) {
+      deathTimer -= dt;
+      if (deathTimer <= 0) {
+        playerMode = 'car';
+        playerHealth = 3;
+        Object.assign(pedestrian, { x: car.x, y: car.y, angle: car.angle });
+      }
+      return;
+    }
+    if (aimPointer) aimPedestrianAt(aimPointer.x, aimPointer.y);
+    let moveX = Number(action('right')) - Number(action('left'));
+    let moveY = Number(action('down')) - Number(action('up'));
+    const moveLength = Math.hypot(moveX, moveY);
+    if (moveLength > 0) {
+      moveX /= moveLength;
+      moveY /= moveLength;
+      const speed = action('nitro') ? 7.2 : 4.25;
+      const stepX = moveX * speed * dt;
+      const stepY = moveY * speed * dt;
+      if (!pedestrianBlocked(pedestrian.x + stepX, pedestrian.y)) pedestrian.x += stepX;
+      if (!pedestrianBlocked(pedestrian.x, pedestrian.y + stepY)) pedestrian.y += stepY;
+    }
+    if (action('fire')) fireWeapon();
   }
 
   function blocked(x, y, angle) {
@@ -430,7 +1008,7 @@
       for (const side of [-0.78, 0.78]) {
         const sampleX = x + cosine * length - sine * side;
         const sampleY = y + sine * length + cosine * side;
-        if ((!dry(sampleX, sampleY) && roadClearance(sampleX, sampleY) > -0.18) || hitsBuilding(sampleX, sampleY) || hitsProps(sampleX, sampleY)) return true;
+        if ((!dry(sampleX, sampleY) && roadClearance(sampleX, sampleY) > -0.18) || hitsBuilding(sampleX, sampleY) || hitsProps(sampleX, sampleY) || traffic.blocked(sampleX, sampleY, car)) return true;
       }
     }
     return false;
@@ -446,21 +1024,26 @@
     const reverse = action('down');
     const brake = action('brake');
     const turn = Number(action('right')) - Number(action('left'));
-    const paved = roadClearance(car.x, car.y) < 0;
-    const topSpeed = paved ? 37.5 : 13.5;
+    const road = roadUnder(car.x, car.y);
+    const model = carModels[selectedCar] || carModels.vaz;
+    const paved = road?.paving === 'asphalt' || road?.paving === 'stone';
+    let topSpeed = (paved ? 37.5 : road?.paving === 'gravel' ? 24 : road ? 19 : 13.5) * model.speed;
+    nitroActive = action('nitro') && nitroCharge > 0 && forward && !crossing;
+    nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
+    if (nitroActive) topSpeed *= 1.42;
     const previousSpeed = car.speed;
 
     if (brake) car.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - 12 * dt);
-    else if (forward) car.speed += (car.speed < -0.5 ? 9 : (paved ? 6.2 : 3.9) * (1 - Math.max(0, car.speed) / 53)) * dt;
+    else if (forward) car.speed += (car.speed < -0.5 ? 9 : (paved ? 6.2 : road ? 4.65 : 3.9) * model.acceleration * (1 - Math.max(0, car.speed) / (topSpeed + 15)) + (nitroActive ? 11 : 0)) * dt;
     else if (reverse) car.speed -= (car.speed > 0.5 ? 10 : 3.6) * dt;
-    else car.speed *= Math.max(0, 1 - (paved ? 0.52 : 1.2) * dt);
+    else car.speed *= Math.max(0, 1 - (paved ? 0.52 : road ? 0.81 : 1.2) * dt);
     if (car.speed > topSpeed) car.speed = Math.max(topSpeed, car.speed - (paved ? 5 : 9) * dt);
     car.speed = Math.max(car.speed, -8.2);
     if (!forward && !reverse && Math.abs(car.speed) < 0.08) car.speed = 0;
 
     const direction = Math.sign(car.speed);
     const absSpeed = Math.abs(car.speed);
-    const turning = Math.min(absSpeed / 4.5, 1.55) / (1 + 0.0034 * absSpeed * absSpeed) * (brake ? 1.55 : 1);
+    const turning = Math.min(absSpeed / 4.5, 1.55) / (1 + 0.0034 * absSpeed * absSpeed) * model.handling * (brake ? 1.55 : 1);
     const angle = car.angle + turn * turning * direction * dt;
     car.drift += (turn * Math.min(absSpeed / 29, 1) * (brake ? 5.4 : 1.2) - car.drift) * Math.min(1, dt * 6.5);
     const dx = (Math.cos(angle) * car.speed + Math.sin(angle) * car.drift) * dt;
@@ -506,10 +1089,11 @@
     const baseZoom = clamp(center / 130, 5, 8.15);
     const zoom = baseZoom * [0.66, 1, 1.38][camera.mode];
     const motion = 1 - Math.exp(-dt * 5);
-    const forward = clamp(car.speed * 0.68, -8, 26);
+    const focus = playerMode === 'foot' ? pedestrian : car;
+    const forward = playerMode === 'car' ? clamp(car.speed * 0.68, -8, 26) : 0;
     camera.zoom += (zoom - camera.zoom) * motion;
-    camera.x += (car.x + Math.cos(car.angle) * forward - camera.x) * motion;
-    camera.y += (car.y + Math.sin(car.angle) * forward - camera.y) * motion;
+    camera.x += (focus.x + Math.cos(focus.angle) * forward - camera.x) * motion;
+    camera.y += (focus.y + Math.sin(focus.angle) * forward - camera.y) * motion;
     const zoomRatio = camera.zoom * ratio;
     const centerX = canvas.width / 2;
     const centerY = canvas.height * (viewportWidth < 580 ? 0.49 : 0.53);
@@ -517,19 +1101,35 @@
     const top = camera.y - centerY / zoomRatio;
     const endX = left + canvas.width / zoomRatio;
     const endY = top + canvas.height / zoomRatio;
+    updateYandexCamera(dt, centerY);
     view.setTransform(1, 0, 0, 1, 0, 0);
-    view.fillStyle = '#35483d';
-    view.fillRect(0, 0, canvas.width, canvas.height);
-    view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-    const minColumn = clamp(Math.floor(left / tileSize), 0, tileColumns - 1);
-    const maxColumn = clamp(Math.floor(endX / tileSize), 0, tileColumns - 1);
-    const minRow = clamp(Math.floor(top / tileSize), 0, tileRows - 1);
-    const maxRow = clamp(Math.floor(endY / tileSize), 0, tileRows - 1);
-    for (let row = minRow; row <= maxRow; row++) {
-      for (let column = minColumn; column <= maxColumn; column++) {
-        view.drawImage(sceneTile(column, row), column * tileSize, row * tileSize, tileSize, tileSize);
+    view.clearRect(0, 0, canvas.width, canvas.height);
+    if (!yandexWorldActive) {
+      view.fillStyle = '#35483d';
+      view.fillRect(0, 0, canvas.width, canvas.height);
+      view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
+      const minColumn = clamp(Math.floor(left / tileSize), 0, tileColumns - 1);
+      const maxColumn = clamp(Math.floor(endX / tileSize), 0, tileColumns - 1);
+      const minRow = clamp(Math.floor(top / tileSize), 0, tileRows - 1);
+      const maxRow = clamp(Math.floor(endY / tileSize), 0, tileRows - 1);
+      for (let row = minRow; row <= maxRow; row++) {
+        for (let column = minColumn; column <= maxColumn; column++) {
+          view.drawImage(sceneTile(column, row), column * tileSize, row * tileSize, tileSize, tileSize);
+        }
+      }
+    } else {
+      view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
+      const minColumn = clamp(Math.floor(left / tileSize), 0, tileColumns - 1);
+      const maxColumn = clamp(Math.floor(endX / tileSize), 0, tileColumns - 1);
+      const minRow = clamp(Math.floor(top / tileSize), 0, tileRows - 1);
+      const maxRow = clamp(Math.floor(endY / tileSize), 0, tileRows - 1);
+      for (let row = minRow; row <= maxRow; row++) {
+        for (let column = minColumn; column <= maxColumn; column++) {
+          view.drawImage(sceneTile(column, row, true), column * tileSize, row * tileSize, tileSize, tileSize);
+        }
       }
     }
+    view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
     view.strokeStyle = '#292f28a3';
     view.lineWidth = 0.19;
     view.beginPath();
@@ -553,12 +1153,93 @@
       view.arc(particle.x, particle.y, particle.radius, 0, tau);
       view.fill();
     }
+    for (let index = visibleShots.length - 1; index >= 0; index--) {
+      const shot = visibleShots[index];
+      shot.life -= dt;
+      if (shot.life <= 0) {
+        visibleShots.splice(index, 1);
+        continue;
+      }
+      view.beginPath();
+      view.moveTo(shot.x, shot.y);
+      const shotLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
+      view.lineTo(shot.x + Math.cos(shot.angle) * shotLength, shot.y + Math.sin(shot.angle) * shotLength);
+      view.lineWidth = 0.28;
+      view.strokeStyle = `rgba(255,211,118,${Math.min(1, shot.life * 8)})`;
+      view.stroke();
+    }
+    for (const vehicle of traffic.vehicles) {
+      if (vehicle.x < left - 5 || vehicle.x > endX + 5 || vehicle.y < top - 5 || vehicle.y > endY + 5) continue;
+      paintVehicle(vehicle, { color: vehicle.color });
+    }
+    for (const player of multiplayerPlayers.values()) {
+      const blend = 1 - Math.exp(-dt * 24);
+      player.drawX = Number.isFinite(player.drawX) ? player.drawX + (player.x - player.drawX) * blend : player.x;
+      player.drawY = Number.isFinite(player.drawY) ? player.drawY + (player.y - player.drawY) * blend : player.y;
+      const angleDelta = Math.atan2(Math.sin(player.angle - (player.drawAngle ?? player.angle)), Math.cos(player.angle - (player.drawAngle ?? player.angle)));
+      player.drawAngle = (player.drawAngle ?? player.angle) + angleDelta * blend;
+      if (player.drawX < left - 5 || player.drawX > endX + 5 || player.drawY < top - 5 || player.drawY > endY + 5) continue;
+      if (player.health === 0) continue;
+      if (player.mode === 'foot') {
+        if (Number.isFinite(player.carX) && Number.isFinite(player.carY)) paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.color, model: player.model });
+        paintPedestrian({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, player.color);
+      }
+      else paintVehicle({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, { color: player.color, model: player.model });
+    }
+    if (crossing) paintFerry();
+    if (playerMode === 'foot') paintVehicle(car, { color: carColor, model: selectedCar });
+    if (playerHealth > 0) {
+      if (playerMode === 'foot') paintPedestrian(pedestrian, carColor);
+      else paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
+    }
+  }
+
+  function paintVehicle(vehicle, options) {
     view.save();
-    view.translate(car.x, car.y);
-    view.rotate(car.angle);
+    view.translate(vehicle.x, vehicle.y);
+    view.rotate(vehicle.angle);
     view.scale(4.12 / 30.9, 1.65 / 14.4);
-    art.drawCar(view, 0, 0, 0, { braking: action('brake') || (action('down') && car.speed > 0.55), headlights: true });
+    art.drawCar(view, 0, 0, 0, options);
     view.restore();
+  }
+
+  function paintPedestrian(person, color) {
+    view.save();
+    view.translate(person.x, person.y);
+    view.rotate(person.angle);
+    view.fillStyle = '#071116aa';
+    view.beginPath();
+    view.ellipse(-0.08, 0.18, 0.46, 0.34, 0, 0, tau);
+    view.fill();
+    view.strokeStyle = '#171d21';
+    view.lineWidth = 0.25;
+    view.lineCap = 'round';
+    view.beginPath();
+    view.moveTo(0.12, -0.13);
+    view.lineTo(0.93, -0.13);
+    view.stroke();
+    view.fillStyle = '#29353b';
+    view.beginPath();
+    view.ellipse(-0.12, 0.04, 0.33, 0.25, 0, 0, tau);
+    view.fill();
+    view.fillStyle = color;
+    view.beginPath();
+    view.arc(0.04, -0.23, 0.19, 0, tau);
+    view.fill();
+    view.fillStyle = '#f2d7b4';
+    view.beginPath();
+    view.arc(0.23, 0, 0.13, 0, tau);
+    view.fill();
+    view.fillStyle = '#f6cf77';
+    view.fillRect(0.7, -0.18, 0.4, 0.1);
+    view.restore();
+    const health = person === pedestrian ? playerHealth : person.health;
+    if (Number.isFinite(health)) {
+      view.fillStyle = '#17201dcc';
+      view.fillRect(person.x - 0.62, person.y - 0.9, 1.24, 0.16);
+      view.fillStyle = health > 1 ? '#8ee0a2' : '#f2bb6d';
+      view.fillRect(person.x - 0.58, person.y - 0.86, Math.max(0, health) * 0.37, 0.08);
+    }
   }
 
   function sizeMap(target) {
@@ -574,12 +1255,68 @@
     return { mapWidth, mapHeight };
   }
 
+  const destinationSelect = byId('destinationSelect');
+  const ferryDestinations = byId('ferryDestinations');
+  const travelButton = byId('travelButton');
+  const travelStatus = byId('travelStatus');
+  const mapZoomIn = byId('mapZoomIn');
+  const mapZoomOut = byId('mapZoomOut');
+  const mapFit = byId('mapFit');
+  const spawnButton = byId('spawnButton');
+  const spawnStatus = byId('spawnStatus');
+  const overviewView = { x: width / 2, y: height / 2, zoom: 1 };
+  const destinations = settlements.filter((place) => place.name && Number.isFinite(place.x) && Number.isFinite(place.y))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  const placesOnMap = [...destinations].sort((a, b) => placePriority(a) - placePriority(b));
+  const drawnPlaces = [];
+  const overviewRoadColors = ['#556762', '#8c907b', '#c4ae88'];
+  const districtRoads = overviewRoadColors.map(() => new Path2D());
+  let queuedMapDraw = false;
+  let mapDrag = null;
+  let selectedSpawn = null;
+
+  function placePriority(place) {
+    if (place.kind === 'city' || place.kind === 'town') return 0;
+    if (place.kind === 'village') return 1;
+    return 2;
+  }
+
+  function roadPriority(road) {
+    if (/motorway|trunk|primary|secondary/.test(road.kind || '') || road.width >= 8.5) return 2;
+    if (/tertiary|residential|unclassified|living_street/.test(road.kind || '') || road.width >= 6) return 1;
+    return 0;
+  }
+
+  for (const road of roads) {
+    if (road.points.length >= 2) path(districtRoads[roadPriority(road)], road.points);
+  }
+
+  function addDestinationOption(parent, place, index) {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = place.name;
+    parent.append(option);
+  }
+
+  destinations.forEach((place, index) => addDestinationOption(destinationSelect, place, index));
+
+  function pickedPlace() {
+    return destinationSelect.value === '' ? null : destinations[Number(destinationSelect.value)];
+  }
+
+  function choosePlace(place) {
+    destinationSelect.value = place ? String(destinations.indexOf(place)) : '';
+    travelButton.disabled = !place;
+    travelStatus.textContent = '';
+  }
+
   function paintScale(ctx, scale, mapWidth, mapHeight, full) {
-    const available = Math.min(mapWidth * 0.46, 106);
-    const distances = [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
-    const meters = distances.findLast((distance) => distance * scale / metersPerUnit <= available) || 10;
+    const available = Math.min(mapWidth * 0.46, 110);
+    const distances = [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000];
+    const meters = distances.findLast((length) => length * scale / metersPerUnit <= available) || 10;
     const lineWidth = meters * scale / metersPerUnit;
-    const label = meters >= 1000 ? `${meters / 1000} км` : `${meters} м`;
+    const kilometers = String(meters / 1000).replace('.', ',');
+    const label = meters >= 1000 ? `${kilometers} км` : `${meters} м`;
     const x = full ? 15 : 7;
     const y = mapHeight - (full ? 14 : 8);
     ctx.font = '500 11px system-ui, sans-serif';
@@ -603,63 +1340,191 @@
     if (description.textContent !== descriptionText) description.textContent = descriptionText;
   }
 
+  function mapTransform(mapWidth, mapHeight, full) {
+    const fitScale = Math.min((mapWidth - 24) / width, (mapHeight - 24) / height);
+    const scale = full ? fitScale * overviewView.zoom : Math.min(mapWidth, mapHeight) / 285;
+    const x = full ? overviewView.x : car.x;
+    const y = full ? overviewView.y : car.y;
+    return { scale, left: mapWidth / 2 - x * scale, top: mapHeight / 2 - y * scale };
+  }
+
+  function mapExtents(transform, mapWidth, mapHeight) {
+    const { scale, left, top } = transform;
+    return {
+      left: -left / scale,
+      top: -top / scale,
+      right: (mapWidth - left) / scale,
+      bottom: (mapHeight - top) / scale,
+    };
+  }
+
+  function lineworkIn(box) {
+    const chosen = new Set();
+    useTiles(box.left, box.top, box.right, box.bottom, (tile) => {
+      for (const segment of tile.segments) chosen.add(segment);
+    }, false);
+    return chosen;
+  }
+
+  function paintMapGround(ctx, box, scale, districtView) {
+    ctx.fillStyle = '#273733';
+    ctx.fillRect(0, 0, width, height);
+    paintRelief(ctx, box.left, box.top, box.right, box.bottom);
+    paintRaster(ctx, landCover, box.left, box.top, box.right, box.bottom);
+    const features = districtView ? null : [...landIn(box.left, box.top, box.right, box.bottom)];
+    const styles = { fields: '#4c4f35', forests: '#304839', parks: '#36523d', water: '#285361' };
+    const layers = districtView ? ['forests', 'water'] : ['fields', 'forests', 'parks', 'water'];
+    for (const layer of layers) {
+      if (layer === 'water') paintSatellite(ctx, box.left, box.top, box.right, box.bottom, 0.71);
+      ctx.fillStyle = styles[layer];
+      const geometries = features ? features.filter((feature) => feature.layer === layer) : land[layer];
+      for (const feature of geometries) {
+        const b = feature.bounds;
+        if (districtView && (b.right - b.left) * scale < 0.75 && (b.bottom - b.top) * scale < 0.75) continue;
+        ctx.fill(drawPath(feature), 'evenodd');
+      }
+    }
+    if (features) {
+      ctx.strokeStyle = '#3c6570';
+      for (const feature of features) {
+        if (feature.layer !== 'streams') continue;
+        ctx.lineWidth = Math.max(feature.width, 0.6 / scale);
+        ctx.stroke(drawPath(feature));
+      }
+    }
+  }
+
+  function paintMapRoads(ctx, box, scale, districtView) {
+    const routes = districtView ? districtRoads : overviewRoadColors.map(() => new Path2D());
+    if (!districtView) {
+      for (const segment of lineworkIn(box)) {
+        const lines = routes[roadPriority(segment.road)];
+        lines.moveTo(segment.x, segment.y);
+        lines.lineTo(segment.endX, segment.endY);
+      }
+    }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    routes.forEach((lines, index) => {
+      if (districtView && index === 0 && scale < 0.022) return;
+      ctx.strokeStyle = overviewRoadColors[index];
+      const minimum = [0.65, 0.8, 1.05][index];
+      const typical = [2.1, 3.5, 5.2][index];
+      ctx.lineWidth = Math.max(minimum / scale, typical);
+      ctx.stroke(lines);
+    });
+  }
+
+  function paintBoundary(ctx, scale) {
+    ctx.lineWidth = 1 / scale;
+    ctx.setLineDash([6 / scale, 4 / scale]);
+    ctx.strokeStyle = '#d0cba091';
+    for (const region of land.boundary) ctx.stroke(drawPath(region));
+    ctx.lineWidth = 0.65 / scale;
+    ctx.setLineDash([3 / scale, 4 / scale]);
+    ctx.strokeStyle = '#aab2a982';
+    for (const region of land.districtBoundary) ctx.stroke(drawPath(region));
+    ctx.setLineDash([]);
+  }
+
+  function paintFerryRoutes(ctx, scale) {
+    ctx.strokeStyle = '#9dd2daaa';
+    ctx.fillStyle = '#b5dfe4';
+    ctx.lineWidth = 1.15 / scale;
+    ctx.setLineDash([4 / scale, 4 / scale]);
+    for (const route of ferryRoutes) ctx.stroke(route.line);
+    ctx.setLineDash([]);
+    if (scale < 0.024) return;
+    for (const route of ferryRoutes) {
+      for (const landing of route.landings) {
+        ctx.beginPath();
+        ctx.arc(landing.x, landing.y, 3.2 / scale, 0, tau);
+        ctx.fill();
+      }
+    }
+  }
+
+  function paintPlaceLabels(ctx, transform, mapWidth, mapHeight) {
+    const { left, top, scale } = transform;
+    const selected = pickedPlace();
+    const used = [];
+    drawnPlaces.length = 0;
+    ctx.font = '500 12px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    const ordered = selected ? [selected, ...placesOnMap.filter((place) => place !== selected)] : placesOnMap;
+    const showLandmarks = scale > 0.15;
+    const places = showLandmarks ? [...ordered, ...landmarks] : ordered;
+    for (const place of places) {
+      const x = left + place.x * scale;
+      const y = top + place.y * scale;
+      if (x < 8 || x > mapWidth - 8 || y < 9 || y > mapHeight - 11) continue;
+      const rank = placePriority(place);
+      const important = place === selected || rank === 0;
+      if (!important && scale < 0.014 && rank === 2 && !place.population) continue;
+      const labelWidth = ctx.measureText(place.name).width;
+      const labelX = x + 7 + labelWidth < mapWidth - 9 ? x + 7 : x - labelWidth - 7;
+      const labelY = y - (scale > 0.04 ? 7 : 3);
+      const collides = used.some((item) => labelX < item.end + 4 && labelX + labelWidth > item.start - 4 && Math.abs(labelY - item.y) < 14);
+      const label = !collides && (important || scale > 0.016 || rank < 2);
+      if (!label && used.length > 12 && scale < 0.014 && rank > 0) continue;
+      ctx.fillStyle = place === selected ? '#ffc08e' : important ? '#eaceaa' : '#a9b3a0';
+      ctx.beginPath();
+      ctx.arc(x, y, important ? 3.2 : 2.1, 0, tau);
+      ctx.fill();
+      if (placesOnMap.includes(place)) drawnPlaces.push({ place, x, y, labelX, labelY, labelWidth: label ? labelWidth : 0 });
+      if (!label) continue;
+      used.push({ start: labelX, end: labelX + labelWidth, y: labelY });
+      ctx.lineWidth = 3.3;
+      ctx.strokeStyle = '#152522';
+      ctx.strokeText(place.name, labelX, labelY);
+      ctx.fillStyle = '#f0e6ce';
+      ctx.fillText(place.name, labelX, labelY);
+    }
+  }
+
   function paintMap(target, full) {
     const { mapWidth, mapHeight } = sizeMap(target);
     const ctx = target.getContext('2d');
-    const scale = full ? Math.min((mapWidth - 24) / width, (mapHeight - 28) / height) : Math.min(mapWidth, mapHeight) / 285;
+    const transform = mapTransform(mapWidth, mapHeight, full);
+    const { scale, left, top } = transform;
     if (scale <= 0) return;
-    const centerX = full ? width / 2 : car.x;
-    const centerY = full ? height / 2 : car.y;
-    const left = mapWidth / 2 - centerX * scale;
-    const top = mapHeight / 2 - centerY * scale;
+    const box = mapExtents(transform, mapWidth, mapHeight);
+    const districtView = full && overviewView.zoom <= 4.1;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.fillStyle = '#15242a';
     ctx.fillRect(0, 0, mapWidth, mapHeight);
     ctx.translate(left, top);
     ctx.scale(scale, scale);
-    ctx.fillStyle = '#253735';
-    ctx.fillRect(0, 0, width, height);
-    for (const polygon of parks) shape(ctx, polygon, '#2d4440');
-    for (const polygon of water) shape(ctx, polygon, '#234d5c');
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    for (const [roadWidth, lines] of mapRoads) {
-      ctx.strokeStyle = roadWidth < 5 ? '#586a65' : roadWidth < 8 ? '#8f9280' : '#c4ad8c';
-      ctx.lineWidth = Math.max(roadWidth * (full ? 1.28 : 0.52), (full ? 0.66 : 0.85) / scale);
-      ctx.stroke(lines);
-    }
-
-    if (full) {
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      const occupied = [];
-      ctx.font = '500 12px system-ui, sans-serif';
-      ctx.textBaseline = 'middle';
-      for (const landmark of landmarks) {
-        const x = left + landmark.x * scale;
-        const y = top + landmark.y * scale;
-        ctx.fillStyle = '#e4b17d';
-        ctx.beginPath();
-        ctx.arc(x, y, 2.7, 0, tau);
-        ctx.fill();
-        const labelWidth = ctx.measureText(landmark.name).width;
-        const labelX = x + 7 + labelWidth < mapWidth - 4 ? x + 7 : x - 7 - labelWidth;
-        const labelY = y < 16 ? y + 14 : y - 7;
-        if (mapWidth < 480 || occupied.some((item) => labelX < item.end + 4 && labelX + labelWidth > item.start - 4 && Math.abs(labelY - item.y) < 13)) continue;
-        occupied.push({ start: labelX, end: labelX + labelWidth, y: labelY });
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = '#172927';
-        ctx.strokeText(landmark.name, labelX, labelY);
-        ctx.fillStyle = '#e9e0ca';
-        ctx.fillText(landmark.name, labelX, labelY);
-      }
-    }
+    paintMapGround(ctx, box, scale, districtView);
+    paintMapRoads(ctx, box, scale, districtView);
+    paintFerryRoutes(ctx, scale);
+    if (full) paintBoundary(ctx, scale);
 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (full) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
-    const markerX = left + car.x * scale;
-    const markerY = top + car.y * scale;
+    if (full && selectedSpawn) {
+      const x = left + selectedSpawn.x * scale;
+      const y = top + selectedSpawn.y * scale;
+      ctx.fillStyle = '#f2bd7860';
+      ctx.strokeStyle = '#ffcb8e';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.arc(x, y, 7.5, 0, tau);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 11, y);
+      ctx.lineTo(x + 11, y);
+      ctx.moveTo(x, y - 11);
+      ctx.lineTo(x, y + 11);
+      ctx.stroke();
+    }
+    const markerActor = playerMode === 'foot' ? pedestrian : car;
+    const markerX = left + markerActor.x * scale;
+    const markerY = top + markerActor.y * scale;
     ctx.translate(markerX, markerY);
-    ctx.rotate(car.angle);
+    ctx.rotate(markerActor.angle);
     ctx.beginPath();
     ctx.arc(0, 0, 11, 0, tau);
     ctx.fillStyle = '#e9a66a37';
@@ -675,10 +1540,330 @@
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fill();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    let playerNumber = 0;
+    for (const player of multiplayerPlayers.values()) {
+      const x = left + player.x * scale;
+      const y = top + player.y * scale;
+      if (x < -12 || x > mapWidth + 12 || y < -12 || y > mapHeight + 12) continue;
+      playerNumber++;
+      paintPlayerMapMarker(ctx, x, y, player.angle, player.color, full ? 5.2 : 4.2);
+      if (full) {
+        const label = `Игрок ${playerNumber}`;
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#152522';
+        ctx.strokeText(label, x + 8, y - 7);
+        ctx.fillStyle = '#fff0dc';
+        ctx.fillText(label, x + 8, y - 7);
+      }
+    }
+  }
+
+  function paintPlayerMapMarker(ctx, x, y, angle, color, radius) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 2.2, 0, tau);
+    ctx.fillStyle = `${color}55`;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(radius + 1.5, 0);
+    ctx.lineTo(-radius * 0.8, -radius * 0.76);
+    ctx.lineTo(-radius * 0.4, 0);
+    ctx.lineTo(-radius * 0.8, radius * 0.76);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#152522';
+    ctx.lineWidth = 1.5;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function redrawOverview() {
+    if (queuedMapDraw || !mapOpen) return;
+    queuedMapDraw = true;
+    requestAnimationFrame(() => {
+      queuedMapDraw = false;
+      if (mapOpen) paintMap(overview, true);
+    });
+  }
+
+  function panMap(x, y) {
+    overviewView.x = clamp(x, 0, width);
+    overviewView.y = clamp(y, 0, height);
+    redrawOverview();
+  }
+
+  function fitDistrict() {
+    overviewView.zoom = 1;
+    mapZoomOut.disabled = true;
+    mapZoomIn.disabled = false;
+    panMap(width / 2, height / 2);
+  }
+
+  function zoomDistrict(factor, point) {
+    const box = overview.getBoundingClientRect();
+    const oldScale = mapTransform(box.width, box.height, true).scale;
+    if (oldScale <= 0) return;
+    const zoom = clamp(overviewView.zoom * factor, 1, 128);
+    if (zoom === overviewView.zoom) return;
+    if (zoom === 1) {
+      fitDistrict();
+      return;
+    }
+    const offsetX = point ? point.x - box.width / 2 : 0;
+    const offsetY = point ? point.y - box.height / 2 : 0;
+    const fromFit = overviewView.zoom === 1 && !point;
+    const focus = fromFit ? pickedPlace() || car : overviewView;
+    const nextScale = oldScale * zoom / overviewView.zoom;
+    overviewView.zoom = zoom;
+    mapZoomOut.disabled = false;
+    mapZoomIn.disabled = zoom >= 128;
+    panMap(focus.x + offsetX * (1 / oldScale - 1 / nextScale),
+      focus.y + offsetY * (1 / oldScale - 1 / nextScale));
+  }
+
+  function travelPosition(place, radii = [135, 320, 780, 1500]) {
+    if (place.landing) return place.landing;
+    if (placePriority(place) === 0 && distance(place.x, place.y, district.spawn.x, district.spawn.y) < 3500) return district.spawn;
+    for (const radius of radii) {
+      const candidates = [...lineworkIn({
+        left: place.x - radius, top: place.y - radius, right: place.x + radius, bottom: place.y + radius,
+      })].map((segment) => ({
+        segment,
+        score: segmentDistance(place.x, place.y, segment) + (roadPriority(segment.road) === 0 ? 18 : 0),
+      })).filter((candidate) => candidate.score < radius);
+      candidates.sort((a, b) => a.score - b.score);
+      for (const { segment } of candidates) {
+        const middle = segmentPosition(place.x, place.y, segment);
+        for (const t of [middle, 0.5, 0.2, 0.8]) {
+          const x = segment.x + segment.dx * t;
+          const y = segment.y + segment.dy * t;
+          const angle = Math.atan2(segment.dy, segment.dx);
+          if (dry(x, y) && !blocked(x, y, angle)) return { x, y, angle };
+        }
+      }
+    }
+    return null;
+  }
+
+  function prepareFerries() {
+    for (const ferry of district.ferries || []) {
+      const points = ferry.points;
+      if (points.length < 2) continue;
+      const a = points[0];
+      const b = points.at(-1);
+      const landings = [a, b].map(([x, y]) => travelPosition({ x, y }, [25, 60, 120]));
+      if (landings.some((landing) => !landing)) continue;
+      const line = new Path2D();
+      path(line, points);
+      ferryRoutes.push({ ...ferry, line, landings });
+      const routeNames = ferry.name.split(' — ');
+      for (const landing of landings) {
+        const places = settlements.filter((place) => routeNames.includes(place.name));
+        places.sort((a, b) => distance(a.x, a.y, landing.x, landing.y) - distance(b.x, b.y, landing.x, landing.y));
+        const name = places[0]?.name || ferry.name;
+        const destination = { ...landing, name: `Причал · ${name}`, landing };
+        const index = destinations.push(destination) - 1;
+        addDestinationOption(ferryDestinations, destination, index);
+      }
+      ferryDestinations.hidden = false;
+    }
+  }
+
+  function updateFerryPrompt() {
+    ferryNearby = null;
+    if (crossing) {
+      ferryPrompt.hidden = false;
+      ferryButton.hidden = true;
+      const progress = Math.min(100, Math.floor(crossing.elapsed / crossing.duration * 100));
+      const message = `На пароме · ${progress} %`;
+      if (ferryStatus.textContent !== message) ferryStatus.textContent = message;
+      return;
+    }
+    if (playerMode === 'foot') {
+      ferryPrompt.hidden = true;
+      return;
+    }
+    let closest = 58;
+    for (const route of ferryRoutes) {
+      for (let i = 0; i < route.landings.length; i++) {
+        const landing = route.landings[i];
+        const away = distance(car.x, car.y, landing.x, landing.y);
+        if (away >= closest) continue;
+        closest = away;
+        ferryNearby = { route, index: i };
+      }
+    }
+    ferryPrompt.hidden = !ferryNearby;
+    ferryButton.hidden = false;
+    ferryButton.disabled = Math.abs(car.speed) > 2.3;
+    if (ferryNearby) {
+      const label = ferryButton.disabled ? 'Остановитесь у причала' : ferryNearby.route.name;
+      if (ferryStatus.textContent !== label) ferryStatus.textContent = label;
+    }
+  }
+
+  function boardFerry() {
+    if (playerMode !== 'car' || crossing || mapOpen || settingsOpen) return;
+    updateFerryPrompt();
+    if (!ferryNearby || ferryButton.disabled) return;
+    const { route, index } = ferryNearby;
+    const direction = index === 0 ? route.points : [...route.points].reverse();
+    const from = route.landings[index];
+    const to = route.landings[1 - index];
+    const course = [[from.x, from.y], ...direction, [to.x, to.y]];
+    const lengths = [0];
+    for (let i = 1; i < course.length; i++) lengths.push(lengths.at(-1) + distance(course[i][0], course[i][1], course[i - 1][0], course[i - 1][1]));
+    const length = lengths.at(-1);
+    crossing = { course, lengths, length, elapsed: 0, duration: clamp(length / 105, 12, 32), to };
+    car.speed = 0;
+    car.drift = 0;
+    particles.length = 0;
+    keys.clear();
+    touch.clear();
+    traffic.reset();
+    canvas.focus();
+    updateFerryPrompt();
+  }
+
+  function updateCrossing(dt) {
+    crossing.elapsed += dt;
+    const t = crossing.elapsed / crossing.duration;
+    if (t >= 1) {
+      reset(crossing.to);
+      return;
+    }
+    const travelled = t * crossing.length;
+    const index = crossing.lengths.findIndex((length) => length > travelled);
+    const a = crossing.course[index - 1];
+    const b = crossing.course[index];
+    const fraction = (travelled - crossing.lengths[index - 1]) / (crossing.lengths[index] - crossing.lengths[index - 1]);
+    car.x = a[0] + (b[0] - a[0]) * fraction;
+    car.y = a[1] + (b[1] - a[1]) * fraction;
+    car.angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  }
+
+  function paintFerry() {
+    view.save();
+    view.translate(car.x, car.y);
+    view.rotate(car.angle);
+    view.lineWidth = 0.55;
+    view.strokeStyle = '#c4dedd6b';
+    for (const side of [-1, 1]) {
+      view.beginPath();
+      view.moveTo(-11, side * 2.4);
+      view.quadraticCurveTo(-19, side * 3.6, -29, side * 8.3);
+      view.stroke();
+    }
+    shape(view, [[-14, -4.6], [10.8, -4.6], [15.5, -2.7], [15.5, 2.7], [10.8, 4.6], [-14, 4.6]], '#2d4444');
+    view.fillStyle = '#887d62';
+    view.fillRect(-13.3, -3.3, 25.8, 6.6);
+    view.fillStyle = '#d7c9a4';
+    view.fillRect(-12.7, -4.45, 24.7, 0.8);
+    view.fillRect(-12.7, 3.65, 24.7, 0.8);
+    view.fillStyle = '#ece5cf';
+    view.fillRect(-9.7, -5.0, 5.3, 2.9);
+    view.fillStyle = '#52737a';
+    view.fillRect(-5.2, -4.58, 0.42, 2.0);
+    view.strokeStyle = '#f8e4b57a';
+    view.lineWidth = 0.2;
+    view.setLineDash([1.3, 0.7]);
+    view.strokeRect(-8.5, -1.32, 17.1, 2.64);
+    view.restore();
+  }
+
+  function pickMapPoint(point) {
+    const box = overview.getBoundingClientRect();
+    const transform = mapTransform(box.width, box.height, true);
+    if (transform.scale <= 0) return;
+    const { scale, left, top } = transform;
+    const x = (point.x - left) / scale;
+    const y = (point.y - top) / scale;
+    const place = drawnPlaces.find((mark) => distance(mark.x, mark.y, point.x, point.y) < 7 ||
+      (Math.abs(mark.labelY - point.y) < 7 && point.x > mark.labelX && point.x < mark.labelX + mark.labelWidth));
+    if (place) choosePlace(place.place);
+    const radius = clamp(15 / scale, 27, 1250);
+    const clicked = place && scale < 0.022 ? place.place : { x, y };
+    const valid = clicked.x >= 0 && clicked.y >= 0 && clicked.x <= width && clicked.y <= height;
+    selectedSpawn = valid ? travelPosition(clicked, [radius]) : null;
+    spawnButton.disabled = !selectedSpawn;
+    if (selectedSpawn) {
+      const label = closestStreet(selectedSpawn.x, selectedSpawn.y)?.name || closestPlace(selectedSpawn.x, selectedSpawn.y)?.name;
+      spawnStatus.textContent = label ? `Точка старта: ${label}` : 'Точка старта отмечена на дороге.';
+    } else spawnStatus.textContent = 'Здесь нет доступной дороги. Выберите точку ближе к дороге.';
+    redrawOverview();
+  }
+
+  function depart(position) {
+    selectedStart = position;
+    reset(position);
+    setMap(false);
+    updateHud();
+    paintMap(miniMap, false);
+    canvas.focus();
+  }
+
+  function nearestRoadPosition(origin = car) {
+    const candidates = [];
+    for (const segment of segments) {
+      if (segment.road.width < 4.1) continue;
+      const along = segmentPosition(origin.x, origin.y, segment);
+      const x = segment.x + segment.dx * along;
+      const y = segment.y + segment.dy * along;
+      const away = distance(origin.x, origin.y, x, y);
+      if (candidates.length >= 36 && away >= candidates[candidates.length - 1].away) continue;
+      candidates.push({ segment, along, x, y, away });
+      candidates.sort((a, b) => a.away - b.away);
+      if (candidates.length > 36) candidates.pop();
+    }
+    for (const candidate of candidates) {
+      const { segment } = candidate;
+      const angle = Math.atan2(segment.dy, segment.dx);
+      const offsets = [-12, -7, 0, 7, 12];
+      for (const step of offsets) {
+        const along = clamp(candidate.along + step / segment.length, 0.015, 0.985);
+        const centerX = segment.x + segment.dx * along;
+        const centerY = segment.y + segment.dy * along;
+        for (const lateral of [0, -0.45, 0.45]) {
+          const x = centerX - Math.sin(angle) * lateral;
+          const y = centerY + Math.cos(angle) * lateral;
+          if (blocked(x, y, angle)) continue;
+          return { x, y, angle };
+        }
+      }
+    }
+    return null;
+  }
+
+  function rescueToRoad() {
+    const position = nearestRoadPosition();
+    if (!position) {
+      byId('rescueButton').title = 'Поблизости не нашлось свободного участка дороги';
+      return;
+    }
+    byId('rescueButton').title = 'Воскреситься на ближайшей дороге (T)';
+    depart(position);
+  }
+
+  function travelToPlace() {
+    const place = pickedPlace();
+    if (!place) return;
+    const position = travelPosition(place);
+    if (!position) {
+      travelStatus.textContent = 'Рядом с этим местом не нашлось дороги для старта.';
+      return;
+    }
+    depart(position);
   }
 
   function setMap(nextOpen) {
-    if (mapOpen === nextOpen) return;
+    if (mapOpen === nextOpen || (nextOpen && settingsOpen)) return;
     mapOpen = nextOpen;
     keys.clear();
     touch.clear();
@@ -696,8 +1881,275 @@
       mapPanel.hidden = !nextOpen;
       if (nextOpen) closeMapButton.focus();
     }
-    if (nextOpen) requestAnimationFrame(() => paintMap(overview, true));
-    else mapButton.focus();
+    if (nextOpen) redrawOverview();
+    else {
+      mapDrag = null;
+      mapButton.focus();
+    }
+  }
+
+  function setSettings(nextOpen) {
+    if (settingsOpen === nextOpen || (nextOpen && mapOpen)) return;
+    settingsOpen = nextOpen;
+    keys.clear();
+    touch.clear();
+    for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
+    settingsButton.setAttribute('aria-expanded', String(nextOpen));
+    if (nextOpen) {
+      settingsPanel.hidden = false;
+      settingsPanel.showModal();
+      closeSettingsButton.focus();
+    } else {
+      settingsPanel.close();
+      settingsPanel.hidden = true;
+      settingsButton.focus();
+    }
+  }
+
+  function storePreference(key, value) {
+    try { window.localStorage.setItem(key, value); } catch { /* Storage can be unavailable for local files. */ }
+  }
+
+  function readPreference(key) {
+    try { return window.localStorage.getItem(key); } catch { return null; }
+  }
+
+  function configureTraffic() {
+    const percent = Number(densityInput.value);
+    traffic.setDensity(percent);
+    densityValue.textContent = `${percent} %`;
+  }
+
+  const satelliteToggle = byId('satelliteToggle');
+  const worldSatellite = byId('satelliteWorld');
+  const worldSatelliteToggle = byId('worldSatelliteToggle');
+  const worldSatelliteKey = byId('worldSatelliteKey');
+  const worldSatelliteStatus = byId('worldSatelliteStatus');
+
+  function setupSatelliteOverlays() {
+    const controls = [
+      ['overlayRoads', 'roads'],
+      ['overlayBuildings', 'buildings'],
+      ['overlayTrees', 'trees'],
+      ['overlayParkedCars', 'parkedCars'],
+    ];
+    for (const [id, key] of controls) {
+      const input = byId(id);
+      if (!input) continue;
+      input.checked = satelliteOverlays[key];
+      input.addEventListener('change', () => {
+        satelliteOverlays[key] = input.checked;
+        storePreference(`hm-drive-overlay-${key === 'parkedCars' ? 'cars' : key}`, input.checked ? 'on' : 'off');
+        satelliteSceneCache.clear();
+        lastMap = 0;
+      });
+    }
+  }
+
+  function setYandexWorldActive(active) {
+    yandexWorldActive = active;
+    worldSatellite?.classList.toggle('is-active', active);
+    lastYandexCamera = null;
+  }
+
+  function updateYandexCamera(dt, centerY) {
+    if (!yandexMap || !yandexWorldActive) return;
+    yandexCameraTimer -= dt;
+    if (yandexCameraTimer > 0) return;
+    yandexCameraTimer = 1 / 60;
+    const cameraWorldY = camera.y + (viewportHeight / 2 - centerY / ratio) / camera.zoom;
+    const geo = district.geoBounds;
+    const longitude = geo.west + camera.x / width * (geo.east - geo.west);
+    const latitude = geo.north - cameraWorldY / height * (geo.north - geo.south);
+    const zoom = clamp(Math.log2(156543.03392 * Math.cos(latitude * Math.PI / 180) * camera.zoom / metersPerUnit), 1, 21);
+    if (lastYandexCamera) {
+      const latitudeDelta = (latitude - lastYandexCamera.latitude) * Math.PI / 180;
+      const longitudeDelta = (longitude - lastYandexCamera.longitude) * Math.PI / 180 * Math.cos(latitude * Math.PI / 180);
+      const groundDistance = Math.hypot(latitudeDelta, longitudeDelta) * 6378137;
+      const mapMetersPerPixel = 156543.03392 * Math.cos(latitude * Math.PI / 180) / (2 ** zoom);
+      if (groundDistance < mapMetersPerPixel * 0.35 && Math.abs(lastYandexCamera.zoom - zoom) < 0.004) return;
+    }
+    lastYandexCamera = { longitude, latitude, zoom };
+    yandexMap.setCenter([latitude, longitude], zoom, { duration: 0 });
+  }
+
+  function activateYandexWorld() {
+    if (!advanced || !worldSatelliteToggle.checked) return;
+    const key = worldSatelliteKey.value.trim();
+    if (!key) {
+      worldSatelliteStatus.textContent = 'Сначала вставьте API-ключ Яндекс Карт.';
+      setYandexWorldActive(false);
+      return;
+    }
+    storePreference('hm-drive-yandex-key', key);
+    worldSatelliteStatus.textContent = 'Подключаем спутниковый слой…';
+    setYandexWorldActive(true);
+    if (window.ymaps) {
+      window.ymaps.ready(createYandexMap);
+      return;
+    }
+    if (yandexApiLoading) return;
+    yandexApiLoading = true;
+    const script = document.createElement('script');
+    script.src = `https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(key)}&lang=ru_RU`;
+    script.async = true;
+    script.onload = () => {
+      if (!window.ymaps) {
+        yandexApiLoading = false;
+        worldSatelliteStatus.textContent = 'Яндекс Карты не загрузились. Проверьте ключ и интернет.';
+        setYandexWorldActive(false);
+        return;
+      }
+      window.ymaps.ready(createYandexMap);
+    };
+    script.onerror = () => {
+      yandexApiLoading = false;
+      worldSatelliteStatus.textContent = 'Не удалось загрузить Яндекс Карты. Проверьте интернет и настройки ключа.';
+      setYandexWorldActive(false);
+    };
+    document.head.append(script);
+  }
+
+  function createYandexMap() {
+    if (yandexMap || !worldSatelliteToggle.checked) return;
+    const geo = district.geoBounds;
+    const longitude = geo.west + camera.x / width * (geo.east - geo.west);
+    const latitude = geo.north - camera.y / height * (geo.north - geo.south);
+    const zoom = clamp(Math.log2(156543.03392 * Math.cos(latitude * Math.PI / 180) * camera.zoom / metersPerUnit), 1, 21);
+    try {
+      yandexMap = new window.ymaps.Map('satelliteWorld', {
+        center: [latitude, longitude],
+        zoom,
+        type: 'yandex#satellite',
+        controls: [],
+      }, {
+        suppressMapOpenBlock: true,
+        yandexMapDisablePoiInteractivity: true,
+        avoidFractionalZoom: false,
+      });
+      yandexMap.behaviors.disable(['drag', 'scrollZoom', 'dblClickZoom', 'multiTouch']);
+      worldSatelliteStatus.textContent = 'Спутниковый мир подключён. Атрибуция Яндекс Карт отображается на карте.';
+      lastYandexCamera = null;
+    } catch {
+      worldSatelliteStatus.textContent = 'Не удалось создать карту. Проверьте доступность JavaScript API Яндекс Карт.';
+      setYandexWorldActive(false);
+    }
+  }
+
+  function setupYandexWorld() {
+    const storedKey = readPreference('hm-drive-yandex-key');
+    worldSatelliteKey.value = storedKey || bundledYandexApiKey;
+    worldSatelliteToggle.checked = readPreference('hm-drive-yandex-world') !== 'off';
+    if (worldSatelliteToggle.checked) activateYandexWorld();
+    else worldSatelliteStatus.textContent = 'Спутниковый мир выключен. Его можно включить здесь в любой момент.';
+  }
+
+  function repaintTerrain() {
+    sceneCache.clear();
+    lastMap = 0;
+    redrawOverview();
+  }
+
+  function setupVersion() {
+    if (!advanced) return;
+    document.documentElement.dataset.version = 'advanced';
+    const versionLink = byId('versionLink');
+    versionLink.href = 'index.html';
+    versionLink.textContent = 'Основная версия';
+    setupMultiplayer();
+    setupYandexWorld();
+    setupSatelliteOverlays();
+    satelliteEnabled = readPreference('hm-drive-satellite') !== 'off';
+    satelliteToggle.checked = satelliteEnabled;
+    if (!terrain?.satellite) {
+      satelliteToggle.disabled = true;
+      return;
+    }
+    const image = new Image();
+    image.addEventListener('load', () => {
+      satellite = geographicLayer(image, terrain);
+      repaintTerrain();
+    });
+    image.addEventListener('error', () => {
+      byId('satelliteToggleLabel').textContent = 'Спутниковый фон недоступен';
+      satelliteToggle.disabled = true;
+    });
+    image.src = terrain.satellite.filename;
+  }
+
+  function setupMultiplayer() {
+    const panel = byId('multiplayerStatus');
+    const label = byId('multiplayerText');
+    if (!panel || location.protocol === 'file:') {
+      if (panel) label.textContent = 'Мультиплеер доступен через LAN-сервер';
+      return;
+    }
+    const newPlayerId = () => window.crypto?.randomUUID?.() || Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    try {
+      multiplayerId = window.localStorage.getItem('hm-drive-player-id') || newPlayerId();
+      window.localStorage.setItem('hm-drive-player-id', multiplayerId);
+    } catch { multiplayerId = newPlayerId(); }
+    const endpoint = new URL('/multiplayer', location.href);
+    let busy = false;
+    const sync = async () => {
+      if (busy) return;
+      busy = true;
+      const actor = playerMode === 'foot' ? pedestrian : car;
+      const shotBatch = pendingShots.slice();
+      try {
+        const sendResponse = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: multiplayerId, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode, carX: car.x, carY: car.y, carAngle: car.angle, color: carColor, model: selectedCar, shots: shotBatch }) });
+        if (!sendResponse.ok) throw new Error('offline');
+        const data = await sendResponse.json();
+        const sentIds = new Set(shotBatch.map((shot) => shot.id));
+        for (let index = pendingShots.length - 1; index >= 0; index--) {
+          if (sentIds.has(pendingShots[index].id)) pendingShots.splice(index, 1);
+        }
+        const previousPlayers = new Map(multiplayerPlayers);
+        multiplayerPlayers.clear();
+        for (const player of data.players || []) {
+          if (!Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.angle)) continue;
+          if (player.id === multiplayerId) {
+            if (player.health === 0 && playerHealth > 0) deathTimer = 3.05;
+            else if (player.health > 0) {
+              if (playerHealth === 0 && playerMode === 'foot') {
+                playerMode = 'car';
+                Object.assign(pedestrian, { x: car.x, y: car.y, angle: car.angle });
+              }
+              deathTimer = 0;
+            }
+            playerHealth = clamp(Number(player.health) || 0, 0, 3);
+            playerScore = Math.max(0, Number(player.score) || 0);
+            continue;
+          }
+          const previous = previousPlayers.get(player.id);
+          if (previous) {
+            player.drawX = previous.drawX;
+            player.drawY = previous.drawY;
+            player.drawAngle = previous.drawAngle;
+          }
+          multiplayerPlayers.set(player.id, player);
+        }
+        for (const shot of data.shots || []) {
+          if (typeof shot.id !== 'string' || seenShots.has(shot.id) || !Number.isFinite(shot.x) || !Number.isFinite(shot.y) || !Number.isFinite(shot.angle)) continue;
+          seenShots.add(shot.id);
+          const localBlock = shotBlockDistance(shot.x, shot.y, shot.angle, 28);
+          const serverLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
+          visibleShots.push({ ...shot, length: Math.min(serverLength, localBlock ?? 28), life: 0.16 });
+        }
+        panel.classList.toggle('is-online', true);
+        panel.classList.remove('is-offline');
+        label.textContent = multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
+        redrawOverview();
+      } catch {
+        multiplayerPlayers.clear();
+        panel.classList.remove('is-online');
+        panel.classList.add('is-offline');
+        label.textContent = 'Сервер мультиплеера недоступен';
+      } finally { busy = false; }
+    };
+    sync();
+    multiplayerTimer = window.setInterval(sync, 50);
+    window.addEventListener('pagehide', () => window.clearInterval(multiplayerTimer), { once: true });
   }
 
   function toggleSound() {
@@ -728,23 +2180,65 @@
     speedValue.textContent = String(speed).padStart(2, '0');
     gearValue.textContent = gear;
     speedDial.style.setProperty('--speed-progress', `${clamp(speed / 135, 0, 1) * 100}%`);
-    const street = closestStreet(car.x, car.y)?.name || 'Козьмодемьянск';
+    nitroFill.style.width = `${nitroCharge}%`;
+    nitroPercent.textContent = `${Math.round(nitroCharge)}%`;
+    nitroReadout.classList.toggle('is-active', nitroActive);
+    nitroReadout.classList.toggle('is-empty', nitroCharge < 1);
+    document.querySelector('.car-name').textContent = playerMode === 'foot' ? 'Пешком' : carModels[selectedCar]?.name || carModels.vaz.name;
+    nitroReadout.hidden = playerMode === 'foot';
+    canvas.classList.toggle('is-foot-mode', playerMode === 'foot');
+    const touchNitro = byId('touchNitro');
+    touchNitro.textContent = playerMode === 'foot' ? 'БЕГ' : 'N₂O';
+    touchNitro.setAttribute('aria-label', playerMode === 'foot' ? 'Бежать' : 'Закись азота');
+    const hint = playerMode === 'foot'
+      ? `Пешком · WASD/стрелки — движение · мышь — направление · Shift — бежать · клик/«Огонь» — стрелять · E — к машине · ♥ ${playerHealth}`
+      : `E выйти · Shift N₂O · клик/«Огонь» — лазертаг пешком · ♥ ${playerHealth}`;
+    const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
+    const score = ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
+    const nextHint = `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
+    if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
+    const vehicleToggle = byId('vehicleToggle');
+    vehicleToggle.setAttribute('aria-label', playerMode === 'foot' ? 'Сесть в свою машину' : 'Выйти из машины');
+    vehicleToggle.title = playerMode === 'foot' ? 'Сесть в машину (E)' : 'Выйти из машины (E)';
+    const actor = playerMode === 'foot' ? pedestrian : car;
+    const road = roadUnder(actor.x, actor.y);
+    const street = crossing ? 'Паром · Волга' : closestStreet(actor.x, actor.y)?.name || road?.ref || closestPlace(actor.x, actor.y)?.name || 'Марий Эл';
     if (street !== lastStreet) {
       lastStreet = street;
       locationValue.textContent = street;
     }
     if (audio) {
       const currentTime = audio.context.currentTime;
-      audio.wave.frequency.setTargetAtTime(37 + speed * 0.47 + (action('up') ? 12 : 0), currentTime, 0.09);
+      audio.wave.frequency.setTargetAtTime(37 + speed * 0.47 + (action('up') ? 12 : 0) + (nitroActive ? 16 : 0), currentTime, 0.09);
       audio.filter.frequency.setTargetAtTime(105 + speed * 1.3, currentTime, 0.11);
-      audio.volume.gain.setTargetAtTime(muted || mapOpen || document.hidden ? 0 : 0.042 + speed * 0.0002, currentTime, 0.09);
+      audio.volume.gain.setTargetAtTime(muted || mapOpen || settingsOpen || crossing || document.hidden ? 0 : 0.042 + speed * 0.0002, currentTime, 0.09);
     }
+    updateFerryPrompt();
+  }
+
+  function closestPlace(x, y) {
+    let best = 1350;
+    let nearest = null;
+    for (const place of settlements) {
+      const away = distance(x, y, place.x, place.y);
+      if (away >= best) continue;
+      best = away;
+      nearest = place;
+    }
+    return nearest;
   }
 
   function frame(now) {
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
-    if (!mapOpen) updateCar(dt);
+    if (!mapOpen && !settingsOpen) {
+      if (crossing) updateCrossing(dt);
+      else {
+        traffic.update(dt, car);
+        if (playerMode === 'foot') updatePedestrian(dt);
+        else updateCar(dt);
+      }
+    }
     paintScene(dt);
     if (now - lastMap > 78 || !lastMap) {
       lastMap = now;
@@ -756,19 +2250,28 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.code === 'KeyM' || (mapOpen && event.code === 'Escape')) {
+    if (settingsOpen) return;
+    if ((event.code === 'KeyM' && event.target !== destinationSelect) || (mapOpen && event.code === 'Escape')) {
       event.preventDefault();
       if (!event.repeat) setMap(!mapOpen);
       return;
     }
     if (mapOpen) return;
+    if (event.code === 'KeyE' && !event.repeat) {
+      event.preventDefault();
+      toggleVehicleMode();
+      return;
+    }
     if (event.code === 'KeyR' && !event.repeat) reset();
+    if (event.code === 'KeyT' && !event.repeat) rescueToRoad();
+    if (event.code === 'KeyF' && !event.repeat) boardFerry();
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
     if (event.code === 'Equal' || event.code === 'NumpadAdd') camera.mode = Math.min(2, camera.mode + 1);
     if (event.code === 'Minus' || event.code === 'NumpadSubtract') camera.mode = Math.max(0, camera.mode - 1);
     if (!codeActions[event.code]) return;
     if (event.code === 'Space' && document.activeElement?.matches('button')) return;
     event.preventDefault();
+    if (document.activeElement?.matches('button')) canvas.focus();
     keys.add(event.code);
   });
   document.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -796,9 +2299,75 @@
     }
   }
 
-  canvas.addEventListener('pointerdown', () => canvas.focus());
+  document.addEventListener('pointermove', (event) => {
+    if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+    aimPointer = { x: event.clientX, y: event.clientY };
+    if (playerMode === 'foot') aimPedestrianAt(event.clientX, event.clientY);
+  });
+  canvas.addEventListener('pointerdown', (event) => {
+    canvas.focus();
+    if (playerMode !== 'foot' || event.button !== 0) return;
+    aimPointer = { x: event.clientX, y: event.clientY };
+    aimPedestrianAt(event.clientX, event.clientY);
+    fireWeapon();
+  });
   mapButton.addEventListener('click', () => setMap(!mapOpen));
   closeMapButton.addEventListener('click', () => setMap(false));
+  destinationSelect.addEventListener('change', () => {
+    choosePlace(pickedPlace());
+    redrawOverview();
+  });
+  travelButton.addEventListener('click', travelToPlace);
+  spawnButton.addEventListener('click', () => {
+    if (selectedSpawn) depart(selectedSpawn);
+  });
+  mapFit.addEventListener('click', fitDistrict);
+  mapZoomIn.addEventListener('click', () => zoomDistrict(2));
+  mapZoomOut.addEventListener('click', () => zoomDistrict(0.5));
+
+  function overviewPoint(event) {
+    const box = overview.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  }
+
+  overview.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    zoomDistrict(Math.exp(clamp(event.deltaY * -0.0022, -0.7, 0.7)), overviewPoint(event));
+  }, { passive: false });
+  overview.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || mapDrag) return;
+    overview.setPointerCapture(event.pointerId);
+    mapDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: overviewView.x, startY: overviewView.y, moved: false };
+  });
+  overview.addEventListener('pointermove', (event) => {
+    if (mapDrag?.id !== event.pointerId) return;
+    const dx = event.clientX - mapDrag.x;
+    const dy = event.clientY - mapDrag.y;
+    if (Math.hypot(dx, dy) > 4) mapDrag.moved = true;
+    if (!mapDrag.moved || overviewView.zoom <= 1) return;
+    const box = overview.getBoundingClientRect();
+    const { scale } = mapTransform(box.width, box.height, true);
+    panMap(mapDrag.startX - dx / scale, mapDrag.startY - dy / scale);
+  });
+  overview.addEventListener('pointerup', (event) => {
+    if (mapDrag?.id !== event.pointerId) return;
+    if (!mapDrag.moved) pickMapPoint(overviewPoint(event));
+    mapDrag = null;
+  });
+  overview.addEventListener('lostpointercapture', () => { mapDrag = null; });
+  overview.addEventListener('keydown', (event) => {
+    const box = overview.getBoundingClientRect();
+    const { scale } = mapTransform(box.width, box.height, true);
+    const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (event.code === 'Enter' || event.code === 'Space') {
+      event.preventDefault();
+      pickMapPoint({ x: box.width / 2, y: box.height / 2 });
+    } else if (directions[event.code] && scale > 0 && overviewView.zoom > 1) {
+      event.preventDefault();
+      const [x, y] = directions[event.code];
+      panMap(overviewView.x + x * 52 / scale, overviewView.y + y * 52 / scale);
+    }
+  });
   mapPanel.addEventListener('cancel', (event) => {
     event.preventDefault();
     setMap(false);
@@ -807,13 +2376,75 @@
     if (event.target === mapPanel) setMap(false);
   });
   byId('resetButton').addEventListener('click', () => { reset(); canvas.focus(); });
+  byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
+  byId('rescueButton').addEventListener('click', rescueToRoad);
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
+  settingsButton.addEventListener('click', () => setSettings(true));
+  closeSettingsButton.addEventListener('click', () => setSettings(false));
+  settingsPanel.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    setSettings(false);
+  });
+  settingsPanel.addEventListener('click', (event) => {
+    if (event.target === settingsPanel) setSettings(false);
+  });
+  colorInput.addEventListener('input', () => {
+    carColor = colorInput.value;
+    storePreference('hm-drive-color', carColor);
+  });
+  carModelInput.addEventListener('change', () => {
+    selectedCar = carModels[carModelInput.value] ? carModelInput.value : 'vaz';
+    carModelInput.value = selectedCar;
+    storePreference('hm-drive-model', selectedCar);
+    document.querySelector('.car-name').textContent = carModels[selectedCar].name;
+  });
+  densityInput.addEventListener('input', () => {
+    configureTraffic();
+    storePreference('hm-drive-traffic', densityInput.value);
+  });
+  satelliteToggle.addEventListener('change', () => {
+    satelliteEnabled = satelliteToggle.checked;
+    storePreference('hm-drive-satellite', satelliteEnabled ? 'on' : 'off');
+    repaintTerrain();
+  });
+  worldSatelliteKey.addEventListener('change', () => {
+    storePreference('hm-drive-yandex-key', worldSatelliteKey.value.trim());
+    if (worldSatelliteToggle.checked) {
+      if (window.ymaps || yandexApiLoading) {
+        worldSatelliteStatus.textContent = 'Ключ сохранён. Перезагрузите игру, чтобы применить новый ключ.';
+      } else {
+        activateYandexWorld();
+      }
+    }
+  });
+  worldSatelliteToggle.addEventListener('change', () => {
+    storePreference('hm-drive-yandex-world', worldSatelliteToggle.checked ? 'on' : 'off');
+    if (worldSatelliteToggle.checked) activateYandexWorld();
+    else {
+      setYandexWorldActive(false);
+      worldSatelliteStatus.textContent = 'Показан обычный игровой мир.';
+    }
+  });
+  ferryButton.addEventListener('click', boardFerry);
   byId('zoomInButton')?.addEventListener('click', () => { camera.mode = Math.min(2, camera.mode + 1); canvas.focus(); });
   byId('zoomOutButton')?.addEventListener('click', () => { camera.mode = Math.max(0, camera.mode - 1); canvas.focus(); });
   window.addEventListener('resize', resize);
   window.addEventListener('resize', () => {
-    if (mapOpen) requestAnimationFrame(() => paintMap(overview, true));
+    redrawOverview();
   });
+  const storedColor = readPreference('hm-drive-color');
+  if (/^#[0-9a-f]{6}$/i.test(storedColor || '')) colorInput.value = storedColor;
+  carColor = colorInput.value || carColor;
+  const storedModel = readPreference('hm-drive-model');
+  selectedCar = carModels[storedModel] ? storedModel : 'vaz';
+  carModelInput.value = selectedCar;
+  document.querySelector('.car-name').textContent = carModels[selectedCar].name;
+  const storedDensity = readPreference('hm-drive-traffic');
+  if (storedDensity !== null && Number.isFinite(Number(storedDensity))) densityInput.value = storedDensity;
+  configureTraffic();
+  setupVersion();
+  prepareFerries();
+  fitDistrict();
   reset();
   resize();
   requestAnimationFrame(frame);

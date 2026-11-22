@@ -160,17 +160,53 @@
     oval(ctx, x - size * 0.12, y - size * 0.17, size * 0.78, size * 0.78, middle);
     oval(ctx, x + size * 0.36 * offset, y + size * 0.10, size * 0.51, size * 0.53, middle);
     oval(ctx, x - size * 0.23, y - size * 0.30, size * 0.50, size * 0.44, light);
+    const foliage = [
+      [-0.55, -0.12, 0.14], [-0.32, 0.38, 0.12], [-0.08, -0.54, 0.13],
+      [0.20, -0.30, 0.11], [0.45, 0.40, 0.13], [0.62, -0.08, 0.10],
+      [-0.42, -0.48, 0.09], [0.10, 0.48, 0.10],
+    ];
+    foliage.forEach(([dx, dy, radius], index) => {
+      const color = index % 3 === 0 ? dark : index % 3 === 1 ? middle : light;
+      oval(ctx, x + dx * size * offset, y + dy * size, size * radius, size * radius * 0.72, color);
+    });
     if (size > 6) {
       oval(ctx, x - size * 0.36 * offset, y + size * 0.25, size * 0.32, size * 0.29, middle);
     }
     ctx.restore();
   }
 
+  const carPalettes = new Map();
+
+  function carPalette(color) {
+    const key = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#25282b';
+    if (carPalettes.has(key)) return carPalettes.get(key);
+    const rgb = [1, 3, 5].map((index) => parseInt(key.slice(index, index + 2), 16));
+    const shade = (amount) => {
+      const target = amount > 0 ? [219, 228, 234] : [8, 12, 16];
+      const mix = rgb.map((value, index) => Math.round(value + (target[index] - value) * Math.abs(amount)));
+      return `rgb(${mix.join(',')})`;
+    };
+    const palette = { gleam: shade(0.39), light: shade(0.22), body: shade(0.03), shadow: shade(-0.51), seam: shade(-0.63) };
+    carPalettes.set(key, palette);
+    if (carPalettes.size > 28) carPalettes.delete(carPalettes.keys().next().value);
+    return palette;
+  }
+
   function drawCar(ctx, x, y, angle, options = {}) {
     ctx.save();
     ctx.translate(x, y);
+    const model = options.model || 'vaz';
     oval(ctx, 2.3, 2.9, 16, 9.1, 'rgba(8, 13, 19, .58)', angle);
     ctx.rotate(angle);
+    if (model === 'suv') ctx.scale(1.04, 1.16);
+    if (model === 'sport') ctx.scale(1.08, 0.91);
+
+    if (options.nitro) {
+      const flame = ctx.createLinearGradient(-16, 0, -28, 0);
+      flame.addColorStop(0, 'rgba(124, 244, 255, .92)');
+      flame.addColorStop(1, 'rgba(42, 155, 255, 0)');
+      polygon(ctx, [-14, -3.8, -27, -2.5, -22, 0, -27, 2.5, -14, 3.8], flame);
+    }
 
     if (options.headlights) {
       const glow = ctx.createLinearGradient(14, 0, 53, 0);
@@ -186,21 +222,30 @@
     ctx.fillRect(6.5, 5.35, 5.6, 2.65);
 
     const paint = ctx.createLinearGradient(0, -7, 0, 7);
-    paint.addColorStop(0, '#ffad69');
-    paint.addColorStop(0.17, '#ee7845');
-    paint.addColorStop(0.70, '#d3512b');
-    paint.addColorStop(1, '#ad3d22');
+    const colors = carPalette(options.color);
+    paint.addColorStop(0, colors.gleam);
+    paint.addColorStop(0.17, colors.light);
+    paint.addColorStop(0.7, colors.body);
+    paint.addColorStop(1, colors.shadow);
     polygon(ctx, [
       -15.4, -4.6, -13.7, -6.5, -9.5, -7.2, 9.9, -7, 13.9, -6.15,
       15.2, -4.55, 15.5, 4.1, 13.8, 6.2, 9.8, 7, -9.4, 7.2,
       -13.9, 6.5, -15.4, 4.6,
     ], paint);
     ctx.lineWidth = 0.8;
-    ctx.strokeStyle = '#5a2c24';
+    ctx.strokeStyle = colors.seam;
     ctx.stroke();
 
     polygon(ctx, [-15.1, -4.3, -13.6, -5.3, -13.8, 5.3, -15.1, 4.3], '#25242b');
     polygon(ctx, [13.55, -5.1, 15.1, -4.15, 15.35, 4.05, 13.6, 5.1], '#272630');
+
+    if (model === 'sport') {
+      ctx.fillStyle = '#d8e4e8';
+      ctx.fillRect(-15.1, -3.1, 2.1, 0.85);
+      ctx.fillRect(-15.1, 2.25, 2.1, 0.85);
+      ctx.fillRect(10.7, -5.7, 3.4, 0.55);
+      ctx.fillRect(10.7, 5.15, 3.4, 0.55);
+    }
 
     const glass = ctx.createLinearGradient(-9.6, -5, 6.8, 6);
     glass.addColorStop(0, '#687b83');
@@ -211,24 +256,40 @@
       7.2, 4.35, 3.2, 5.65, -8.15, 5.7, -11.4, 4.05,
     ], glass);
 
-    polygon(ctx, [-8.05, -4.05, -5.9, -4.45, 2.8, -4.38, 3.9, -3.48, 3.9, 3.48, 2.8, 4.38, -5.9, 4.45, -8.05, 4.05], '#e66939');
-    polygon(ctx, [-7.4, -3.68, 2.7, -3.9, 3.5, -3.24, -6.9, -3.08], '#fb9860');
-    polygon(ctx, [-7.35, 3.28, 3.55, 3.08, 2.8, 4.15, -6.7, 4.15], '#b94829');
+    polygon(ctx, [-8.05, -4.05, -5.9, -4.45, 2.8, -4.38, 3.9, -3.48, 3.9, 3.48, 2.8, 4.38, -5.9, 4.45, -8.05, 4.05], colors.body);
+    polygon(ctx, [-7.4, -3.68, 2.7, -3.9, 3.5, -3.24, -6.9, -3.08], colors.light);
+    polygon(ctx, [-7.35, 3.28, 3.55, 3.08, 2.8, 4.15, -6.7, 4.15], colors.shadow);
     polygon(ctx, [4.15, -4.2, 6.82, -4, 6.82, -3.05, 4.45, -2.5], 'rgba(204, 228, 220, .44)');
     polygon(ctx, [-11.15, -3.7, -8.55, -4.55, -9.5, -2.95, -11.15, -2.35], 'rgba(204, 228, 220, .37)');
 
-    ctx.fillStyle = '#ad4a30';
+    if (model === 'taxi') {
+      ctx.fillStyle = '#f2cb50';
+      ctx.fillRect(-1.9, -2.7, 4.1, 5.4);
+      ctx.fillStyle = '#242527';
+      for (let i = 0; i < 4; i++) ctx.fillRect(-1.9 + i * 1.03, i % 2 ? 0.2 : -2.7, 1.03, 2.5);
+      ctx.fillStyle = '#f2cb50';
+      ctx.fillRect(2.2, -2.7, .65, 2.5);
+      ctx.fillRect(-1.9, .2, 1.03, 2.5);
+    }
+
+    if (model === 'suv') {
+      ctx.fillStyle = '#1a2225';
+      ctx.fillRect(-7.2, -6.45, 11.4, .62);
+      ctx.fillRect(-7.2, 5.83, 11.4, .62);
+    }
+
+    ctx.fillStyle = colors.seam;
     ctx.fillRect(-2.31, -5.7, 0.65, 1.5);
     ctx.fillRect(-2.31, 4.1, 0.65, 1.5);
     ctx.fillRect(7.8, -4.4, 0.55, 8.8);
-    ctx.fillStyle = '#ed8a51';
+    ctx.fillStyle = colors.light;
     ctx.fillRect(8.75, -5.5, 4.1, 0.65);
     ctx.fillRect(-13.35, -5.6, 1.58, 0.55);
-    ctx.fillStyle = '#b34429';
+    ctx.fillStyle = colors.shadow;
     ctx.fillRect(-5.1, -6.58, 1.55, 0.46);
     ctx.fillRect(-5.1, 6.02, 1.55, 0.46);
 
-    ctx.fillStyle = '#e67842';
+    ctx.fillStyle = colors.body;
     ctx.fillRect(3.9, -8.25, 2.3, 1.65);
     ctx.fillRect(3.9, 6.6, 2.3, 1.65);
     ctx.fillStyle = '#28313a';

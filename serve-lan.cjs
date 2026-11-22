@@ -1,0 +1,260 @@
+'use strict';
+
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { pipeline } = require('node:stream');
+const { createGzip } = require('node:zlib');
+
+const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
+const hosted = Boolean(process.env.PORT);
+const host = hosted ? '0.0.0.0' : hostArgument;
+const port = Number(hosted ? process.env.PORT : portArgument);
+const interfaces = Object.values(os.networkInterfaces()).flat();
+const adapter = hosted ? null : interfaces.find((address) => address.family === 'IPv4' && !address.internal && address.address === host);
+if ((!hosted && !adapter) || !Number.isInteger(port) || port < 1024 || port > 65535) {
+  console.error('Usage: node serve-lan.cjs <local IPv4 address> [port]');
+  process.exit(1);
+}
+
+const root = path.join(__dirname, 'dist');
+const shotObstacles = JSON.parse(fs.readFileSync(path.join(root, 'shot-obstacles.json'), 'utf8'));
+const shotObstacleGrid = new Map();
+const shotObstacleCellSize = 256;
+
+function pointInRing(x, y, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i];
+    const [bx, by] = ring[j];
+    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+}
+
+for (const [ring, holes] of shotObstacles) {
+  if (!Array.isArray(ring) || ring.length < 3) continue;
+  const bounds = ring.reduce((box, [x, y]) => ({
+    left: Math.min(box.left, x), right: Math.max(box.right, x),
+    top: Math.min(box.top, y), bottom: Math.max(box.bottom, y),
+  }), { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity });
+  const obstacle = { ring, holes, ...bounds };
+  const minX = Math.floor(bounds.left / shotObstacleCellSize);
+  const maxX = Math.floor(bounds.right / shotObstacleCellSize);
+  const minY = Math.floor(bounds.top / shotObstacleCellSize);
+  const maxY = Math.floor(bounds.bottom / shotObstacleCellSize);
+  for (let cellY = minY; cellY <= maxY; cellY++) {
+    for (let cellX = minX; cellX <= maxX; cellX++) {
+      const key = `${cellX}:${cellY}`;
+      if (!shotObstacleGrid.has(key)) shotObstacleGrid.set(key, []);
+      shotObstacleGrid.get(key).push(obstacle);
+    }
+  }
+}
+
+function shotBlocked(x, y, angle, range) {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  for (let along = 0.15; along < range; along += 0.18) {
+    const pointX = x + cosine * along;
+    const pointY = y + sine * along;
+    const candidates = shotObstacleGrid.get(`${Math.floor(pointX / shotObstacleCellSize)}:${Math.floor(pointY / shotObstacleCellSize)}`) || [];
+    for (const obstacle of candidates) {
+      if (pointX < obstacle.left || pointX > obstacle.right || pointY < obstacle.top || pointY > obstacle.bottom) continue;
+      if (!pointInRing(pointX, pointY, obstacle.ring)) continue;
+      if (obstacle.holes.some((hole) => pointInRing(pointX, pointY, hole))) continue;
+      return along;
+    }
+  }
+  return null;
+}
+
+const players = new Map();
+const worldShots = new Map();
+const processedShots = new Map();
+const mime = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.webp', 'image/webp'],
+]);
+
+function ipv4Bits(address) {
+  return address.split('.').reduce((bits, octet) => (bits << 8) | Number(octet), 0);
+}
+
+function activePlayers(now = Date.now()) {
+  for (const [id, player] of players) {
+    if (now - player.updated > 5000) players.delete(id);
+    else if (player.health === 0 && now >= player.respawnAt) {
+      player.health = 3;
+      player.respawnAt = 0;
+    }
+  }
+  return [...players].map(([id, p]) => ({ id, x: p.x, y: p.y, angle: p.angle, carX: p.carX, carY: p.carY, carAngle: p.carAngle, color: p.color, model: p.model, mode: p.mode, health: p.health, score: p.score }));
+}
+
+function acceptShots(data, now) {
+  if (data.mode !== 'foot' || !Array.isArray(data.shots)) return;
+  for (const shot of data.shots.slice(0, 8)) {
+    if (!shot || typeof shot.id !== 'string' || !shot.id.startsWith(`${data.id}-`) || !/^[a-f0-9-]{16,40}-\d+$/.test(shot.id) || processedShots.has(shot.id)) continue;
+    if (![shot.x, shot.y, shot.angle].every(Number.isFinite) || Math.abs(shot.x) > 10000000 || Math.abs(shot.y) > 10000000 || Math.hypot(shot.x - data.x, shot.y - data.y) > 3) continue;
+    processedShots.set(shot.id, now);
+    const cosine = Math.cos(shot.angle);
+    const sine = Math.sin(shot.angle);
+    let target = null;
+    let nearestAlong = 32;
+    for (const [id, player] of players) {
+      if (id === data.id || player.mode !== 'foot' || player.health <= 0) continue;
+      const dx = player.x - shot.x;
+      const dy = player.y - shot.y;
+      const along = dx * cosine + dy * sine;
+      const across = Math.abs(dx * sine - dy * cosine);
+      if (along >= 0 && along < nearestAlong && across < 1.2) {
+        nearestAlong = along;
+        target = player;
+      }
+    }
+    const obstruction = shotBlocked(shot.x, shot.y, shot.angle, 32);
+    worldShots.set(shot.id, { id: shot.id, x: shot.x, y: shot.y, angle: shot.angle, length: Math.min(28, obstruction ?? 28), color: players.get(data.id)?.color || '#f6cf77', created: now });
+    if (target && obstruction !== null && obstruction < nearestAlong) continue;
+    if (!target) continue;
+    target.health = Math.max(0, target.health - 1);
+    if (target.health === 0) {
+      target.respawnAt = now + 2800;
+      const shooter = players.get(data.id);
+      if (shooter) shooter.score++;
+    }
+  }
+  for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
+  for (const [id, created] of processedShots) if (now - created > 30000) processedShots.delete(id);
+}
+
+function multiplayerSnapshot(now = Date.now()) {
+  for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
+  for (const [id, created] of processedShots) if (now - created > 30000) processedShots.delete(id);
+  const activeShots = [...worldShots.values()].map(({ created, ...shot }) => shot);
+  return { players: activePlayers(now), shots: activeShots };
+}
+
+const mask = hosted ? 0 : ipv4Bits(adapter.netmask);
+const subnet = hosted ? 0 : ipv4Bits(host) & mask;
+
+const server = http.createServer((request, response) => {
+  if (!hosted) {
+    const remote = request.socket.remoteAddress;
+    if (!net.isIPv4(remote) || (ipv4Bits(remote) & mask) !== subnet) {
+      response.writeHead(403).end();
+      return;
+    }
+  }
+  const pathname = request.url.split('?')[0];
+  if (pathname === '/healthz' && request.method === 'GET') {
+    response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end('ok');
+    return;
+  }
+  if (pathname === '/multiplayer') {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (request.method === 'GET') {
+      response.end(JSON.stringify(multiplayerSnapshot()));
+      return;
+    }
+    if (request.method === 'POST') {
+      let body = '';
+      request.on('data', (chunk) => { body += chunk; if (body.length > 2048) request.destroy(); });
+      request.on('end', () => {
+        try {
+          const data = JSON.parse(body);
+          if (typeof data.id !== 'string' || !/^[a-f0-9-]{16,40}$/.test(data.id) || !['x', 'y', 'angle'].every((key) => Number.isFinite(data[key]) && Math.abs(data[key]) < 10000000)) throw new Error('invalid state');
+          const color = typeof data.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : '#d98455';
+          const model = ['vaz', 'sport', 'suv', 'taxi'].includes(data.model) ? data.model : 'vaz';
+          const now = Date.now();
+          const previous = players.get(data.id);
+          const health = previous?.health === 0 && now >= previous.respawnAt ? 3 : previous?.health ?? 3;
+          const carX = Number.isFinite(data.carX) ? data.carX : data.x;
+          const carY = Number.isFinite(data.carY) ? data.carY : data.y;
+          const carAngle = Number.isFinite(data.carAngle) ? data.carAngle : data.angle;
+          players.set(data.id, {
+            x: data.x, y: data.y, angle: data.angle, color, model,
+            carX, carY, carAngle,
+            mode: data.mode === 'foot' ? 'foot' : 'car',
+            health, score: previous?.score || 0,
+            respawnAt: health === 0 ? previous.respawnAt : 0,
+            updated: now,
+          });
+          activePlayers(now);
+          acceptShots(data, now);
+          response.end(JSON.stringify(multiplayerSnapshot(now)));
+        } catch { response.writeHead(400).end(); }
+      });
+      return;
+    }
+    response.writeHead(405, { Allow: 'GET, POST' }).end();
+    return;
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    response.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    return;
+  }
+
+  const filename = pathname === '/' ? 'index.html' : pathname.slice(1);
+  const type = mime.get(path.extname(filename));
+  if (!/^\/[a-z0-9.-]*$/i.test(pathname) || !type) {
+    response.writeHead(404).end();
+    return;
+  }
+
+  const file = path.join(root, filename);
+  fs.lstat(file, (error, stat) => {
+    if (error || !stat.isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+
+    const text = type.startsWith('text/');
+    const acceptsGzip = (request.headers['accept-encoding'] || '').split(',').some((item) => {
+      const [encoding, ...parameters] = item.trim().split(';');
+      return encoding === 'gzip' && !parameters.some((parameter) => /^\s*q=0(?:\.0*)?\s*$/.test(parameter));
+    });
+    const gzip = text && stat.size > 16384 && acceptsGzip;
+    const etag = `"${stat.size}-${stat.mtimeMs}-${gzip ? 'gzip' : 'plain'}"`;
+    const headers = {
+      'Content-Type': type,
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      ETag: etag,
+    };
+    if (text) headers.Vary = 'Accept-Encoding';
+    if (gzip) headers['Content-Encoding'] = 'gzip';
+    if (request.headers['if-none-match'] === etag) {
+      response.writeHead(304, headers).end();
+      return;
+    }
+    if (!gzip) headers['Content-Length'] = stat.size;
+    response.writeHead(200, headers);
+    if (request.method === 'HEAD') {
+      response.end();
+      return;
+    }
+
+    const source = fs.createReadStream(file);
+    const streams = gzip ? [source, createGzip({ level: 4 }), response] : [source, response];
+    pipeline(streams, (failure) => {
+      if (failure && failure.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(failure.message);
+    });
+  });
+});
+
+server.on('error', (error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+
+server.listen(port, host, () => {
+  const base = hosted ? `listening on ${port}` : `http://${host}:${port}/`;
+  console.log(base);
+  if (!hosted) console.log(`http://${host}:${port}/advanced.html`);
+});

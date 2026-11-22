@@ -1,0 +1,163 @@
+(() => {
+  'use strict';
+
+  const paints = ['#c5c1b6', '#6a777e', '#60544d', '#692d31', '#355262', '#a19c82', '#303439'];
+  const distance = (x, y, point) => Math.hypot(x - point.x, y - point.y);
+  const allowed = (segment) => segment.road.width >= 4.5 && segment.road.kind !== 'track' && segment.road.paving !== 'dirt';
+  const key = (x, y) => `${x},${y}`;
+  const nodeKey = (segment, forward) => forward ? key(segment.endX, segment.endY) : key(segment.x, segment.y);
+
+  function createTraffic(segments, nearby, safe) {
+    const vehicles = [];
+    let nodes = null;
+    let density = 35;
+    let spawnDelay = 0;
+
+    function connectRoads() {
+      nodes = new Map();
+      for (const segment of segments) {
+        if (!allowed(segment)) continue;
+        const start = nodeKey(segment, false);
+        const end = nodeKey(segment, true);
+        if (!nodes.has(start)) nodes.set(start, []);
+        if (!nodes.has(end)) nodes.set(end, []);
+        nodes.get(start).push({ segment, forward: true });
+        nodes.get(end).push({ segment, forward: false });
+      }
+    }
+
+    function actualLimit(segment) {
+      const road = segment.road;
+      if (road.paving === 'gravel') return 11;
+      return road.width >= 8 ? 17.5 : 12.5;
+    }
+
+    function placement(segment, forward, progress) {
+      const t = forward ? progress / segment.length : 1 - progress / segment.length;
+      const direction = forward ? 1 : -1;
+      const angle = Math.atan2(segment.dy * direction, segment.dx * direction);
+      const lane = Math.max(0.92, segment.road.width / 4);
+      return {
+        x: segment.x + segment.dx * t - Math.sin(angle) * lane,
+        y: segment.y + segment.dy * t + Math.cos(angle) * lane,
+        angle,
+      };
+    }
+
+    function spawn(player) {
+      const options = [...nearby({ left: player.x - 350, top: player.y - 350, right: player.x + 350, bottom: player.y + 350 })].filter(allowed);
+      if (!options.length) return;
+      for (let attempt = 0; attempt < 22; attempt++) {
+        const segment = options[Math.floor(Math.random() * options.length)];
+        const forward = Math.random() < 0.5;
+        const progress = segment.length * (0.13 + Math.random() * 0.74);
+        const position = placement(segment, forward, progress);
+        const away = distance(position.x, position.y, player);
+        if (away < 70 || away > 360 || !safe(position.x, position.y)) continue;
+        if (vehicles.some((vehicle) => distance(position.x, position.y, vehicle) < 15)) continue;
+        const color = paints[Math.floor(Math.random() * paints.length)];
+        vehicles.push({ ...position, segment, forward, progress, speed: actualLimit(segment) * 0.6, color, style: 0.83 + Math.random() * 0.24 });
+        return;
+      }
+    }
+
+    function continuation(vehicle) {
+      const candidates = nodes.get(nodeKey(vehicle.segment, vehicle.forward)) || [];
+      const straight = [];
+      const turns = [];
+      for (const candidate of candidates) {
+        if (candidate.segment === vehicle.segment) continue;
+        const direction = candidate.forward ? 1 : -1;
+        const angle = Math.atan2(candidate.segment.dy * direction, candidate.segment.dx * direction);
+        const delta = Math.acos(Math.cos(angle - vehicle.angle));
+        if (delta > 2.37) continue;
+        (candidate.segment.road === vehicle.segment.road || delta < 0.33 ? straight : turns).push(candidate);
+      }
+      const choice = straight.length && (!turns.length || Math.random() < 0.77) ? straight : turns;
+      return choice[Math.floor(Math.random() * choice.length)] || null;
+    }
+
+    function targetSpeed(vehicle, player) {
+      const cosine = Math.cos(vehicle.angle);
+      const sine = Math.sin(vehicle.angle);
+      let speed = actualLimit(vehicle.segment) * vehicle.style;
+      for (const other of [...vehicles, player]) {
+        if (other === vehicle) continue;
+        const dx = other.x - vehicle.x;
+        const dy = other.y - vehicle.y;
+        const ahead = dx * cosine + dy * sine;
+        const offset = Math.abs(dy * cosine - dx * sine);
+        if (ahead > 0.05 && ahead < 17 && offset < 1.65) speed = Math.min(speed, Math.max(0, (ahead - 5.5) * 1.03));
+      }
+      return speed;
+    }
+
+    function update(dt, player) {
+      if (!density) return;
+      if (!nodes) connectRoads();
+      const maximum = Math.max(1, Math.round(density * 0.22));
+      for (let index = vehicles.length - 1; index >= 0; index--) {
+        const vehicle = vehicles[index];
+        if (distance(vehicle.x, vehicle.y, player) > 420 || index >= maximum) {
+          vehicles.splice(index, 1);
+          continue;
+        }
+        const target = targetSpeed(vehicle, player);
+        vehicle.speed += (target - vehicle.speed) * Math.min(1, dt * (target < vehicle.speed ? 4 : 1.5));
+        vehicle.progress += vehicle.speed * dt;
+        if (vehicle.progress > vehicle.segment.length) {
+          const next = continuation(vehicle);
+          if (!next) {
+            vehicles.splice(index, 1);
+            continue;
+          }
+          vehicle.progress = Math.min(next.segment.length, vehicle.progress - vehicle.segment.length);
+          vehicle.segment = next.segment;
+          vehicle.forward = next.forward;
+        }
+        const nextPosition = placement(vehicle.segment, vehicle.forward, vehicle.progress);
+        const difference = Math.atan2(Math.sin(nextPosition.angle - vehicle.angle), Math.cos(nextPosition.angle - vehicle.angle));
+        vehicle.angle += difference * Math.min(1, dt * 11);
+        vehicle.x += (nextPosition.x - vehicle.x) * Math.min(1, dt * 18);
+        vehicle.y += (nextPosition.y - vehicle.y) * Math.min(1, dt * 18);
+      }
+      spawnDelay -= dt;
+      if (vehicles.length < maximum && spawnDelay <= 0) {
+        spawnDelay = Math.max(0.19, 0.77 - density * 0.0054);
+        spawn(player);
+      }
+    }
+
+    function blocked(x, y, escapeFrom = null) {
+      return vehicles.some((vehicle) => {
+        if (distance(x, y, vehicle) > 2.6) return false;
+        const dx = x - vehicle.x;
+        const dy = y - vehicle.y;
+        const cosine = Math.cos(vehicle.angle);
+        const sine = Math.sin(vehicle.angle);
+        const overlaps = Math.abs(dx * cosine + dy * sine) < 2.05 && Math.abs(dy * cosine - dx * sine) < 0.79;
+        if (!overlaps || !escapeFrom) return overlaps;
+        const fromX = escapeFrom.x - vehicle.x;
+        const fromY = escapeFrom.y - vehicle.y;
+        const overlapsFrom = Math.abs(fromX * cosine + fromY * sine) < 2.05 && Math.abs(fromY * cosine - fromX * sine) < 0.79;
+        if (!overlapsFrom) return true;
+        return distance(x, y, vehicle) <= distance(escapeFrom.x, escapeFrom.y, vehicle) + 0.025;
+      });
+    }
+
+    function setDensity(nextDensity) {
+      density = Math.min(100, Math.max(0, Number(nextDensity) || 0));
+      if (!density) vehicles.length = 0;
+      spawnDelay = 0;
+    }
+
+    function reset() {
+      vehicles.length = 0;
+      spawnDelay = 0;
+    }
+
+    return { update, blocked, reset, setDensity, vehicles };
+  }
+
+  window.RoadTraffic = { create: createTraffic };
+})();
