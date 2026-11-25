@@ -64,7 +64,8 @@ const window = new Element('window');
 window.devicePixelRatio=1;
 window.location={protocol:'file:', search:''};
 const storage=new Map();
-window.localStorage={getItem:(key)=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
+window.localStorage={getItem:(key)=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:(key)=>storage.delete(key)};
+storage.set('hm-drive-yandex-key', 'legacy-override');
 storage.set('hm-drive-yandex-world', 'off');
 storage.set('hm-drive-traffic', '0');
 const queue=[];
@@ -74,7 +75,7 @@ const boot = performance.now();
 for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
-  if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, 'window.test = { car, blocked, dry, roads, segments, tiles, roadClearance, width, height, ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry, updateCrossing, paintScene, pickMapPoint, get crossing(){return crossing;}, get start(){return selectedStart;}, get satellite(){return satellite;}, get color(){return carColor;} }; })();');
+  if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, 'window.test = { car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry, updateCrossing, paintScene, pickMapPoint, localImagery, get crossing(){return crossing;}, get start(){return selectedStart;}, get color(){return carColor;} }; })();');
   vm.runInContext(code,sandbox,{filename:script});
   if (script === 'geo-chunks.js') {
     window.DriveGeoChunks.create = ({ manifest, attach }) => {
@@ -92,7 +93,19 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
 }
 const ready = performance.now() - boot;
 const city=window.DistrictData, game=window.test, car=game.car;
-assert(game.satellite, 'local imagery loads in the single game mode');
+assert.equal(storage.has('hm-drive-yandex-key'), false, 'legacy key override is removed');
+game.paintScene(0.016);
+assert.match(elements.localSatelliteStatus.textContent, /2025-07-10/, 'local imagery loads in Kozmodemyansk');
+const cityPoint = window.DriveGeography.world(city).toWorld(47.8870, 56.6308);
+game.detailAround(cityPoint);
+const outlines = new Set([...game.tiles.values()].flatMap((tile) => tile.buildings || []));
+const outline = [...outlines].find(({ rings }) => rings?.[0]?.some(([x, y]) => x === 140291.2 && y === 80509.1));
+assert(outline, 'the Yoshkar-Ola footprint is in the same tiles the canvas uses');
+const wallY = (outline.bounds.top + outline.bounds.bottom) / 2;
+const wallStart = outline.bounds.left - 1;
+const wallEntry = window.DriveGeography.rayBuilding(outline.rings, wallStart, wallY, 1, 0, outline.width + 5);
+assert(wallEntry > 0);
+assert(game.hitsBuilding(wallStart + wallEntry + 0.01, wallY), 'the rendered footprint is a client collision obstacle');
 assert.equal(elements.carModel.children.length, 20, 'all cars are selectable');
 assert.equal(game.color,'#25282b');
 assert.equal(city.metersPerUnit,1);

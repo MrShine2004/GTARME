@@ -13,6 +13,8 @@
   <script src="geography.js" defer></script>
   <script src="geography-regions.js" defer></script>
   <script src="geo-chunks.js" defer></script>
+  <script src="satellite-sources.js" defer></script>
+  <script src="local-imagery.js" defer></script>
   <script src="elevation-data.js" defer></script>
   <script src="advanced-data.js" defer></script>
   <script src="car-models.js" defer></script>
@@ -218,11 +220,18 @@
         <label class="setting-row setting-toggle">
           <span class="setting-label">
             <span id="satelliteToggleLabel">Спутниковый фон</span>
-            <small>Sentinel‑2B · 25 м/пиксель</small>
-            <small>Покрытие: Горномарийский район</small>
+            <small id="localSatelliteStatus">Sentinel‑2 · из локального архива</small>
           </span>
           <input id="satelliteToggle" type="checkbox" checked>
         </label>
+        <label class="setting-row" for="satelliteSeason">
+          <span>Сезон спутниковой съёмки</span>
+          <select id="satelliteSeason">
+            <option value="summer">Лето</option>
+            <option value="winter">Зима · Йошкар-Ола</option>
+          </select>
+        </label>
+        <a class="map-attribution" href="map-sources.html" target="_blank" rel="noopener">Источники спутниковых снимков</a>
         <section class="world-satellite-settings" aria-label="Спутниковый мир">
           <label class="setting-row setting-toggle" for="worldSatelliteToggle">
             <span class="setting-label">
@@ -231,14 +240,12 @@
             </span>
             <input id="worldSatelliteToggle" type="checkbox">
           </label>
-          <label class="visually-hidden" for="worldSatelliteKey">API-ключ Яндекс Карт</label>
-          <input id="worldSatelliteKey" type="password" autocomplete="off" spellcheck="false" aria-label="API-ключ Яндекс Карт">
           <small id="worldSatelliteStatus" class="world-satellite-status" aria-live="polite">Спутниковый мир подключается автоматически.</small>
         </section>
         <fieldset class="satellite-overlay-settings">
           <legend>Игровые объекты поверх снимков</legend>
           <label><input id="overlayRoads" type="checkbox" checked> Дороги</label>
-          <label><input id="overlayBuildings" type="checkbox" checked> Контуры зданий</label>
+          <label><input id="overlayBuildings" type="checkbox" checked> Заливка контуров зданий</label>
           <label><input id="overlayTrees" type="checkbox" checked> Деревья</label>
           <label><input id="overlayParkedCars" type="checkbox" checked> Припаркованные машины</label>
         </fieldset>

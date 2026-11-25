@@ -38,6 +38,21 @@ test('a regional raster is clipped to its own coverage, including its pixel cent
   assert.throws(() => geo.rasterBounds(grid, { ...source, crs: 'EPSG:32638' }), /reprojected/);
 });
 
+test('the provider camera scales the projection independently on each axis', () => {
+  const projection = { toGlobalPixels: ([lat, lon]) => [lon / 2, -lat] };
+  for (const [lon, lat] of [[46.5463, 56.3324], [46.5531, 56.3401], [47.8869, 56.6316], [47.918, 56.6224]]) {
+    const p = grid.toWorld(lon, lat);
+    const view = geo.providerView(grid, projection, p.x, p.y, 7, 7);
+    close(view.center[0], lat);
+    close(view.center[1], lon);
+    const base = projection.toGlobalPixels(view.center, 0);
+    const point = grid.toGeo(p.x + 25, p.y + 15);
+    const shifted = projection.toGlobalPixels([point.lat, point.lon], 0);
+    close((shifted[0] - base[0]) * view.scaleX, 175, 1e-5);
+    close((shifted[1] - base[1]) * view.scaleY, 105, 1e-5);
+  }
+});
+
 test('building outlines and server shot obstacles agree at four real locations', () => {
   for (const [lon, lat, id] of [
     [46.5456, 56.3390, 'buildings-30853'],

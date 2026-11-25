@@ -105,7 +105,11 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .satellite-world {
   position: absolute;
   z-index: 0;
-  inset: 0;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: 100%;
+  transform: translate(-50%, -50%);
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
@@ -757,20 +761,9 @@ kbd {
 #satelliteToggle { width: 20px; height: 20px; margin: 0 2px 0 0; }
 
 .world-satellite-settings { padding-top: 8px; border-top: 1px solid var(--line); }
+.setting-row #satelliteSeason { color: var(--ink); background: #243232; }
 .world-satellite-settings .setting-row { padding-block: 8px; }
 #worldSatelliteToggle { width: 20px; height: 20px; margin: 0 2px 0 0; }
-#worldSatelliteKey {
-  display: block;
-  width: 100%;
-  min-height: 40px;
-  margin-top: 7px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: var(--ink);
-  background: #243232;
-  font-size: .82rem;
-}
 .world-satellite-status { display: block; min-height: 1.3em; margin-top: 6px; color: var(--muted); font-size: .76rem; line-height: 1.4; }
 
 .satellite-overlay-settings {

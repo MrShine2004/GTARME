@@ -464,8 +464,16 @@
     40: [131, 119, 67, 130], 50: [129, 120, 107, 78], 60: [146, 124, 89, 103],
     80: [45, 83, 100, 95], 90: [65, 100, 71, 97],
   };
-  let satellite = null;
   let satelliteEnabled = true;
+  let imagerySeason = 'summer';
+  let overviewImageryBox = null;
+  const localImagery = window.LocalImagery.create(geoGrid, [
+    ...(terrain?.satellite ? [{
+      id: 'gornomariysky-summer', season: 'summer', crs: 'EPSG:4326',
+      date: '2025-07-10', resolutionM: 25, tiles: [{ ...terrain, filename: terrain.satellite.filename }],
+    }] : []),
+    ...window.SatelliteSources,
+  ], repaintTerrain);
 
   function buildLandCover() {
     if (!terrain?.landCover) return null;
@@ -503,12 +511,14 @@
   }
 
   function paintSatellite(ctx, left, top, right, bottom, opacity) {
-    if (!satellite || !satelliteEnabled) return;
+    if (!satelliteEnabled) return false;
+    const ready = localImagery.ready(left, top, right, bottom);
+    if (!ready.length) return false;
     ctx.save();
     ctx.globalAlpha = opacity;
-    ctx.filter = 'brightness(1.1) contrast(1.12) saturate(1.08)';
-    paintRaster(ctx, satellite, left, top, right, bottom);
+    for (const layer of ready) paintRaster(ctx, layer, left, top, right, bottom);
     ctx.restore();
+    return true;
   }
 
   function paintLand(ctx, x, y) {
@@ -516,7 +526,6 @@
     for (const layer of landLayers) {
       if (layer === 'boundary') continue;
       if (layer === 'streams') {
-        paintSatellite(ctx, x, y, x + tileSize, y + tileSize, 0.55);
         paintRelief(ctx, x, y, x + tileSize, y + tileSize);
       }
       ctx.fillStyle = terrainPatterns[layer] || worldColors[layer];
@@ -633,19 +642,19 @@
     ctx.restore();
   }
 
-  function paintBuildingFootprint(ctx, building) {
+  function paintBuildingFootprint(ctx, building, fill) {
     ctx.save();
     ctx.fillStyle = 'rgba(214, 194, 160, .36)';
-    ctx.strokeStyle = 'rgba(34, 44, 39, .9)';
+    ctx.strokeStyle = fill ? 'rgba(34, 44, 39, .9)' : 'rgba(252, 226, 174, .85)';
     ctx.lineWidth = 0.42;
     if (building.points) {
       traceBuilding(ctx, building);
-      ctx.fill('evenodd');
+      if (fill) ctx.fill('evenodd');
       ctx.stroke();
     } else {
       ctx.translate(building.x, building.y);
       ctx.rotate(building.angle || 0);
-      ctx.fillRect(-building.width / 2, -building.height / 2, building.width, building.height);
+      if (fill) ctx.fillRect(-building.width / 2, -building.height / 2, building.width, building.height);
       ctx.strokeRect(-building.width / 2, -building.height / 2, building.width, building.height);
     }
     ctx.restore();
@@ -713,6 +722,7 @@
     const x = column * tileSize;
     const y = row * tileSize;
     ctx.setTransform(tileResolution, 0, 0, tileResolution, -x * tileResolution, -y * tileResolution);
+    let photographic = satelliteOverlay;
     if (!satelliteOverlay) {
       ctx.fillStyle = terrainPatterns.ground;
       ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
@@ -727,19 +737,18 @@
         ctx.fillRect(speckX, speckY, 0.25 + random() * 1.15, 0.2 + random() * 0.8);
       }
       seed = oldSeed;
+      photographic = paintSatellite(ctx, x, y, x + tileSize, y + tileSize, 1);
     }
-    if (!satelliteOverlay || satelliteOverlays.roads) paintRoadTile(ctx, content);
-    if (!satelliteOverlay || satelliteOverlays.parkedCars) {
+    if (!photographic || satelliteOverlays.roads) paintRoadTile(ctx, content);
+    if (!photographic || satelliteOverlays.parkedCars) {
       for (const prop of content.props) paintParkedCar(ctx, prop);
     }
-    if (!satelliteOverlay || satelliteOverlays.buildings) {
-      for (const building of content.buildings) {
-        if (satelliteOverlay) paintBuildingFootprint(ctx, building);
-        else paintBuilding(ctx, building);
-      }
+    for (const building of content.buildings) {
+      if (photographic) paintBuildingFootprint(ctx, building, satelliteOverlays.buildings);
+      else paintBuilding(ctx, building);
     }
     const nearby = [];
-    if (!satelliteOverlay || satelliteOverlays.trees) {
+    if (!photographic || satelliteOverlays.trees) {
       for (let treeRow = Math.max(0, row - 1); treeRow <= Math.min(tileRows - 1, row + 1); treeRow++) {
         for (let treeColumn = Math.max(0, column - 1); treeColumn <= Math.min(tileColumns - 1, column + 1); treeColumn++) {
           for (const tree of treesForTile(treeColumn, treeRow)) {
@@ -748,9 +757,9 @@
         }
       }
     }
-    if (satelliteOverlay) ctx.globalAlpha = 0.76;
+    if (photographic) ctx.globalAlpha = 0.76;
     for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(ctx, tree.x, tree.y, tree.size, tree.variant);
-    if (satelliteOverlay) ctx.globalAlpha = 1;
+    if (photographic) ctx.globalAlpha = 1;
     return scene;
   }
 
@@ -875,6 +884,9 @@
   let yandexWorldActive = false;
   let yandexCameraTimer = 0;
   let lastYandexCamera = null;
+  let lastYandexTiles = -Infinity;
+  let nextYandexTileCheck = 0;
+  let yandexViewSince = 0;
   const keys = new Set();
   const touch = new Map();
   let aimPointer = null;
@@ -1330,6 +1342,15 @@
     const top = camera.y - centerY / zoomRatio;
     const endX = left + canvas.width / zoomRatio;
     const endY = top + canvas.height / zoomRatio;
+    if (satelliteEnabled) {
+      const boxes = [{ left: left - tileSize, top: top - tileSize, right: endX + tileSize, bottom: endY + tileSize }];
+      if (mapOpen && overviewImageryBox) boxes.push(overviewImageryBox);
+      localImagery.update(boxes, imagerySeason);
+    }
+    const localSource = satelliteEnabled && localImagery.ready(camera.x, camera.y, camera.x, camera.y).at(-1)?.source;
+    const localStatus = localSource ? `Sentinel‑2 · ${localSource.date} · ${localSource.resolutionM} м/пиксель`
+      : satelliteEnabled ? 'Локальный снимок пока недоступен здесь' : 'Локальный фон выключен';
+    if (localSatelliteStatus.textContent !== localStatus) localSatelliteStatus.textContent = localStatus;
     updateYandexCamera(dt, centerY);
     view.setTransform(1, 0, 0, 1, 0, 0);
     view.clearRect(0, 0, canvas.width, canvas.height);
@@ -1731,6 +1752,7 @@
     if (scale <= 0) return;
     const box = mapExtents(transform, mapWidth, mapHeight);
     const districtView = full && overviewView.zoom <= 4.1;
+    if (full) overviewImageryBox = scale >= 0.065 ? box : null;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.fillStyle = '#15242a';
     ctx.fillRect(0, 0, mapWidth, mapHeight);
@@ -2193,9 +2215,10 @@
   }
 
   const satelliteToggle = byId('satelliteToggle');
+  const localSatelliteStatus = byId('localSatelliteStatus');
+  const seasonInput = byId('satelliteSeason');
   const worldSatellite = byId('satelliteWorld');
   const worldSatelliteToggle = byId('worldSatelliteToggle');
-  const worldSatelliteKey = byId('worldSatelliteKey');
   const worldSatelliteStatus = byId('worldSatelliteStatus');
 
   function setupSatelliteOverlays() {
@@ -2212,112 +2235,171 @@
       input.addEventListener('change', () => {
         satelliteOverlays[key] = input.checked;
         storePreference(`hm-drive-overlay-${key === 'parkedCars' ? 'cars' : key}`, input.checked ? 'on' : 'off');
-        satelliteSceneCache.clear();
-        lastMap = 0;
+        repaintTerrain();
       });
     }
   }
 
   function setYandexWorldActive(active) {
     yandexWorldActive = active;
-    worldSatellite?.classList.toggle('is-active', active);
-    lastYandexCamera = null;
+    worldSatellite.classList.toggle('is-active', active);
+  }
+
+  function satelliteStatus(stage, message) {
+    if (worldSatelliteStatus.dataset.stage === stage && worldSatelliteStatus.textContent === message) return;
+    worldSatelliteStatus.dataset.stage = stage;
+    worldSatelliteStatus.textContent = message;
+  }
+
+  function wantsYandex() {
+    return worldSatelliteToggle.checked && !(satelliteEnabled && imagerySeason === 'winter');
+  }
+
+  function checkYandexTiles(now) {
+    let total = 0;
+    let ready = 0;
+    function count(layer) {
+      if (layer.getTileStatus) {
+        const status = layer.getTileStatus();
+        total += status.totalTileNumber;
+        ready += status.readyTileNumber;
+      } else layer.each?.(count);
+    }
+    yandexMap.layers.each(count);
+    if (total > 0 && ready === total) {
+      lastYandexTiles = now;
+      setYandexWorldActive(true);
+      satelliteStatus('online', `Яндекс Карты · загружено тайлов: ${ready}`);
+    } else if (now - lastYandexTiles > 400) {
+      setYandexWorldActive(false);
+      satelliteStatus(now - yandexViewSince > 6500 ? 'tiles-unavailable' : 'tiles-loading',
+        `Тайлы Яндекса: ${ready} из ${total}. Показан резервный фон.`);
+    }
   }
 
   function updateYandexCamera(dt, centerY) {
-    if (!yandexMap || !yandexWorldActive) return;
+    if (!yandexMap || !wantsYandex()) return;
+    const now = performance.now();
     yandexCameraTimer -= dt;
     if (yandexCameraTimer > 0) return;
     yandexCameraTimer = 1 / 60;
-    const cameraWorldY = camera.y + (viewportHeight / 2 - centerY / ratio) / camera.zoom;
-    const geo = district.geoBounds;
-    const longitude = geo.west + camera.x / width * (geo.east - geo.west);
-    const latitude = geo.north - cameraWorldY / height * (geo.north - geo.south);
-    const zoom = clamp(Math.log2(156543.03392 * Math.cos(latitude * Math.PI / 180) * camera.zoom / metersPerUnit), 1, 21);
-    if (lastYandexCamera) {
-      const latitudeDelta = (latitude - lastYandexCamera.latitude) * Math.PI / 180;
-      const longitudeDelta = (longitude - lastYandexCamera.longitude) * Math.PI / 180 * Math.cos(latitude * Math.PI / 180);
-      const groundDistance = Math.hypot(latitudeDelta, longitudeDelta) * 6378137;
-      const mapMetersPerPixel = 156543.03392 * Math.cos(latitude * Math.PI / 180) / (2 ** zoom);
-      if (groundDistance < mapMetersPerPixel * 0.35 && Math.abs(lastYandexCamera.zoom - zoom) < 0.004) return;
-    }
-    lastYandexCamera = { longitude, latitude, zoom };
-    yandexMap.setCenter([latitude, longitude], zoom, { duration: 0 });
-  }
-
-  function activateYandexWorld() {
-    if (!worldSatelliteToggle.checked) return;
-    const key = worldSatelliteKey.value.trim();
-    if (!key) {
-      worldSatelliteStatus.textContent = 'Сначала вставьте API-ключ Яндекс Карт.';
+    const y = camera.y + (viewportHeight / 2 - centerY / ratio) / camera.zoom;
+    const projection = yandexMap.options.get('projection') || window.ymaps.projection.wgs84Mercator;
+    const view = window.DriveGeography.providerView(geoGrid, projection, camera.x, y, camera.zoom, camera.zoom);
+    const range = yandexMap.zoomRange?.getCurrent() || [1, 21];
+    const zoom = clamp(view.zoom, range[0], range[1]);
+    const jump = lastYandexCamera && Math.hypot(camera.x - lastYandexCamera.x, y - lastYandexCamera.y) *
+      camera.zoom > Math.min(viewportWidth, viewportHeight) * 0.5;
+    if (jump) {
+      lastYandexTiles = -Infinity;
+      yandexViewSince = now;
+      nextYandexTileCheck = now + 350;
       setYandexWorldActive(false);
-      return;
     }
-    storePreference('hm-drive-yandex-key', key);
-    worldSatelliteStatus.textContent = 'Подключаем спутниковый слой…';
-    setYandexWorldActive(true);
-    if (window.ymaps) {
-      window.ymaps.ready(createYandexMap);
-      return;
-    }
-    if (yandexApiLoading) return;
-    yandexApiLoading = true;
-    const script = document.createElement('script');
-    script.src = `https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(key)}&lang=ru_RU`;
-    script.async = true;
-    script.onload = () => {
-      if (!window.ymaps) {
-        yandexApiLoading = false;
-        worldSatelliteStatus.textContent = 'Яндекс Карты не загрузились. Проверьте ключ и интернет.';
-        setYandexWorldActive(false);
-        return;
+    const scaleX = view.scaleX / 2 ** zoom;
+    const scaleY = view.scaleY / 2 ** zoom;
+    const w = Math.max(1, Math.round(viewportWidth / scaleX));
+    const h = Math.max(1, Math.round(viewportHeight / scaleY));
+    const resized = !lastYandexCamera || w !== lastYandexCamera.w || h !== lastYandexCamera.h;
+    const moved = !lastYandexCamera || Math.hypot(camera.x - lastYandexCamera.x, y - lastYandexCamera.y) * camera.zoom > 0.2;
+    if (resized || moved || Math.abs(lastYandexCamera.zoom - zoom) > 0.003) {
+      if (resized) {
+        worldSatellite.style.width = `${w}px`;
+        worldSatellite.style.height = `${h}px`;
+        worldSatellite.style.transform = `translate(-50%, -50%) scale(${viewportWidth / w}, ${viewportHeight / h})`;
+        yandexMap.container.fitToViewport();
       }
-      window.ymaps.ready(createYandexMap);
-    };
-    script.onerror = () => {
-      yandexApiLoading = false;
-      worldSatelliteStatus.textContent = 'Не удалось загрузить Яндекс Карты. Проверьте интернет и настройки ключа.';
-      setYandexWorldActive(false);
-    };
-    document.head.append(script);
+      lastYandexCamera = { x: camera.x, y, zoom, w, h };
+      yandexMap.setCenter(view.center, zoom, { duration: 0 }).then(null, () => {
+        lastYandexCamera = null;
+        lastYandexTiles = -Infinity;
+        setYandexWorldActive(false);
+        satelliteStatus('camera-error', 'Яндекс не применил координаты или масштаб. Показан резервный фон.');
+      });
+    }
+    if (now >= nextYandexTileCheck && !jump) {
+      nextYandexTileCheck = now + 200;
+      checkYandexTiles(now);
+    }
   }
 
   function createYandexMap() {
-    if (yandexMap || !worldSatelliteToggle.checked) return;
-    const geo = district.geoBounds;
-    const longitude = geo.west + camera.x / width * (geo.east - geo.west);
-    const latitude = geo.north - camera.y / height * (geo.north - geo.south);
-    const zoom = clamp(Math.log2(156543.03392 * Math.cos(latitude * Math.PI / 180) * camera.zoom / metersPerUnit), 1, 21);
-    try {
-      yandexMap = new window.ymaps.Map('satelliteWorld', {
-        center: [latitude, longitude],
-        zoom,
-        type: 'yandex#satellite',
-        controls: [],
-      }, {
-        suppressMapOpenBlock: true,
-        yandexMapDisablePoiInteractivity: true,
-        avoidFractionalZoom: false,
-      });
-      yandexMap.behaviors.disable(['drag', 'scrollZoom', 'dblClickZoom', 'multiTouch']);
-      worldSatelliteStatus.textContent = 'Спутниковый мир подключён. Атрибуция Яндекс Карт отображается на карте.';
-      lastYandexCamera = null;
-    } catch {
-      worldSatelliteStatus.textContent = 'Не удалось создать карту. Проверьте доступность JavaScript API Яндекс Карт.';
-      setYandexWorldActive(false);
+    const coordinates = geoGrid.toGeo(camera.x, camera.y);
+    yandexMap = new window.ymaps.Map(worldSatellite, {
+      center: [coordinates.lat, coordinates.lon], zoom: 18, type: 'yandex#satellite',
+      controls: [], behaviors: [],
+    }, { avoidFractionalZoom: false, yandexMapDisablePoiInteractivity: true });
+    yandexViewSince = performance.now();
+    satelliteStatus('tiles-loading', 'API Яндекса готов. Ожидаем спутниковые тайлы.');
+  }
+
+  function activateYandexWorld() {
+    if (!wantsYandex() || yandexMap || yandexApiLoading) return;
+    if (!/^https?:$/.test(location.protocol)) {
+      satelliteStatus('origin', 'Онлайн-слою нужен адрес HTTP или HTTPS. Показан резервный фон.');
+      return;
+    }
+    yandexApiLoading = true;
+    let finished = false;
+    let script;
+    let timer;
+    function finish(stage, message) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      yandexApiLoading = false;
+      if (message) {
+        script?.remove();
+        if (wantsYandex()) satelliteStatus(stage, message);
+      }
+    }
+    function init() {
+      if (finished) return;
+      if (!window.ymaps?.ready) {
+        finish('api-missing', 'Скрипт загружен, но API Яндекса отсутствует. Показан резервный фон.');
+        return;
+      }
+      satelliteStatus('initializing', 'Инициализация API Яндекса…');
+      window.ymaps.ready(() => {
+        if (finished) return;
+        try {
+          if (wantsYandex()) createYandexMap();
+          finish();
+        } catch {
+          finish('map-error', 'API Яндекса готов, но спутниковая карта не создалась. Показан резервный фон.');
+        }
+      }, () => finish('init-error', 'Ошибка инициализации API Яндекса. Показан резервный фон.'));
+    }
+    timer = setTimeout(() => finish('timeout', 'Истекло время подключения к Яндексу. Показан резервный фон.'), 9000);
+    if (window.ymaps) init();
+    else {
+      satelliteStatus('script-loading', 'Загрузка JavaScript API Яндекса…');
+      script = document.createElement('script');
+      script.src = `https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(bundledYandexApiKey)}&lang=ru_RU`;
+      script.async = true;
+      script.referrerPolicy = 'strict-origin-when-cross-origin';
+      script.onload = init;
+      script.onerror = () => finish('script-error', 'Браузер не загрузил JavaScript API Яндекса. Показан резервный фон.');
+      document.head.append(script);
     }
   }
 
-  function setupYandexWorld() {
-    const storedKey = readPreference('hm-drive-yandex-key');
-    worldSatelliteKey.value = storedKey || bundledYandexApiKey;
-    worldSatelliteToggle.checked = readPreference('hm-drive-yandex-world') !== 'off';
-    if (worldSatelliteToggle.checked) activateYandexWorld();
-    else worldSatelliteStatus.textContent = 'Спутниковый мир выключен. Его можно включить здесь в любой момент.';
+  function syncImagerySettings() {
+    if (wantsYandex()) {
+      lastYandexCamera = null;
+      lastYandexTiles = -Infinity;
+      yandexViewSince = performance.now();
+      activateYandexWorld();
+    } else {
+      setYandexWorldActive(false);
+      if (worldSatelliteToggle.checked) satelliteStatus('archive', 'Выбран зимний спутниковый архив.');
+      else satelliteStatus('off', 'Онлайн-слой Яндекса выключен.');
+    }
   }
 
   function repaintTerrain() {
     sceneCache.clear();
+    satelliteSceneCache.clear();
     lastMap = 0;
     redrawOverview();
   }
@@ -2335,24 +2417,14 @@
       },
     });
     setupMultiplayer();
-    setupYandexWorld();
     setupSatelliteOverlays();
     satelliteEnabled = readPreference('hm-drive-satellite') !== 'off';
     satelliteToggle.checked = satelliteEnabled;
-    if (!terrain?.satellite) {
-      satelliteToggle.disabled = true;
-      return;
-    }
-    const image = new Image();
-    image.addEventListener('load', () => {
-      satellite = geographicLayer(image, terrain);
-      repaintTerrain();
-    });
-    image.addEventListener('error', () => {
-      byId('satelliteToggleLabel').textContent = 'Спутниковый фон недоступен';
-      satelliteToggle.disabled = true;
-    });
-    image.src = terrain.satellite.filename;
+    imagerySeason = readPreference('hm-drive-satellite-season') === 'winter' ? 'winter' : 'summer';
+    seasonInput.value = imagerySeason;
+    worldSatelliteToggle.checked = readPreference('hm-drive-yandex-world') !== 'off';
+    try { window.localStorage.removeItem('hm-drive-yandex-key'); } catch {}
+    syncImagerySettings();
   }
 
   function setupMultiplayer() {
@@ -2749,25 +2821,18 @@
   satelliteToggle.addEventListener('change', () => {
     satelliteEnabled = satelliteToggle.checked;
     storePreference('hm-drive-satellite', satelliteEnabled ? 'on' : 'off');
+    syncImagerySettings();
     repaintTerrain();
   });
-  worldSatelliteKey.addEventListener('change', () => {
-    storePreference('hm-drive-yandex-key', worldSatelliteKey.value.trim());
-    if (worldSatelliteToggle.checked) {
-      if (window.ymaps || yandexApiLoading) {
-        worldSatelliteStatus.textContent = 'Ключ сохранён. Перезагрузите игру, чтобы применить новый ключ.';
-      } else {
-        activateYandexWorld();
-      }
-    }
+  seasonInput.addEventListener('change', () => {
+    imagerySeason = seasonInput.value;
+    storePreference('hm-drive-satellite-season', imagerySeason);
+    syncImagerySettings();
+    repaintTerrain();
   });
   worldSatelliteToggle.addEventListener('change', () => {
     storePreference('hm-drive-yandex-world', worldSatelliteToggle.checked ? 'on' : 'off');
-    if (worldSatelliteToggle.checked) activateYandexWorld();
-    else {
-      setYandexWorldActive(false);
-      worldSatelliteStatus.textContent = 'Показан обычный игровой мир.';
-    }
+    syncImagerySettings();
   });
   ferryButton.addEventListener('click', boardFerry);
   byId('zoomInButton')?.addEventListener('click', () => { camera.mode = Math.min(2, camera.mode + 1); canvas.focus(); });

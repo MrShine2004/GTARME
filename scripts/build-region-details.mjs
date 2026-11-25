@@ -4,7 +4,7 @@ import { extractPbf } from './pbf-region.mjs';
 import geo from '../dist/geography.js';
 
 const [baseFile, pbfFile, parkedFile] = process.argv.slice(2);
-if (!baseFile || !pbfFile || !parkedFile) throw new Error('Pass the original district-data.js, OSM PBF and legacy parked-car export');
+if (!baseFile || !pbfFile) throw new Error('Pass the original district-data.js and OSM PBF');
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync(baseFile, 'utf8'), context);
 const district = context.window.DistrictData;
@@ -89,7 +89,19 @@ for (const layer of layers) {
   features.forEach((feature, i) => add(layer, feature, i, geo.ringsOf(feature)[0]));
   delete district[layer];
 }
-JSON.parse(fs.readFileSync(parkedFile, 'utf8')).forEach((feature, i) => add('props', feature, i, [[feature.x, feature.y]]));
+function parkedCars() {
+  if (parkedFile) return JSON.parse(fs.readFileSync(parkedFile, 'utf8'));
+  const props = new Map();
+  for (const filename of fs.readdirSync('dist').filter((name) => /^geo-mari-el-.*\.json$/.test(name))) {
+    for (const { layer, id, geometry } of JSON.parse(fs.readFileSync(`dist/${filename}`))) {
+      if (layer === 'props') props.set(Number(id.slice('props-'.length)), geometry);
+    }
+  }
+  if (!props.size) throw new Error('Pass the original parked-car export when no regional chunks are available');
+  return [...props.entries()].sort(([a], [b]) => a - b).map(([, feature]) => feature);
+}
+
+parkedCars().forEach((feature, i) => add('props', feature, i, [[feature.x, feature.y]]));
 for (const [cell, features] of cells) {
   const filename = `geo-mari-el-${cell.replace(':', '_')}.json`;
   region.tiles[cell] = filename;
