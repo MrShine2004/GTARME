@@ -6,7 +6,7 @@
     gyrocycle: { name: 'Гироцикл', icon: 'Г', color: '#edb053', speed: 8.5, accel: 4, turn: 2.9, controls: 'W вперёд · S назад · A/D поворот' },
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
-    skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W отталкиваться · S тормоз · A/D поворот' },
+    skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
     guide: { name: 'Экскурсовод', icon: 'i', color: '#d5a7f1' },
     vendor: { name: 'Продавец', icon: 'i', color: '#f0be91' },
   };
@@ -147,6 +147,9 @@
     let nearby = null;
     let guideDestination = null;
     let lastGround = null;
+    let skiStart = null;
+    let skiSafePoint = null;
+    let skiGlideAngle = 0;
 
     const ui = document.createElement('aside');
     ui.className = 'world-actors-panel';
@@ -262,6 +265,11 @@
       }
       active = site;
       lastGround = { x: site.x, y: site.y, angle: site.angle };
+      if (site.type === 'skis') {
+        skiStart = lastGround;
+        skiSafePoint = null;
+        skiGlideAngle = site.angle;
+      }
       if (guideDestination === site) guideDestination = null;
       clearUi();
       onNotice(`${site.name} · ${site.controls}`);
@@ -311,6 +319,66 @@
       return paved ? [1, wet ? 0.78 : 1] : [vehicle.type === 'gyrocycle' ? 0.54 : 0.74, snow ? 0.55 : 0.82];
     }
 
+    function updateSkis(vehicle, dt, { up, down, turn, brake, shift }) {
+      const [speedFactor, grip] = groundMultipliers(vehicle);
+      const { speed, accel, turn: turnRate } = types.skis;
+      const push = Number(up) - Number(down);
+      const formerSpeed = vehicle.speed;
+      const target = brake ? 0 : push > 0 ? speed * speedFactor * (shift ? 1.12 : 1)
+        : push < 0 ? -Math.max(0.9, 2 * speedFactor) : 0;
+      const changingDirection = push * formerSpeed < 0;
+      const rate = brake || changingDirection ? 3.6 * grip : push ? accel : 0.65 + (1 - grip) * 1.5;
+      vehicle.speed = approach(formerSpeed, target, rate * dt);
+
+      // At low speed the skier can step around. At speed the skis carve and the glide trails the turn.
+      const steering = clamp(1 - Math.abs(vehicle.speed) * 0.09, 0.45, 1);
+      vehicle.angle += turn * turnRate * steering * (0.55 + grip * 0.45) * dt;
+      const angleError = Math.atan2(Math.sin(vehicle.angle - skiGlideAngle), Math.cos(vehicle.angle - skiGlideAngle));
+      if (Math.abs(formerSpeed) < 0.25 || formerSpeed * vehicle.speed <= 0) skiGlideAngle = vehicle.angle;
+      else skiGlideAngle += angleError * (1 - Math.exp(-dt * (2.4 + 2.6 * grip)));
+
+      const moveX = Math.cos(skiGlideAngle) * vehicle.speed * dt;
+      const moveY = Math.sin(skiGlideAngle) * vehicle.speed * dt;
+      const x = vehicle.x + moveX;
+      const y = vehicle.y + moveY;
+      if (clearGround(x, y)) {
+        vehicle.x = x;
+        vehicle.y = y;
+      } else if (Math.abs(moveX) >= Math.abs(moveY) && Math.abs(moveX) > 1e-5 && clearGround(x, vehicle.y)) {
+        vehicle.x = x;
+        vehicle.speed *= 0.6;
+      } else if (Math.abs(moveY) > 1e-5 && clearGround(vehicle.x, y)) {
+        vehicle.y = y;
+        vehicle.speed *= 0.6;
+      } else if (Math.abs(moveX) > 1e-5 && clearGround(x, vehicle.y)) {
+        vehicle.x = x;
+        vehicle.speed *= 0.6;
+      } else {
+        vehicle.speed = 0;
+      }
+      const point = { x: vehicle.x, y: vehicle.y, angle: vehicle.angle };
+      if ((!skiSafePoint || distance(point, skiSafePoint) >= 2) && clearGround(point.x, point.y, 1.1)) skiSafePoint = point;
+      lastGround = point;
+    }
+
+    function recoverSkis() {
+      if (active?.type !== 'skis') return false;
+      if (Math.abs(active.speed) > 1.1) {
+        onNotice('Сначала остановитесь на лыжах.');
+        return true;
+      }
+      const safePoint = [skiSafePoint, skiStart].find((point) => point && clearGround(point.x, point.y));
+      if (!safePoint) {
+        onNotice('Свободная точка для лыж не найдена. Нажмите R, чтобы вернуться на старт.');
+        return true;
+      }
+      Object.assign(active, safePoint, { speed: 0 });
+      skiGlideAngle = active.angle;
+      lastGround = { ...safePoint };
+      onNotice('Лыжи возвращены на свободный участок.');
+      return true;
+    }
+
     function update(dt) {
       if (!active) return;
       const vehicle = active;
@@ -319,6 +387,10 @@
       const brake = action('brake');
       const shift = action('nitro');
       const turn = Number(action('right')) - Number(action('left'));
+      if (vehicle.type === 'skis') {
+        updateSkis(vehicle, dt, { up, down, turn, brake, shift });
+        return;
+      }
       const drive = types[vehicle.type];
       if (vehicle.type === 'plane') {
         const target = down || brake ? 0 : up ? (shift ? 65 : 53) : vehicle.altitude > 0 ? 25 : 0;
@@ -460,7 +532,7 @@
     }
 
     return {
-      get active() { return active; }, interact, exit, update, updateProximity, travel,
+      get active() { return active; }, interact, exit, update, updateProximity, travel, recoverSkis,
       draw, drawMap, setRemotePlayers,
       drawRemote,
     };

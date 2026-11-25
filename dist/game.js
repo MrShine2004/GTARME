@@ -1926,6 +1926,10 @@
 
   function rescueToRoad() {
     if (teleportLocked()) return;
+    if (worldActors.recoverSkis()) {
+      canvas.focus();
+      return;
+    }
     const position = nearestRoadPosition(activeActor());
     if (!position) {
       byId('rescueButton').title = 'Поблизости не нашлось свободного участка дороги';
@@ -2331,7 +2335,16 @@
     }
     updateFerryPrompt();
     byId('resetButton').disabled = races.teleportLocked();
-    byId('rescueButton').disabled = races.teleportLocked();
+    const rescueButton = byId('rescueButton');
+    rescueButton.disabled = races.teleportLocked();
+    const skiRecovery = mounted && actor.type === 'skis';
+    const recovery = skiRecovery ? 'skis' : 'road';
+    if (rescueButton.dataset.recovery !== recovery) {
+      const label = skiRecovery ? 'Восстановить управление лыжами' : 'Воскреситься на ближайшей дороге';
+      rescueButton.dataset.recovery = recovery;
+      rescueButton.setAttribute('aria-label', label);
+      rescueButton.title = `${label} (T)`;
+    }
   }
 
   function closestPlace(x, y) {
