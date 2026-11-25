@@ -1,0 +1,52 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const Fleet = require('../fleet.cjs');
+const { sites } = require('../fleet-sites.json');
+
+test('all 81 existing transport sites are present and valid alongside public car sites', () => {
+  const fleet = new Fleet();
+  assert.equal(sites.filter(({ type }) => type !== 'car').length, 81);
+  assert.equal(sites.filter(({ type }) => type === 'car').length, 32);
+  assert.equal(new Set(sites.map(({ id }) => id)).size, sites.length);
+  assert(sites.every((site) => fleet.inWorld(site)));
+});
+
+test('restocking follows regional demand and separates aircraft', () => {
+  const fleet = new Fleet({ sites: [
+    { id: 'a', type: 'plane', x: 950, y: 1000, angle: 0 },
+    { id: 'too-close', type: 'plane', x: 980, y: 1000, angle: 0 },
+    { id: 'b', type: 'plane', x: 1500, y: 1000, angle: 0 },
+    { id: 'far', type: 'plane', x: 45000, y: 1000, angle: 0 },
+  ] });
+  const players = new Map([['a', { x: 1000, y: 1000, angle: 0 }]]);
+  fleet.tick(players, 0);
+  assert.deepEqual(fleet.snapshot().vehicles.map((vehicle) => vehicle.siteId), ['too-close']);
+  for (let i = 0; i < 4; i++) players.set(`p${i}`, { x: 1000, y: 1000, angle: 0 });
+  fleet.tick(players, 1000);
+  assert.deepEqual(fleet.snapshot().vehicles.map((vehicle) => vehicle.siteId), ['too-close', 'b']);
+  players.set('distant', { x: 45500, y: 1000, angle: 0 });
+  fleet.tick(players, 2000);
+  assert(fleet.snapshot().vehicles.some((vehicle) => vehicle.siteId === 'far'));
+});
+
+test('an occupied aircraft survives cleanup and is replaced after a disconnect in flight', () => {
+  const site = { id: 'airport', type: 'plane', x: 1000, y: 1000, angle: 0 };
+  const fleet = new Fleet({ sites: [site], idleMs: 2000 });
+  const foot = { x: 1004, y: 1000, angle: 0, mode: 'foot', health: 3 };
+  const players = new Map([['one', foot]]);
+  fleet.tick(players, 0);
+  const [first] = fleet.snapshot().vehicles;
+  fleet.sync('one', { ...foot }, { vehicleCommand: { id: 'claim', action: 'claim', vehicleId: first.id } }, foot, 100, false);
+  fleet.sync('one', { ...foot, mode: 'transport', altitude: 50, x: 5000 }, { vehicleId: first.id }, foot, 200, false);
+  fleet.tick(players, 3000);
+  assert.equal(fleet.snapshot().vehicles.find((v) => v.id === first.id)?.driver, 'one');
+  fleet.disconnect('one', 3100);
+  assert(!fleet.snapshot().vehicles.some((v) => v.id === first.id));
+  fleet.tick(players, 6000);
+  assert(fleet.snapshot().vehicles.some((v) => v.id !== first.id && v.siteId === site.id && v.altitude === 0 && v.driver === null));
+  players.clear();
+  fleet.tick(players, 9000);
+  assert.deepEqual(fleet.snapshot().vehicles, []);
+});

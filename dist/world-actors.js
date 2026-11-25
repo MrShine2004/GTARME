@@ -2,6 +2,7 @@
   'use strict';
 
   const types = {
+    car: { name: 'Общий автомобиль', icon: 'А', color: '#f2bd78' },
     bicycle: { name: 'Велосипед', icon: 'В', color: '#94dc88', speed: 10, accel: 3.4, turn: 2.55, controls: 'W газ · S тормоз · A/D руль' },
     gyrocycle: { name: 'Гироцикл', icon: 'Г', color: '#edb053', speed: 8.5, accel: 4, turn: 2.9, controls: 'W вперёд · S назад · A/D поворот' },
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
@@ -128,7 +129,7 @@
     ctx.restore();
   }
 
-  function create({ district, action, blocked, onNotice, surfaceAt, weather, canInteract = () => true }) {
+  function create({ district, action, blocked, onNotice, surfaceAt, weather, canInteract = () => true, onClaim, drawSharedCar }) {
     const spawn = district.spawn;
     const fallback = {
       id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
@@ -140,9 +141,9 @@
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
     }));
-    const siteById = new Map(sites.map((site) => [site.id, site]));
     let active = null;
-    let remote = new Map();
+    const mappedById = new Map(sites.map((site) => [site.id, site]));
+    let fleet = null;
     let openedNpc = null;
     let nearby = null;
     let guideDestination = null;
@@ -201,9 +202,9 @@
     function findNearby(pedestrian) {
       let result = null;
       let best = Infinity;
-      for (const site of sites) {
-        if (distance(site, pedestrian) > 52 || remote.has(site.id)) continue;
-        prepareSite(site);
+      for (const site of interactiveSites()) {
+        if (distance(site, pedestrian) > 52) continue;
+        if (!site.shared) prepareSite(site);
         if (!site.available) continue;
         const span = distance(site, pedestrian);
         const range = airborne(site.type) ? 10 : 5.5;
@@ -215,7 +216,8 @@
     }
 
     function nearestSite(type, origin) {
-      return sites.filter((site) => site.type === type && site.available && !remote.has(site.id))
+      const available = fleet && [...fleet.values()].filter((site) => site.type === type && !site.driver);
+      return (available?.length ? available : sites).filter((site) => site.type === type && site.available)
         .reduce((best, site) => !best || distance(site, origin) < distance(best, origin) ? site : best, null);
     }
 
@@ -237,7 +239,7 @@
       const line = document.createElement('p');
       line.textContent = actor.type === 'vendor' ? 'Ищешь транспорт? Могу показать, где взять велосипед или гироцикл.' : 'Могу отметить ближайший транспорт на карте.';
       dialogue.replaceChildren(name, line);
-      const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter'];
+      const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['car', 'bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter'];
       for (const type of options) {
         const destination = nearestSite(type, actor);
         if (!destination) continue;
@@ -263,6 +265,15 @@
         else talkTo(site);
         return true;
       }
+      if (site.shared) {
+        onClaim?.(site);
+        return true;
+      }
+      mount(site);
+      return true;
+    }
+
+    function mount(site) {
       active = site;
       lastGround = { x: site.x, y: site.y, angle: site.angle };
       if (site.type === 'skis') {
@@ -273,7 +284,6 @@
       if (guideDestination === site) guideDestination = null;
       clearUi();
       onNotice(`${site.name} · ${site.controls}`);
-      return true;
     }
 
     function updateProximity(pedestrian) {
@@ -426,7 +436,7 @@
       if (vehicle.altitude === 0) lastGround = { x: vehicle.x, y: vehicle.y, angle: vehicle.angle };
     }
 
-    function exit(pedestrian) {
+    function exit(pedestrian, requestRelease) {
       if (!active) return false;
       if (active.altitude > 0.15) {
         onNotice('Сначала приземлитесь.');
@@ -442,10 +452,14 @@
         const x = active.x + Math.cos(active.angle + offset) * step;
         const y = active.y + Math.sin(active.angle + offset) * step;
         if (!clearGround(x, y)) continue;
-        Object.assign(pedestrian, { x, y, angle: active.angle });
-        active.speed = 0;
-        active = null;
-        onNotice('Вы снова пешком.');
+        const dismount = () => {
+          Object.assign(pedestrian, { x, y, angle: active.angle });
+          active.speed = 0;
+          active = null;
+          onNotice('Вы снова пешком.');
+        };
+        if (requestRelease) requestRelease(dismount);
+        else dismount();
         return true;
       }
       onNotice('Рядом нет свободного места для выхода.');
@@ -462,21 +476,24 @@
       clearUi();
     }
 
-    function setRemotePlayers(players) {
-      const next = new Map();
-      for (const player of players) {
-        if (player.mode !== 'transport' || !siteById.has(player.transportId)) continue;
-        const previous = remote.get(player.transportId);
-        const parkedAt = (player.altitude || 0) <= 0.15 ? { x: player.x, y: player.y, angle: player.angle } : previous?.parkedAt;
-        next.set(player.transportId, { parkedAt });
-      }
-      for (const [id, data] of remote) {
-        if (next.has(id) || !data.parkedAt) continue;
-        const site = siteById.get(id);
-        if (active === site) continue;
-        Object.assign(site, data.parkedAt, { checked: true, available: true });
-      }
-      remote = next;
+    function interactiveSites() {
+      if (!fleet) return sites;
+      return [...sites.filter((site) => isNpc(site.type)), ...[...fleet.values()].filter((vehicle) => !vehicle.driver)];
+    }
+
+    function setFleet(vehicles) {
+      if (!Array.isArray(vehicles)) return;
+      fleet = new Map(vehicles.filter(({ type }) => types[type] && !isNpc(type)).map((v) => [v.id, {
+        ...v, shared: true, available: true, speed: 0, name: types[v.type].name,
+        siteName: v.siteName || mappedById.get(v.siteId)?.siteName, controls: types[v.type].controls,
+      }]));
+      if (guideDestination?.shared) guideDestination = fleet.get(guideDestination.id) || mappedById.get(guideDestination.siteId);
+    }
+
+    function mountShared(id) {
+      const vehicle = fleet?.get(id);
+      if (vehicle) mount({ ...vehicle });
+      return Boolean(vehicle);
     }
 
     function drawRunway(ctx, site, view) {
@@ -492,12 +509,13 @@
     }
 
     function draw(ctx, view) {
-      for (const site of sites) {
-        drawRunway(ctx, site, view);
-        if (active === site || remote.has(site.id) || !within(site, view, 45)) continue;
-        prepareSite(site);
+      for (const site of sites) drawRunway(ctx, site, view);
+      for (const site of interactiveSites()) {
+        if (active?.id === site.id || !within(site, view, 45)) continue;
+        if (!site.shared) prepareSite(site);
         if (!site.available || !within(site, view, 8)) continue;
         if (isNpc(site.type)) drawNpc(ctx, site);
+        else if (site.type === 'car') drawSharedCar?.(site);
         else drawTransport(ctx, site, false);
         drawSiteLabel(ctx, site);
       }
@@ -508,9 +526,11 @@
       const { left, top, scale } = transform;
       const bins = new Set();
       const drawn = new Set();
+      const stocked = new Set(fleet && [...fleet.values()].map((vehicle) => vehicle.siteId));
+      const potential = full && fleet ? sites.filter((site) => !isNpc(site.type) && !stocked.has(site.id)) : [];
       ctx.save();
-      for (const site of [guideDestination, ...sites]) {
-        if (!site || drawn.has(site) || !site.available || site === active || remote.has(site.id)) continue;
+      for (const site of [guideDestination, ...interactiveSites(), ...potential]) {
+        if (!site || drawn.has(site) || !site.available || site.id === active?.id || site.driver) continue;
         const x = left + site.x * scale;
         const y = top + site.y * scale;
         if (x < -8 || y < -8 || x > size.width + 8 || y > size.height + 8) continue;
@@ -520,6 +540,7 @@
         if (!pointed && bins.has(bin)) continue;
         bins.add(bin);
         drawn.add(site);
+        ctx.globalAlpha = fleet && !site.shared && !isNpc(site.type) && !pointed ? 0.45 : 1;
         oval(ctx, x, y, pointed ? 9 : 7, pointed ? 9 : 7, pointed ? '#fff0c0' : '#142c35');
         oval(ctx, x, y, pointed ? 7 : 5.7, pointed ? 7 : 5.7, types[site.type].color);
         ctx.fillStyle = '#15272b';
@@ -533,7 +554,7 @@
 
     return {
       get active() { return active; }, interact, exit, update, updateProximity, travel, recoverSkis,
-      draw, drawMap, setRemotePlayers,
+      draw, drawMap, setFleet, mountShared,
       drawRemote,
     };
   }

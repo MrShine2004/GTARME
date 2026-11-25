@@ -8,6 +8,7 @@ const path = require('node:path');
 const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
+const Fleet = require('./fleet.cjs');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const hosted = Boolean(process.env.PORT);
@@ -75,6 +76,7 @@ function shotBlocked(x, y, angle, range) {
 
 const players = new Map();
 const races = new RaceRooms();
+const fleet = new Fleet();
 const worldShots = new Map();
 const processedShots = new Map();
 const mime = new Map([
@@ -96,7 +98,10 @@ function ipv4Bits(address) {
 
 function prunePlayers(now) {
   for (const [id, player] of players) {
-    if (now - player.updated > 5000) players.delete(id);
+    if (now - player.updated > 5000) {
+      players.delete(id);
+      fleet.disconnect(id, now);
+    }
     else if (player.health === 0 && now >= player.respawnAt) {
       player.health = 3;
       player.respawnAt = 0;
@@ -106,7 +111,7 @@ function prunePlayers(now) {
 
 function activePlayers(now) {
   prunePlayers(now);
-  return [...players].map(([id, { updated, respawnAt, ...player }]) => ({ id, ...player }));
+  return [...players].map(([id, { updated, respawnAt, sessionToken, ...player }]) => ({ id, ...player }));
 }
 
 function acceptShots(data, now) {
@@ -152,6 +157,12 @@ function multiplayerSnapshot(now = Date.now()) {
   return { players: activePlayers(now), shots: activeShots };
 }
 
+setInterval(() => {
+  const now = Date.now();
+  prunePlayers(now);
+  fleet.tick(players, now);
+}, 1000).unref();
+
 const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
 const subnet = ipv4Bits(host) & mask;
 
@@ -172,7 +183,7 @@ const server = http.createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     if (request.method === 'GET') {
-      response.end(JSON.stringify(multiplayerSnapshot()));
+      response.end(JSON.stringify({ ...multiplayerSnapshot(), ...fleet.snapshot() }));
       return;
     }
     if (request.method === 'POST') {
@@ -182,19 +193,26 @@ const server = http.createServer((request, response) => {
         try {
           const data = JSON.parse(body);
           if (typeof data.id !== 'string' || !/^[a-f0-9-]{16,40}$/.test(data.id) || !['x', 'y', 'angle'].every((key) => Number.isFinite(data[key]) && Math.abs(data[key]) < 10000000)) throw new Error('invalid state');
+          const now = Date.now();
+          prunePlayers(now);
+          const previous = players.get(data.id);
+          if (typeof data.sessionToken !== 'string' || !/^[a-f0-9]{48}$/.test(data.sessionToken) ||
+              (previous && previous.sessionToken !== data.sessionToken)) {
+            response.writeHead(403).end();
+            return;
+          }
           const color = typeof data.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : '#d98455';
           const model = carModels.has(data.model) ? data.model : 'vaz';
           const transport = transportTypes.has(data.transport) ? data.transport : null;
           const mode = data.mode === 'foot' ? 'foot' : data.mode === 'transport' && transport ? 'transport' : 'car';
           const transportId = typeof data.transportId === 'string' && /^[a-z0-9:_-]{1,80}$/i.test(data.transportId) ? data.transportId : '';
           const altitude = Number.isFinite(data.altitude) ? Math.max(0, Math.min(data.altitude, 2_000)) : 0;
-          const now = Date.now();
-          const previous = players.get(data.id);
           const health = previous?.health === 0 && now >= previous.respawnAt ? 3 : previous?.health ?? 3;
           const carX = Number.isFinite(data.carX) ? data.carX : data.x;
           const carY = Number.isFinite(data.carY) ? data.carY : data.y;
           const carAngle = Number.isFinite(data.carAngle) ? data.carAngle : data.angle;
-          players.set(data.id, {
+          const player = {
+            sessionToken: data.sessionToken,
             x: data.x, y: data.y, angle: data.angle, color, model,
             carX, carY, carAngle,
             nitroActive: mode === 'car' && health > 0 && data.nitroActive === true,
@@ -202,11 +220,15 @@ const server = http.createServer((request, response) => {
             health, score: previous?.score || 0,
             respawnAt: health === 0 ? previous.respawnAt : 0,
             updated: now,
-          });
-          prunePlayers(now);
+          };
+          const room = races.membership.get(data.id);
+          const locked = room && ['countdown', 'running'].includes(room.stage) && !room.members.get(data.id)?.finishedAt;
+          fleet.sync(data.id, player, data, previous, now, locked);
+          players.set(data.id, player);
+          fleet.tick(players, now);
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, players, now);
-          response.end(JSON.stringify({ ...multiplayerSnapshot(now), race }));
+          response.end(JSON.stringify({ ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player), race }));
         } catch { response.writeHead(400).end(); }
       });
       return;

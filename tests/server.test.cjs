@@ -2,11 +2,13 @@
 
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
+const { sites } = require('../fleet-sites.json');
 
-test('Node serves the game and exchanges snapshots between two players', { timeout: 15000 }, async (t) => {
+test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 20000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
   const root = path.resolve(__dirname, '..');
@@ -39,20 +41,22 @@ test('Node serves the game and exchanges snapshots between two players', { timeo
 
   const initial = await request('/multiplayer');
   assert.deepEqual((await initial.json()).players, []);
-  const player = (x) => ({ id: randomUUID(), x, y: 500, angle: 0, mode: 'car', model: 'vaz' });
-  async function sync(state) {
+  const player = (x) => ({ id: randomUUID(), sessionToken: randomBytes(24).toString('hex'), x, y: 500, angle: 0, mode: 'car', model: 'vaz' });
+  async function snapshot(state) {
     const response = await request('/multiplayer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state),
     });
     assert.equal(response.status, 200);
-    return (await response.json()).players;
+    return response.json();
   }
+  async function sync(state) { return (await snapshot(state)).players; }
   const first = player(500);
   const second = player(510);
   assert.deepEqual((await sync(first)).map(({ id }) => id), [first.id]);
   const otherView = await sync(second);
   assert.equal(otherView.find(({ id }) => id === first.id)?.x, first.x);
   assert.equal(otherView.length, 2);
+  assert(!otherView.some((p) => Object.hasOwn(p, 'sessionToken')));
   const firstView = await sync({ ...first, x: 504 });
   assert.equal(firstView.find(({ id }) => id === second.id)?.x, second.x);
   assert.equal(firstView.find(({ id }) => id === first.id)?.x, 504);
@@ -67,4 +71,35 @@ test('Node serves the game and exchanges snapshots between two players', { timeo
     await sync({ ...first, ...state });
     assert.equal((await sync(second)).find(({ id }) => id === first.id)?.nitroActive, false);
   }
+
+  const site = sites.find(({ type }) => type === 'bicycle');
+  const onFoot = { mode: 'foot', x: site.x + 4, y: site.y, angle: 0 };
+  Object.assign(first, onFoot);
+  Object.assign(second, onFoot);
+  await Promise.all([snapshot(first), snapshot(second)]);
+  let shared;
+  for (let retry = 0; retry < 10 && !shared; retry++) {
+    shared = (await snapshot(first)).vehicles.find((v) => v.siteId === site.id);
+    if (!shared) await delay(220);
+  }
+  assert(shared, 'a nearby site is stocked');
+  const cmd = (action) => ({ action, id: randomUUID(), vehicleId: shared.id });
+  const claim = (player) => snapshot({ ...player, vehicleCommand: cmd('claim') });
+  const attempts = await Promise.all([claim(first), claim(second)]);
+  assert.deepEqual(attempts.map((s) => s.vehicleAck.status).sort(), ['claimed', 'unavailable']);
+  const driver = attempts[0].vehicleAck.status === 'claimed' ? first : second;
+  const observer = driver === first ? second : first;
+  assert.equal((await snapshot(observer)).vehicles.find((v) => v.id === shared.id).driver, driver.id);
+  const denied = await snapshot({ ...observer, x: site.x + 20, mode: 'transport', transport: 'bicycle', vehicleId: shared.id });
+  assert.equal(denied.vehicles.find((v) => v.id === shared.id).x, shared.x);
+  assert.equal(denied.players.find((p) => p.id === observer.id).mode, 'foot');
+  const moving = { ...driver, mode: 'transport', transport: 'bicycle', vehicleId: shared.id, x: site.x + 2 };
+  assert.equal((await snapshot(moving)).vehicles.find((v) => v.id === shared.id).x, moving.x);
+  assert.equal((await snapshot({ ...driver, vehicleCommand: cmd('release') })).vehicleAck.status, 'released');
+  assert.equal((await claim(observer)).vehicleAck.status, 'claimed');
+  await delay(5200);
+  const afterDisconnect = await snapshot(driver);
+  assert.equal(afterDisconnect.vehicles.find((v) => v.id === shared.id).driver, null);
+  assert.equal(afterDisconnect.vehicles.find((v) => v.id === shared.id).x, moving.x);
+  assert(!afterDisconnect.players.some((p) => p.id === observer.id));
 });
