@@ -1,0 +1,171 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+let namedDraws = 0;
+class MockPath { moveTo(...a) { valid(a); } lineTo(...a) { valid(a); } quadraticCurveTo(...a) { valid(a); } closePath() {} }
+const gradient = { addColorStop() {} };
+function valid(args) { assert(!args.some((v) => typeof v === 'number' && !Number.isFinite(v)), 'Invalid canvas coordinate'); }
+const ctx = new Proxy({}, { get(target, key) {
+  if (key === 'measureText') return (text) => ({width: text.length * 6});
+  if (key === 'createImageData') return (width,height) => ({data:new Uint8ClampedArray(width*height*4)});
+  if (typeof key === 'string' && key.startsWith('create')) return () => gradient;
+  return target[key] || ((...args) => {
+    valid(args);
+    if (key === 'drawImage') namedDraws += 1;
+  });
+} });
+class Element {
+  constructor(id) {
+    this.id=id;
+    this.events=new Map();
+    this.attributes=new Map();
+    this.style={setProperty:(key,value)=>this.attributes.set(key,value)};
+    this.dataset={};
+    this.classList={ add(){},remove(){},toggle(){} };
+    this.children=[];
+    this.textContent='';
+    this.value=id==='carColor'?'#25282b':id==='trafficDensity'?'35':'';
+    this.hidden=['mapPanel','settingsPanel','ferryPrompt'].includes(id);
+  }
+  addEventListener(type,handler) { if (!this.events.has(type)) this.events.set(type,[]);this.events.get(type).push(handler); }
+  dispatch(type,event={}) { for(const handler of this.events.get(type)||[]) handler({ preventDefault(){}, target:this, ...event }); }
+  closest(){return this;}
+  focus(){document.activeElement=this;}
+  matches(){return false;}
+  getBoundingClientRect(){return {left:0,top:0,width:this.id==='gameCanvas'?1360:this.id==='miniMap'?220:800,height:this.id==='gameCanvas'?780:this.id==='miniMap'?138:620};}
+  getContext(){return ctx;}
+  setAttribute(key,value){this.attributes.set(key,value);}
+  showModal(){this.open=true;}
+  close(){this.open=false;}
+  setPointerCapture(){}
+  append(...nodes){this.children.push(...nodes);}
+  prepend(...nodes){this.children.unshift(...nodes);}
+  querySelector(selector){return this.queries?.get(selector) ?? null;}
+  querySelectorAll(){return [];}
+}
+class Image extends Element {
+  constructor(){super('image');}
+  set src(x){assert(fs.existsSync('dist/'+x));this.width=2496;this.height=2800;this.dispatch('load');}
+}
+const markup = fs.readFileSync('dist/index.html','utf8');
+const ids = [...markup.matchAll(/\bid="([^"]+)"/g)].map(([_,id])=>[id,new Element(id)]);
+const elements = Object.fromEntries(ids);
+const controls = ['up','down','left','right','brake'].map((action) => { const el=new Element(action); el.dataset.action=action;return el; });
+const document = new Element('document');
+document.documentElement = new Element('html');
+document.hidden = true;
+document.queries = new Map(['main', '.game', '.navigation', '.nitro-readout', '.car-name'].map((name) => [name, new Element(name)]));
+elements.mapPanel.queries = new Map([['.map-actions', new Element('.map-actions')]]);
+document.createElement = (tag) => new Element(tag);
+document.getElementById = (id) => elements[id] || null;
+document.querySelectorAll = () => controls;
+const window = new Element('window');
+window.devicePixelRatio=1;
+window.location={protocol:'file:', search:''};
+const storage=new Map();
+window.localStorage={getItem:(key)=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
+storage.set('hm-drive-yandex-world', 'off');
+storage.set('hm-drive-traffic', '0');
+const queue=[];
+const sandbox = { window, document, location:window.location, Image, console, performance, URLSearchParams, atob, Path2D:MockPath, requestAnimationFrame:(handler)=>queue.push(handler) };
+vm.createContext(sandbox);
+const boot = performance.now();
+for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
+  const script=match[1];
+  let code=fs.readFileSync('dist/'+script,'utf8');
+  if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, 'window.test = { car, blocked, dry, roads, segments, tiles, roadClearance, width, height, ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry, updateCrossing, paintScene, pickMapPoint, get crossing(){return crossing;}, get start(){return selectedStart;}, get satellite(){return satellite;}, get color(){return carColor;} }; })();');
+  vm.runInContext(code,sandbox,{filename:script});
+}
+const ready = performance.now() - boot;
+const city=window.DistrictData, game=window.test, car=game.car;
+assert(game.satellite, 'local imagery loads in the single game mode');
+assert.equal(elements.carModel.children.length, 20, 'all cars are selectable');
+assert.equal(game.color,'#25282b');
+assert.equal(city.metersPerUnit,1);
+assert.equal(game.blocked(car.x,car.y,car.angle), false, 'spawn obstructed');
+assert(game.roadClearance(car.x,car.y)<0,'spawn on road');
+assert(game.roads.length>=4000);
+assert(game.destinations.length>220);
+const spawn={...car};
+let now=4;
+function run(count) {
+  for (let i=0;i<count;i++) {
+    const input=queue.splice(0);
+    assert(input.length>0);
+    for(const callback of input) callback(now);
+    now+=1000/60;
+  }
+}
+const down=(code) => document.dispatch('keydown',{code});
+const up=(code) => document.dispatch('keyup',{code});
+const first=performance.now();
+run(5);
+const firstFrames=performance.now()-first;
+assert.equal(Number(elements.speedValue.textContent),0);
+assert(elements.miniMapScale.textContent.includes('м'));
+assert(namedDraws>0);
+down('KeyW');run(100);up('KeyW');
+assert(car.speed>3,'accelerates');
+assert(Number(elements.speedValue.textContent)>10);
+assert(Math.hypot(car.x-spawn.x,car.y-spawn.y)>2);
+const steering=car.angle;
+down('ArrowRight');run(27);up('ArrowRight');
+assert(Math.abs(car.angle-steering)>0.1,'steering');
+const beforeBraking = Math.abs(car.speed);
+down('Space');run(50);up('Space');
+assert(Math.abs(car.speed) < beforeBraking,'handbrake slows the car');
+elements.settingsButton.dispatch('click');
+assert(elements.settingsPanel.open);
+elements.carColor.value='#0c7945';elements.carColor.dispatch('input');
+assert.equal(game.color,'#0c7945');
+assert.equal(storage.get('hm-drive-color'),'#0c7945');
+elements.trafficDensity.value='0';elements.trafficDensity.dispatch('input');
+assert.equal(game.traffic.vehicles.length,0);
+assert.equal(elements.trafficDensityValue.textContent,'0 %');
+elements.closeSettingsButton.dispatch('click');
+assert(!elements.settingsPanel.open);
+down('KeyM');run(3);
+assert(elements.mapPanel.open);
+assert(elements.overviewMapScale.textContent.includes('км'));
+const target=game.destinations.find((p)=>p.name==='Микряково');
+assert(target);
+elements.destinationSelect.value=String(game.destinations.indexOf(target));elements.destinationSelect.dispatch('change');
+assert.equal(elements.travelButton.disabled,false);
+elements.travelButton.dispatch('click');run(3);
+assert(!elements.mapPanel.open);
+assert(Math.hypot(target.x-car.x,target.y-car.y)<350,'travel to settlement');
+assert(game.roadClearance(car.x,car.y)<0&&game.dry(car.x,car.y));
+down('KeyM');run(2);
+elements.mapZoomIn.dispatch('click');run(2);
+assert(game.overviewView.zoom>1,'zoom in');
+const p=game.travelPosition(target);
+const transform=game.mapTransform(800,620,true);
+const click={x:p.x*transform.scale+transform.left, y:p.y*transform.scale+transform.top};
+game.pickMapPoint(click);
+assert.equal(elements.spawnButton.disabled,false);
+elements.spawnButton.dispatch('click');run(2);
+assert(!elements.mapPanel.open);
+assert(Math.hypot(p.x-car.x,p.y-car.y)<25,'map pick start');
+const selected={...car};
+down('KeyW');run(30);up('KeyW');down('KeyR');run(1);
+assert.equal(car.x,selected.x,'R to chosen start');
+const route=game.ferryRoutes.find((r)=>r.name.includes('Коротни'));
+assert(route,'real two-bank ferry is usable');
+for(let i=0;i<2;i++){
+ const from=route.landings[i],to=route.landings[1-i];
+ game.reset(from);run(6);
+ assert.equal(elements.ferryPrompt.hidden,false,'ferry prompt at both docks');
+ elements.ferryButton.dispatch('click');
+ assert(game.crossing,'board');
+ for(let step=0;step<40 && game.crossing;step++)game.updateCrossing(1);
+ assert(!game.crossing);
+ assert.equal(car.x,to.x,'disembark on other bank');
+ assert.equal(car.y,to.y);
+ assert(game.dry(car.x,car.y));
+}
+const pedal=controls.find((el)=>el.id==='down');
+pedal.dispatch('pointerdown',{pointerId:1});run(32);pedal.dispatch('pointerup',{pointerId:1});
+assert(car.speed<0,'touch reverse works');
+assert(namedDraws>200);
+console.log(`Game smoke OK: driving, controls, settings, map, ferry and touch (${Math.round(ready + firstFrames)} ms startup)`);

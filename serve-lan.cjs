@@ -13,9 +13,10 @@ const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const hosted = Boolean(process.env.PORT);
 const host = hosted ? '0.0.0.0' : hostArgument;
 const port = Number(hosted ? process.env.PORT : portArgument);
+const loopback = !hosted && host === '127.0.0.1';
 const interfaces = Object.values(os.networkInterfaces()).flat();
 const adapter = hosted ? null : interfaces.find((address) => address.family === 'IPv4' && !address.internal && address.address === host);
-if ((!hosted && !adapter) || !Number.isInteger(port) || port < 1024 || port > 65535) {
+if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback && port === 0) && (port < 1024 || port > 65535))) {
   console.error('Usage: node serve-lan.cjs <local IPv4 address> [port]');
   process.exit(1);
 }
@@ -151,8 +152,8 @@ function multiplayerSnapshot(now = Date.now()) {
   return { players: activePlayers(now), shots: activeShots };
 }
 
-const mask = hosted ? 0 : ipv4Bits(adapter.netmask);
-const subnet = hosted ? 0 : ipv4Bits(host) & mask;
+const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
+const subnet = ipv4Bits(host) & mask;
 
 const server = http.createServer((request, response) => {
   if (!hosted) {
@@ -271,6 +272,7 @@ server.on('error', (error) => {
 });
 
 server.listen(port, host, () => {
-  const base = hosted ? `listening on ${port}` : `http://${host}:${port}/`;
+  const boundPort = server.address().port;
+  const base = hosted ? `listening on ${boundPort}` : `http://${host}:${boundPort}/`;
   console.log(base);
 });
