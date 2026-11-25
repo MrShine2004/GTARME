@@ -26,6 +26,10 @@
 
 ### Google Maps
 
+Для локального запуска только с Google задайте в `.env` `MAP_PROFILE=google` и `GOOGLE_MAPS_BROWSER_KEY`, затем выполните `npm run start:google`. Откройте `http://127.0.0.1:8080/`. В этом профиле поездка и большая карта показывают Google Maps, а настройки предлагают спутник и гибрид. При недоступности Google остаются игровые объекты и маркеры. Обычный запуск `npm start` без загрузки этого файла сохраняет существующие источники.
+
+### Совместное использование источников
+
 Перед включением проверьте, что применимый договор Google разрешает использование Maps JavaScript API в игре вместе с независимыми источниками картографии. Стандартные условия вне ЕЭЗ ограничивают использование Google Maps вместе с другими картами и рядом с ними. Наличие ключа само по себе не даёт такого разрешения. [Стандартные условия Google](https://cloud.google.com/maps-platform/terms), [условия ЕЭЗ](https://cloud.google.com/terms/maps-platform/eea).
 
 1. В разрешённом проекте Google Cloud подключите биллинг и включите **Maps JavaScript API**. Создайте браузерный ключ с ограничениями **Websites** и **Maps JavaScript API**. Укажите фактические адреса игры, например `http://127.0.0.1:8080/*` и `https://example.onrender.com/*`. Установите подходящие квоты. [Ограничения ключей](https://developers.google.com/maps/api-security-best-practices), [оплата и квоты](https://developers.google.com/maps/documentation/javascript/usage-and-billing).

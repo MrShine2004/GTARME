@@ -12,6 +12,7 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   const env = { ...process.env };
   delete env.PORT;
   delete env.GOOGLE_MAPS_PERMITTED;
+  delete env.MAP_PROFILE;
   const root = path.resolve(__dirname, '..');
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });
   t.after(() => server.kill());
@@ -36,6 +37,9 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   const maps = await request('/map-config');
   assert.deepEqual(await maps.json(), { googleMapsKey: '' });
   assert.equal(maps.headers.get('cache-control'), 'no-store');
+  const mapScript = await request('/map-config.js');
+  assert.match(await mapScript.text(), /"googleOnly":false/);
+  assert.equal(mapScript.headers.get('cache-control'), 'no-store');
   for (const [route, type] of [['/', 'text/html'], ['/advanced.html', 'text/html'], ['/game.js', 'text/javascript'], ['/district-data.js', 'text/javascript'], ['/district-satellite.webp', 'image/webp']]) {
     const response = await request(route, { method: 'HEAD' });
     assert.equal(response.status, 200, route);

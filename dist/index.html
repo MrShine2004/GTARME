@@ -15,6 +15,7 @@
   <script src="geo-chunks.js" defer></script>
   <script src="satellite-sources.js" defer></script>
   <script src="local-imagery.js" defer></script>
+  <script src="map-config.js" defer></script>
   <script src="yandex-imagery.js" defer></script>
   <script src="google-imagery.js" defer></script>
   <script src="elevation-data.js" defer></script>
@@ -227,11 +228,11 @@
           <label class="setting-row" for="imageryMode">
             <span>Фон мира</span>
             <select id="imageryMode">
-              <option value="auto">Яндекс Карты с резервом</option>
+              <option value="auto" data-other-map>Яндекс Карты с резервом</option>
               <option value="google">Google Maps · спутник</option>
               <option value="google-hybrid">Google Maps · гибрид</option>
-              <option value="archive">Снимки Sentinel‑2</option>
-              <option value="vector">Игровая карта</option>
+              <option value="archive" data-other-map>Снимки Sentinel‑2</option>
+              <option value="vector" data-other-map>Игровая карта</option>
             </select>
           </label>
           <small id="worldSatelliteStatus" class="world-satellite-status" aria-live="polite"></small>

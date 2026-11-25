@@ -465,6 +465,7 @@
     80: [45, 83, 100, 95], 90: [65, 100, 71, 97],
   };
   let imageryMode = 'auto';
+  const googleOnly = window.DriveMapConfig?.googleOnly === true;
   let overviewImageryView = null;
   const localImagery = window.LocalImagery.create(geoGrid, [
     ...(terrain?.satellite ? [{
@@ -728,7 +729,7 @@
       }
       seed = oldSeed;
     }
-    if (!satelliteOverlay || satelliteOverlays.roads) paintRoadTile(ctx, content);
+    if (!googleOnly && (!satelliteOverlay || satelliteOverlays.roads)) paintRoadTile(ctx, content);
     if (!satelliteOverlay || satelliteOverlays.parkedCars) {
       for (const prop of content.props) paintParkedCar(ctx, prop);
     }
@@ -1340,7 +1341,7 @@
     const endX = left + canvas.width / zoomRatio;
     const endY = top + canvas.height / zoomRatio;
     const bounds = { left, top, right: endX, bottom: endY };
-    if (imageryMode !== 'vector') {
+    if (!googleOnly && imageryMode !== 'vector') {
       const margin = 384;
       const views = [{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
         network: !mapOpen && !drivingSatellite.active && !googleDriving.active }];
@@ -1355,11 +1356,11 @@
       else googleDriving.update(googleType(), imageryCamera);
     }
     const online = drivingSatellite.active || googleDriving.active;
-    const photo = imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
+    const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
     const localSource = photo.findLast(({ left, top, width, height }) =>
       camera.x >= left && camera.x < left + width && camera.y >= top && camera.y < top + height)?.source;
     const localStatus = localSource ? `Сейчас показан Sentinel‑2 · ${localSource.resolutionM} м/пиксель`
-      : !online && imageryMode !== 'vector' ? 'Показана игровая карта. Для этой точки снимок пока недоступен.' : '';
+      : !googleOnly && !online && imageryMode !== 'vector' ? 'Показана игровая карта. Для этой точки снимок пока недоступен.' : '';
     if (localSatelliteStatus.textContent !== localStatus) localSatelliteStatus.textContent = localStatus;
     view.setTransform(1, 0, 0, 1, 0, 0);
     view.clearRect(0, 0, canvas.width, canvas.height);
@@ -1368,7 +1369,7 @@
       view.fillRect(0, 0, canvas.width, canvas.height);
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-    paintSceneTiles(bounds, online);
+    paintSceneTiles(bounds, online || googleOnly);
     if (photo.length) {
       const coverage = new Path2D();
       for (const layer of photo) {
@@ -1744,6 +1745,7 @@
   }
 
   function paintMap(target, full) {
+    if (googleOnly && !full) return;
     const { mapWidth, mapHeight } = sizeMap(target);
     const ctx = target.getContext('2d');
     const transform = mapTransform(mapWidth, mapHeight, full);
@@ -1763,9 +1765,10 @@
     const metersPerPixel = metersPerUnit / (scale * ratio);
     const imageryView = { box, overview: full, detail: !full || metersPerPixel <= 50, metersPerPixel, network: full && !online };
     if (full) overviewImageryView = imageryView;
-    const photo = imageryMode !== 'vector' && !online ? localImagery.ready(imageryView) : [];
+    const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready(imageryView) : [];
     if (full) {
-      const status = google ? 'Снимки Google Maps' : online ? 'Снимки Яндекс Карт' : photo.length ? 'Снимки Copernicus Sentinel‑2' : 'Игровая карта';
+      const status = google ? 'Снимки Google Maps' : googleOnly ? 'Снимки Google Maps пока недоступны'
+        : online ? 'Снимки Яндекс Карт' : photo.length ? 'Снимки Copernicus Sentinel‑2' : 'Игровая карта';
       if (overviewImageryStatus.textContent !== status) overviewImageryStatus.textContent = status;
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -1776,16 +1779,16 @@
     }
     ctx.translate(left, top);
     ctx.scale(scale, scale);
-    if (!online) paintMapGround(ctx, box, scale, districtView);
+    if (!online && !googleOnly) paintMapGround(ctx, box, scale, districtView);
     for (const layer of photo) paintRaster(ctx, layer, box.left, box.top, box.right, box.bottom);
-    if (!google) {
+    if (!google && !googleOnly) {
       if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView);
       paintFerryRoutes(ctx, scale);
       if (full) paintBoundary(ctx, scale);
     }
 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    if (full && !google) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
+    if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     races.drawMap(ctx, transform, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
@@ -1902,7 +1905,7 @@
     }
     const offsetX = point ? point.x - box.width / 2 : 0;
     const offsetY = point ? point.y - box.height / 2 : 0;
-    const fromFit = overviewView.zoom === 1 && !point;
+    const fromFit = !googleOnly && overviewView.zoom === 1 && !point;
     const focus = fromFit ? pickedPlace() || car : overviewView;
     const nextScale = oldScale * zoom / overviewView.zoom;
     overviewView.zoom = zoom;
@@ -2391,7 +2394,11 @@
     setupMultiplayer();
     setupSatelliteOverlays();
     const savedMode = readPreference('hm-drive-imagery');
-    if (['auto', 'google', 'google-hybrid', 'archive', 'vector'].includes(savedMode)) imageryMode = savedMode;
+    if (googleOnly) {
+      imageryMode = readPreference('hm-drive-google-imagery') === 'google-hybrid' ? 'google-hybrid' : 'google';
+      for (const option of imageryModeInput.querySelectorAll('[data-other-map]')) option.hidden = option.disabled = true;
+      document.querySelector('.game')?.classList.add('google-only');
+    } else if (['auto', 'google', 'google-hybrid', 'archive', 'vector'].includes(savedMode)) imageryMode = savedMode;
     else if (readPreference('hm-drive-yandex-world') === 'off') {
       imageryMode = readPreference('hm-drive-satellite') === 'off' ? 'vector' : 'archive';
     }
@@ -2797,7 +2804,7 @@
   });
   imageryModeInput.addEventListener('change', () => {
     imageryMode = imageryModeInput.value;
-    storePreference('hm-drive-imagery', imageryMode);
+    storePreference(googleOnly ? 'hm-drive-google-imagery' : 'hm-drive-imagery', imageryMode);
     syncImagerySettings();
     lastMap = 0;
     redrawOverview();

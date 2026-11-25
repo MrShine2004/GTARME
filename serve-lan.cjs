@@ -133,8 +133,14 @@ const server = http.createServer((request, response) => {
     }
   }
   const pathname = request.url.split('?')[0];
+  if (pathname === '/map-config.js' && request.method === 'GET') {
+    const googleOnly = process.env.MAP_PROFILE === 'google';
+    response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' })
+      .end(`window.DriveMapConfig = ${JSON.stringify({ googleOnly })};`);
+    return;
+  }
   if (pathname === '/map-config' && request.method === 'GET') {
-    const googleMapsKey = process.env.GOOGLE_MAPS_PERMITTED === 'true'
+    const googleMapsKey = process.env.MAP_PROFILE === 'google' || process.env.GOOGLE_MAPS_PERMITTED === 'true'
       ? process.env.GOOGLE_MAPS_BROWSER_KEY?.trim() || '' : '';
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
       .end(JSON.stringify({ googleMapsKey }));
