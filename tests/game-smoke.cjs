@@ -74,7 +74,8 @@ storage.set('hm-drive-yandex-world', 'off');
 storage.set('hm-drive-satellite-season', 'winter');
 storage.set('hm-drive-traffic', '0');
 const queue=[];
-const sandbox = { window, document, location:window.location, Image, console, performance, URLSearchParams, atob, Path2D:MockPath, requestAnimationFrame:(handler)=>queue.push(handler) };
+const sandbox = { window, document, location:window.location, Image, console, performance, URLSearchParams, atob,
+  setTimeout, clearTimeout, Path2D:MockPath, requestAnimationFrame:(handler)=>queue.push(handler) };
 vm.createContext(sandbox);
 const boot = performance.now();
 for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {

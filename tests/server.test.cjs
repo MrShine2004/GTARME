@@ -11,6 +11,7 @@ const { sites } = require('../fleet-sites.json');
 test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 20000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
+  delete env.GOOGLE_MAPS_PERMITTED;
   const root = path.resolve(__dirname, '..');
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });
   t.after(() => server.kill());
@@ -32,6 +33,9 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   const health = await request('/healthz');
   assert.equal(health.status, 200);
   assert.equal(await health.text(), 'ok');
+  const maps = await request('/map-config');
+  assert.deepEqual(await maps.json(), { googleMapsKey: '' });
+  assert.equal(maps.headers.get('cache-control'), 'no-store');
   for (const [route, type] of [['/', 'text/html'], ['/advanced.html', 'text/html'], ['/game.js', 'text/javascript'], ['/district-data.js', 'text/javascript'], ['/district-satellite.webp', 'image/webp']]) {
     const response = await request(route, { method: 'HEAD' });
     assert.equal(response.status, 200, route);

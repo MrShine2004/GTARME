@@ -16,6 +16,7 @@
   <script src="satellite-sources.js" defer></script>
   <script src="local-imagery.js" defer></script>
   <script src="yandex-imagery.js" defer></script>
+  <script src="google-imagery.js" defer></script>
   <script src="elevation-data.js" defer></script>
   <script src="advanced-data.js" defer></script>
   <script src="car-models.js" defer></script>
@@ -31,6 +32,7 @@
 <body>
   <main class="game" aria-label="Марий Эл — свободная поездка">
     <div id="satelliteWorld" class="satellite-world" aria-hidden="true"></div>
+    <div id="googleWorld" class="satellite-world google-satellite"></div>
     <canvas id="gameCanvas" class="game-canvas" tabindex="-1" aria-label="Игровой вид сверху">
       Для игры нужен браузер с поддержкой Canvas.
     </canvas>
@@ -168,6 +170,7 @@
         </div>
         <div class="overview-wrap">
           <div id="satelliteOverview" class="satellite-world" aria-hidden="true"></div>
+          <div id="googleOverview" class="satellite-world google-satellite"></div>
           <canvas id="overviewCanvas" width="960" height="660" tabindex="0" aria-label="Обзорная карта Республики Марий Эл. Север вверху." aria-describedby="overviewMapScale overviewMapHelp"></canvas>
           <span id="overviewMapScale" class="visually-hidden"></span>
           <span id="overviewMapHelp" class="visually-hidden">Перетаскивайте карту, чтобы осмотреть республику. Нажмите на карту, чтобы выбрать точку старта. Кнопки меняют масштаб.</span>
@@ -225,6 +228,8 @@
             <span>Фон мира</span>
             <select id="imageryMode">
               <option value="auto">Яндекс Карты с резервом</option>
+              <option value="google">Google Maps · спутник</option>
+              <option value="google-hybrid">Google Maps · гибрид</option>
               <option value="archive">Снимки Sentinel‑2</option>
               <option value="vector">Игровая карта</option>
             </select>

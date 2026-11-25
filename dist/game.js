@@ -1325,7 +1325,8 @@
     const baseZoom = clamp(center / 130, 5, 8.15);
     const focus = activeActor();
     const altitude = focus.altitude || 0;
-    const zoom = baseZoom * [0.66, 1, 1.38][camera.mode] / (1 + altitude / 80);
+    const desiredZoom = baseZoom * [0.66, 1, 1.38][camera.mode] / (1 + altitude / 80);
+    const zoom = googleType() ? Math.min(desiredZoom, googleDriving.maximumScale(focus.x, focus.y)) : desiredZoom;
     const motion = 1 - Math.exp(-dt * 5);
     const forward = clamp((focus.speed || 0) * 0.68, -8, 26 + altitude * 0.29);
     camera.zoom += (zoom - camera.zoom) * motion;
@@ -1342,16 +1343,18 @@
     if (imageryMode !== 'vector') {
       const margin = 384;
       const views = [{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
-        network: !mapOpen && !drivingSatellite.active }];
+        network: !mapOpen && !drivingSatellite.active && !googleDriving.active }];
       if (mapOpen && overviewImageryView) views.push(overviewImageryView);
       localImagery.update(views);
     }
-    if (wantsYandex() && !mapOpen) {
-      drivingSatellite.update({
+    if (!mapOpen && (wantsYandex() || googleType())) {
+      const imageryCamera = {
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: ratio,
-      });
+      };
+      if (wantsYandex()) drivingSatellite.update(imageryCamera);
+      else googleDriving.update(googleType(), imageryCamera);
     }
-    const online = drivingSatellite.active;
+    const online = drivingSatellite.active || googleDriving.active;
     const photo = imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
     const localSource = photo.findLast(({ left, top, width, height }) =>
       camera.x >= left && camera.x < left + width && camera.y >= top && camera.y < top + height)?.source;
@@ -1576,7 +1579,7 @@
     const kilometers = String(meters / 1000).replace('.', ',');
     const label = meters >= 1000 ? `${kilometers} км` : `${meters} м`;
     const x = full ? 15 : 7;
-    const y = mapHeight - (full ? 14 : 8);
+    const y = mapHeight - (full ? (googleOverview.active ? 43 : 14) : 8);
     ctx.font = '500 11px system-ui, sans-serif';
     ctx.textBaseline = 'bottom';
     ctx.strokeStyle = '#132324';
@@ -1748,17 +1751,21 @@
     if (scale <= 0) return;
     const box = mapExtents(transform, mapWidth, mapHeight);
     const districtView = full && overviewView.zoom <= 4.1;
-    if (full && mapOpen && wantsYandex() && yandexReady) {
-      ensureYandexOverview();
-      mapSatellite.update({ x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: ratio });
+    if (full && mapOpen) {
+      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: ratio };
+      if (wantsYandex() && yandexReady) {
+        ensureYandexOverview();
+        mapSatellite.update(imageryCamera);
+      } else if (googleType()) googleOverview.update(googleType(), imageryCamera);
     }
-    const online = full && mapSatellite.active;
+    const google = full && googleOverview.active;
+    const online = google || (full && mapSatellite.active);
     const metersPerPixel = metersPerUnit / (scale * ratio);
     const imageryView = { box, overview: full, detail: !full || metersPerPixel <= 50, metersPerPixel, network: full && !online };
     if (full) overviewImageryView = imageryView;
     const photo = imageryMode !== 'vector' && !online ? localImagery.ready(imageryView) : [];
     if (full) {
-      const status = online ? 'Снимки Яндекс Карт' : photo.length ? 'Снимки Copernicus Sentinel‑2' : 'Игровая карта';
+      const status = google ? 'Снимки Google Maps' : online ? 'Снимки Яндекс Карт' : photo.length ? 'Снимки Copernicus Sentinel‑2' : 'Игровая карта';
       if (overviewImageryStatus.textContent !== status) overviewImageryStatus.textContent = status;
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -1771,12 +1778,14 @@
     ctx.scale(scale, scale);
     if (!online) paintMapGround(ctx, box, scale, districtView);
     for (const layer of photo) paintRaster(ctx, layer, box.left, box.top, box.right, box.bottom);
-    if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView);
-    paintFerryRoutes(ctx, scale);
-    if (full) paintBoundary(ctx, scale);
+    if (!google) {
+      if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView);
+      paintFerryRoutes(ctx, scale);
+      if (full) paintBoundary(ctx, scale);
+    }
 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    if (full) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
+    if (full && !google) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     races.drawMap(ctx, transform, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
@@ -2236,6 +2245,8 @@
   const overviewSatellite = byId('satelliteOverview');
   const overviewImageryStatus = byId('overviewImageryStatus');
   const drivingSatellite = window.YandexImagery.create(worldSatellite, geoGrid, satelliteStatus);
+  const googleDriving = window.GoogleImagery.create(byId('googleWorld'), geoGrid, satelliteStatus);
+  const googleOverview = window.GoogleImagery.create(byId('googleOverview'), geoGrid, redrawOverview);
   let overviewOnline = false;
   const mapSatellite = window.YandexImagery.create(overviewSatellite, geoGrid, () => {
     if (overviewOnline === mapSatellite.active) return;
@@ -2270,6 +2281,12 @@
 
   function wantsYandex() {
     return imageryMode === 'auto';
+  }
+
+  function googleType() {
+    if (imageryMode === 'google') return 'satellite';
+    if (imageryMode === 'google-hybrid') return 'hybrid';
+    return null;
   }
 
   function createYandexMap(host, x, y, zoom) {
@@ -2348,6 +2365,8 @@
   function syncImagerySettings() {
     drivingSatellite.reset();
     mapSatellite.reset();
+    googleDriving.reset();
+    googleOverview.reset();
     overviewOnline = false;
     if (wantsYandex()) {
       if (yandexReady) satelliteStatus('tiles-loading', 'Загружаем снимки Яндекса…');
@@ -2372,7 +2391,7 @@
     setupMultiplayer();
     setupSatelliteOverlays();
     const savedMode = readPreference('hm-drive-imagery');
-    if (['auto', 'archive', 'vector'].includes(savedMode)) imageryMode = savedMode;
+    if (['auto', 'google', 'google-hybrid', 'archive', 'vector'].includes(savedMode)) imageryMode = savedMode;
     else if (readPreference('hm-drive-yandex-world') === 'off') {
       imageryMode = readPreference('hm-drive-satellite') === 'off' ? 'vector' : 'archive';
     }
@@ -2612,7 +2631,7 @@
     if (now - lastMap > 78 || !lastMap) {
       lastMap = now;
       updateHud();
-      paintMap(miniMap, false);
+      if (!googleDriving.active) paintMap(miniMap, false);
     }
     requestAnimationFrame(frame);
   }

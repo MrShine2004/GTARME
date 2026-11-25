@@ -133,6 +133,13 @@ const server = http.createServer((request, response) => {
     }
   }
   const pathname = request.url.split('?')[0];
+  if (pathname === '/map-config' && request.method === 'GET') {
+    const googleMapsKey = process.env.GOOGLE_MAPS_PERMITTED === 'true'
+      ? process.env.GOOGLE_MAPS_BROWSER_KEY?.trim() || '' : '';
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+      .end(JSON.stringify({ googleMapsKey }));
+    return;
+  }
   if (pathname === '/healthz' && request.method === 'GET') {
     response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end('ok');
     return;
