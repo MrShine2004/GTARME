@@ -21,8 +21,7 @@ if not defined LAN_PID goto start
 if errorlevel 1 goto occupied
 
 echo The game server is already running.
-echo Main:     %LAN_URL%/
-echo Advanced: %LAN_URL%/advanced.html
+echo Game: %LAN_URL%/
 pause
 exit /b 0
 

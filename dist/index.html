@@ -25,18 +25,17 @@
     <header class="game-heading">
       <p class="game-mode">
         <span class="mode-rule" aria-hidden="true"></span>
-        <span id="modeLabel" data-base-only>Свободная поездка</span>
-        <span data-advanced-only>Расширенная поездка</span>
+        <span>Свободная поездка</span>
       </p>
       <h1>Марий Эл</h1>
       <p class="game-region">Горномарийский район и республика <span></span> Россия</p>
     </header>
 
-    <aside id="multiplayerStatus" class="multiplayer-status panel" data-advanced-only aria-live="polite">
+    <aside id="multiplayerStatus" class="multiplayer-status panel" aria-live="polite">
       <span class="multiplayer-indicator" aria-hidden="true"></span>
       <span id="multiplayerText">Мультиплеер: подключение…</span>
     </aside>
-    <aside id="activityHint" class="activity-hint panel" data-advanced-only aria-live="polite">
+    <aside id="activityHint" class="activity-hint panel" aria-live="polite">
       E — выйти из машины · Shift — бежать · клик/«Огонь» — лазертаг
     </aside>
 
@@ -52,7 +51,6 @@
         <kbd>M</kbd>
       </button>
       <div class="navigation-footer">
-        <a id="versionLink" class="version-link" href="index.html?version=advanced">Расширенная версия</a>
         <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
       </div>
     </aside>
@@ -72,7 +70,7 @@
       <button id="resetButton" class="tool-button panel" type="button" title="Вернуть машину на старт (R)" aria-label="Вернуть машину на старт" aria-keyshortcuts="R">
         <span class="reset-icon" aria-hidden="true"></span>
       </button>
-      <button id="vehicleToggle" class="tool-button panel" data-advanced-only type="button" title="Выйти или сесть в машину (E)" aria-label="Выйти или сесть в машину">
+      <button id="vehicleToggle" class="tool-button panel" type="button" title="Выйти или сесть в машину (E)" aria-label="Выйти или сесть в машину">
         <span aria-hidden="true">⇥</span>
       </button>
       <button id="rescueButton" class="tool-button panel" type="button" title="Воскреситься на ближайшей дороге (T)" aria-label="Воскреситься на ближайшей дороге" aria-keyshortcuts="T">
@@ -114,7 +112,7 @@
         <button type="button" class="touch-button touch-gas panel" data-action="up" aria-label="Газ">▲</button>
         <button id="touchNitro" type="button" class="touch-button touch-nitro panel" data-action="nitro" aria-label="Закись азота">N₂O</button>
       </div>
-      <button type="button" class="touch-button touch-fire panel" data-action="fire" data-advanced-only aria-label="Огонь">Огонь</button>
+      <button type="button" class="touch-button touch-fire panel" data-action="fire" aria-label="Огонь">Огонь</button>
     </div>
 
     <div id="ferryPrompt" class="ferry-prompt panel" role="group" aria-label="Паромная переправа" hidden>
@@ -199,7 +197,7 @@
           </div>
           <input id="trafficDensity" type="range" min="0" max="100" value="35">
         </div>
-        <label class="setting-row setting-toggle" data-advanced-only>
+        <label class="setting-row setting-toggle">
           <span class="setting-label">
             <span id="satelliteToggleLabel">Спутниковый фон</span>
             <small>Sentinel‑2B · 25 м/пиксель</small>
@@ -207,7 +205,7 @@
           </span>
           <input id="satelliteToggle" type="checkbox" checked>
         </label>
-        <section class="world-satellite-settings" data-advanced-only aria-label="Спутниковый мир">
+        <section class="world-satellite-settings" aria-label="Спутниковый мир">
           <label class="setting-row setting-toggle" for="worldSatelliteToggle">
             <span class="setting-label">
               <span>Детальный спутниковый мир</span>
@@ -219,7 +217,7 @@
           <input id="worldSatelliteKey" type="password" autocomplete="off" spellcheck="false" aria-label="API-ключ Яндекс Карт">
           <small id="worldSatelliteStatus" class="world-satellite-status" aria-live="polite">Спутниковый мир подключается автоматически.</small>
         </section>
-        <fieldset class="satellite-overlay-settings" data-advanced-only>
+        <fieldset class="satellite-overlay-settings">
           <legend>Игровые объекты поверх снимков</legend>
           <label><input id="overlayRoads" type="checkbox" checked> Дороги</label>
           <label><input id="overlayBuildings" type="checkbox" checked> Контуры зданий</label>

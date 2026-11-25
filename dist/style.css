@@ -35,9 +35,6 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   outline-offset: 3px;
 }
 
-html:not([data-version="advanced"]) [data-advanced-only],
-html[data-version="advanced"] [data-base-only] { display: none; }
-
 .multiplayer-status {
   position: absolute;
   z-index: 3;
@@ -251,7 +248,7 @@ html[data-version="advanced"] [data-base-only] { display: none; }
 
 .map-open kbd { margin-left: auto; }
 
-.map-attribution, .version-link {
+.map-attribution {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
@@ -263,7 +260,7 @@ html[data-version="advanced"] [data-base-only] { display: none; }
 }
 
 .map-attribution:hover { color: var(--accent); }
-.map-attribution:focus-visible, .version-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.map-attribution:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .navigation-footer {
   display: flex;
@@ -273,8 +270,6 @@ html[data-version="advanced"] [data-base-only] { display: none; }
 }
 
 .navigation-footer .map-attribution { margin-left: auto; }
-.version-link { color: #ffc396; }
-.version-link:hover { color: #ffe2c9; }
 
 kbd {
   display: inline-grid;

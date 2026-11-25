@@ -21,7 +21,6 @@
   const height = district.height;
   const landmarks = district.landmarks || [];
   const settlements = district.settlements || [];
-  const advanced = new URLSearchParams(window.location.search).get('version') === 'advanced';
   const bundledYandexApiKey = '60e508c7-6120-451a-9fd7-30255130d9f2';
   const metersPerUnit = district.metersPerUnit || 1;
   const tau = Math.PI * 2;
@@ -472,7 +471,7 @@
   }
 
   const relief = buildRelief();
-  const terrain = advanced ? window.AdvancedData : null;
+  const terrain = window.AdvancedData;
   const coverageColors = {
     10: [43, 75, 49, 138], 20: [76, 91, 50, 110], 30: [106, 115, 63, 107],
     40: [131, 119, 67, 130], 50: [129, 120, 107, 78], 60: [146, 124, 89, 103],
@@ -612,13 +611,13 @@
     ctx.restore();
     ctx.beginPath();
     path(ctx, points, true);
-    const mappedColor = advanced && /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
+    const mappedColor = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
     ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
     ctx.fill();
     ctx.strokeStyle = '#2d372d77';
     ctx.lineWidth = 0.36;
     ctx.stroke();
-    if (advanced && building.roof === 'flat') return;
+    if (building.roof === 'flat') return;
     ctx.save();
     ctx.clip();
     ctx.fillStyle = '#221e2133';
@@ -905,7 +904,7 @@
   }
 
   function toggleVehicleMode() {
-    if (!advanced || playerHealth <= 0) return;
+    if (playerHealth <= 0) return;
     if (playerMode === 'car') {
       if (crossing) return;
       car.speed = 0;
@@ -1974,7 +1973,7 @@
   }
 
   function activateYandexWorld() {
-    if (!advanced || !worldSatelliteToggle.checked) return;
+    if (!worldSatelliteToggle.checked) return;
     const key = worldSatelliteKey.value.trim();
     if (!key) {
       worldSatelliteStatus.textContent = 'Сначала вставьте API-ключ Яндекс Карт.';
@@ -2050,12 +2049,7 @@
     redrawOverview();
   }
 
-  function setupVersion() {
-    if (!advanced) return;
-    document.documentElement.dataset.version = 'advanced';
-    const versionLink = byId('versionLink');
-    versionLink.href = 'index.html';
-    versionLink.textContent = 'Основная версия';
+  function setupWorld() {
     setupMultiplayer();
     setupYandexWorld();
     setupSatelliteOverlays();
@@ -2442,7 +2436,7 @@
   const storedDensity = readPreference('hm-drive-traffic');
   if (storedDensity !== null && Number.isFinite(Number(storedDensity))) densityInput.value = storedDensity;
   configureTraffic();
-  setupVersion();
+  setupWorld();
   prepareFerries();
   fitDistrict();
   reset();
