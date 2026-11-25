@@ -217,30 +217,18 @@
           </div>
           <input id="trafficDensity" type="range" min="0" max="100" value="35">
         </div>
-        <label class="setting-row setting-toggle">
-          <span class="setting-label">
-            <span id="satelliteToggleLabel">Спутниковый фон</span>
-            <small id="localSatelliteStatus">Sentinel‑2 · из локального архива</small>
-          </span>
-          <input id="satelliteToggle" type="checkbox" checked>
-        </label>
-        <label class="setting-row" for="satelliteSeason">
-          <span>Сезон спутниковой съёмки</span>
-          <select id="satelliteSeason">
-            <option value="summer">Лето</option>
-            <option value="winter">Зима · Йошкар-Ола</option>
-          </select>
-        </label>
-        <a class="map-attribution" href="map-sources.html" target="_blank" rel="noopener">Источники спутниковых снимков</a>
-        <section class="world-satellite-settings" aria-label="Спутниковый мир">
-          <label class="setting-row setting-toggle" for="worldSatelliteToggle">
-            <span class="setting-label">
-              <span>Детальный спутниковый мир</span>
-              <small>Яндекс Карты · автоматическое подключение через интернет</small>
-            </span>
-            <input id="worldSatelliteToggle" type="checkbox">
+        <section class="world-satellite-settings" aria-label="Спутниковые снимки">
+          <label class="setting-row" for="imageryMode">
+            <span>Фон мира</span>
+            <select id="imageryMode">
+              <option value="auto">Яндекс Карты с резервом</option>
+              <option value="archive">Снимки Sentinel‑2</option>
+              <option value="vector">Игровая карта</option>
+            </select>
           </label>
-          <small id="worldSatelliteStatus" class="world-satellite-status" aria-live="polite">Спутниковый мир подключается автоматически.</small>
+          <small id="worldSatelliteStatus" class="world-satellite-status" aria-live="polite"></small>
+          <small id="localSatelliteStatus" class="world-satellite-status"></small>
+          <a class="map-attribution" href="map-sources.html" target="_blank" rel="noopener">Источники спутниковых снимков</a>
         </section>
         <fieldset class="satellite-overlay-settings">
           <legend>Игровые объекты поверх снимков</legend>

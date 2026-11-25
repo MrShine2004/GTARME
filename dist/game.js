@@ -464,8 +464,7 @@
     40: [131, 119, 67, 130], 50: [129, 120, 107, 78], 60: [146, 124, 89, 103],
     80: [45, 83, 100, 95], 90: [65, 100, 71, 97],
   };
-  let satelliteEnabled = true;
-  let imagerySeason = 'summer';
+  let imageryMode = 'auto';
   let overviewImageryBox = null;
   const localImagery = window.LocalImagery.create(geoGrid, [
     ...(terrain?.satellite ? [{
@@ -473,7 +472,10 @@
       date: '2025-07-10', resolutionM: 25, tiles: [{ ...terrain, filename: terrain.satellite.filename }],
     }] : []),
     ...window.SatelliteSources,
-  ], repaintTerrain);
+  ], () => {
+    lastMap = 0;
+    redrawOverview();
+  });
 
   function buildLandCover() {
     if (!terrain?.landCover) return null;
@@ -511,14 +513,13 @@
   }
 
   function paintSatellite(ctx, left, top, right, bottom, opacity) {
-    if (!satelliteEnabled) return false;
+    if (imageryMode === 'vector') return;
     const ready = localImagery.ready(left, top, right, bottom);
-    if (!ready.length) return false;
+    if (!ready.length) return;
     ctx.save();
     ctx.globalAlpha = opacity;
     for (const layer of ready) paintRaster(ctx, layer, left, top, right, bottom);
     ctx.restore();
-    return true;
   }
 
   function paintLand(ctx, x, y) {
@@ -722,7 +723,6 @@
     const x = column * tileSize;
     const y = row * tileSize;
     ctx.setTransform(tileResolution, 0, 0, tileResolution, -x * tileResolution, -y * tileResolution);
-    let photographic = satelliteOverlay;
     if (!satelliteOverlay) {
       ctx.fillStyle = terrainPatterns.ground;
       ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
@@ -737,18 +737,17 @@
         ctx.fillRect(speckX, speckY, 0.25 + random() * 1.15, 0.2 + random() * 0.8);
       }
       seed = oldSeed;
-      photographic = paintSatellite(ctx, x, y, x + tileSize, y + tileSize, 1);
     }
-    if (!photographic || satelliteOverlays.roads) paintRoadTile(ctx, content);
-    if (!photographic || satelliteOverlays.parkedCars) {
+    if (!satelliteOverlay || satelliteOverlays.roads) paintRoadTile(ctx, content);
+    if (!satelliteOverlay || satelliteOverlays.parkedCars) {
       for (const prop of content.props) paintParkedCar(ctx, prop);
     }
     for (const building of content.buildings) {
-      if (photographic) paintBuildingFootprint(ctx, building, satelliteOverlays.buildings);
+      if (satelliteOverlay) paintBuildingFootprint(ctx, building, satelliteOverlays.buildings);
       else paintBuilding(ctx, building);
     }
     const nearby = [];
-    if (!photographic || satelliteOverlays.trees) {
+    if (!satelliteOverlay || satelliteOverlays.trees) {
       for (let treeRow = Math.max(0, row - 1); treeRow <= Math.min(tileRows - 1, row + 1); treeRow++) {
         for (let treeColumn = Math.max(0, column - 1); treeColumn <= Math.min(tileColumns - 1, column + 1); treeColumn++) {
           for (const tree of treesForTile(treeColumn, treeRow)) {
@@ -757,9 +756,9 @@
         }
       }
     }
-    if (photographic) ctx.globalAlpha = 0.76;
+    if (satelliteOverlay) ctx.globalAlpha = 0.76;
     for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(ctx, tree.x, tree.y, tree.size, tree.variant);
-    if (photographic) ctx.globalAlpha = 1;
+    if (satelliteOverlay) ctx.globalAlpha = 1;
     return scene;
   }
 
@@ -882,9 +881,9 @@
   let yandexMap = null;
   let yandexApiLoading = false;
   let yandexWorldActive = false;
-  let yandexCameraTimer = 0;
   let lastYandexCamera = null;
-  let lastYandexTiles = -Infinity;
+  let yandexReadySince = null;
+  let yandexIncompleteSince = null;
   let nextYandexTileCheck = 0;
   let yandexViewSince = 0;
   const keys = new Set();
@@ -1324,6 +1323,18 @@
     lastMap = 0;
   }
 
+  function paintSceneTiles({ left, top, right, bottom }, overlay) {
+    const minColumn = clamp(Math.floor(left / tileSize), 0, tileColumns - 1);
+    const maxColumn = clamp(Math.floor(right / tileSize), 0, tileColumns - 1);
+    const minRow = clamp(Math.floor(top / tileSize), 0, tileRows - 1);
+    const maxRow = clamp(Math.floor(bottom / tileSize), 0, tileRows - 1);
+    for (let row = minRow; row <= maxRow; row++) {
+      for (let column = minColumn; column <= maxColumn; column++) {
+        view.drawImage(sceneTile(column, row, overlay), column * tileSize, row * tileSize, tileSize, tileSize);
+      }
+    }
+  }
+
   function paintScene(dt) {
     const center = Math.min(viewportWidth, viewportHeight);
     const baseZoom = clamp(center / 130, 5, 8.15);
@@ -1342,44 +1353,39 @@
     const top = camera.y - centerY / zoomRatio;
     const endX = left + canvas.width / zoomRatio;
     const endY = top + canvas.height / zoomRatio;
-    if (satelliteEnabled) {
-      const boxes = [{ left: left - tileSize, top: top - tileSize, right: endX + tileSize, bottom: endY + tileSize }];
+    if (imageryMode !== 'vector') {
+      const margin = 384;
+      const boxes = [{ left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin }];
       if (mapOpen && overviewImageryBox) boxes.push(overviewImageryBox);
-      localImagery.update(boxes, imagerySeason);
+      localImagery.update(boxes);
     }
-    const localSource = satelliteEnabled && localImagery.ready(camera.x, camera.y, camera.x, camera.y).at(-1)?.source;
-    const localStatus = localSource ? `Sentinel‑2 · ${localSource.date} · ${localSource.resolutionM} м/пиксель`
-      : satelliteEnabled ? 'Локальный снимок пока недоступен здесь' : 'Локальный фон выключен';
+    updateYandexCamera(centerY);
+    const photo = imageryMode !== 'vector' && !yandexWorldActive ? localImagery.ready(left, top, endX, endY) : [];
+    const localSource = photo.find(({ left, top, width, height }) =>
+      camera.x >= left && camera.x < left + width && camera.y >= top && camera.y < top + height)?.source;
+    const localStatus = localSource ? `Сейчас показан Sentinel‑2 · ${localSource.resolutionM} м/пиксель`
+      : !yandexWorldActive && imageryMode !== 'vector' ? 'Показана игровая карта. Для этой точки снимок пока недоступен.' : '';
     if (localSatelliteStatus.textContent !== localStatus) localSatelliteStatus.textContent = localStatus;
-    updateYandexCamera(dt, centerY);
     view.setTransform(1, 0, 0, 1, 0, 0);
     view.clearRect(0, 0, canvas.width, canvas.height);
     if (!yandexWorldActive) {
       view.fillStyle = '#35483d';
       view.fillRect(0, 0, canvas.width, canvas.height);
-      view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-      const minColumn = clamp(Math.floor(left / tileSize), 0, tileColumns - 1);
-      const maxColumn = clamp(Math.floor(endX / tileSize), 0, tileColumns - 1);
-      const minRow = clamp(Math.floor(top / tileSize), 0, tileRows - 1);
-      const maxRow = clamp(Math.floor(endY / tileSize), 0, tileRows - 1);
-      for (let row = minRow; row <= maxRow; row++) {
-        for (let column = minColumn; column <= maxColumn; column++) {
-          view.drawImage(sceneTile(column, row), column * tileSize, row * tileSize, tileSize, tileSize);
-        }
-      }
-    } else {
-      view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-      const minColumn = clamp(Math.floor(left / tileSize), 0, tileColumns - 1);
-      const maxColumn = clamp(Math.floor(endX / tileSize), 0, tileColumns - 1);
-      const minRow = clamp(Math.floor(top / tileSize), 0, tileRows - 1);
-      const maxRow = clamp(Math.floor(endY / tileSize), 0, tileRows - 1);
-      for (let row = minRow; row <= maxRow; row++) {
-        for (let column = minColumn; column <= maxColumn; column++) {
-          view.drawImage(sceneTile(column, row, true), column * tileSize, row * tileSize, tileSize, tileSize);
-        }
-      }
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
+    const bounds = { left, top, right: endX, bottom: endY };
+    paintSceneTiles(bounds, yandexWorldActive);
+    if (photo.length) {
+      const coverage = new Path2D();
+      for (const layer of photo) {
+        view.drawImage(layer.image, layer.left, layer.top, layer.width, layer.height);
+        coverage.rect(layer.left, layer.top, layer.width, layer.height);
+      }
+      view.save();
+      view.clip(coverage);
+      paintSceneTiles(bounds, true);
+      view.restore();
+    }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
     worldActors.draw(view, { left, top, right: endX, bottom: endY });
     view.strokeStyle = '#292f28a3';
@@ -2214,11 +2220,9 @@
     densityValue.textContent = `${percent} %`;
   }
 
-  const satelliteToggle = byId('satelliteToggle');
   const localSatelliteStatus = byId('localSatelliteStatus');
-  const seasonInput = byId('satelliteSeason');
+  const imageryModeInput = byId('imageryMode');
   const worldSatellite = byId('satelliteWorld');
-  const worldSatelliteToggle = byId('worldSatelliteToggle');
   const worldSatelliteStatus = byId('worldSatelliteStatus');
 
   function setupSatelliteOverlays() {
@@ -2235,12 +2239,13 @@
       input.addEventListener('change', () => {
         satelliteOverlays[key] = input.checked;
         storePreference(`hm-drive-overlay-${key === 'parkedCars' ? 'cars' : key}`, input.checked ? 'on' : 'off');
-        repaintTerrain();
+        satelliteSceneCache.clear();
       });
     }
   }
 
   function setYandexWorldActive(active) {
+    if (active === yandexWorldActive) return;
     yandexWorldActive = active;
     worldSatellite.classList.toggle('is-active', active);
   }
@@ -2252,7 +2257,7 @@
   }
 
   function wantsYandex() {
-    return worldSatelliteToggle.checked && !(satelliteEnabled && imagerySeason === 'winter');
+    return imageryMode === 'auto';
   }
 
   function checkYandexTiles(now) {
@@ -2267,23 +2272,28 @@
     }
     yandexMap.layers.each(count);
     if (total > 0 && ready === total) {
-      lastYandexTiles = now;
-      setYandexWorldActive(true);
-      satelliteStatus('online', `Яндекс Карты · загружено тайлов: ${ready}`);
-    } else if (now - lastYandexTiles > 400) {
-      setYandexWorldActive(false);
-      satelliteStatus(now - yandexViewSince > 6500 ? 'tiles-unavailable' : 'tiles-loading',
-        `Тайлы Яндекса: ${ready} из ${total}. Показан резервный фон.`);
+      yandexIncompleteSince = null;
+      yandexReadySince ??= now;
+      if (now - yandexReadySince >= 350) {
+        setYandexWorldActive(true);
+        satelliteStatus('online', 'Сейчас показаны снимки Яндекс Карт.');
+      }
+      return;
     }
+    yandexReadySince = null;
+    yandexIncompleteSince ??= now;
+    if (yandexWorldActive && now - yandexIncompleteSince < 1800) return;
+    setYandexWorldActive(false);
+    const unavailable = now - yandexViewSince > 6500;
+    satelliteStatus(unavailable ? 'tiles-unavailable' : 'tiles-loading',
+      unavailable ? 'Часть снимков Яндекса недоступна.' : 'Загружаем снимки Яндекса…');
   }
 
-  function updateYandexCamera(dt, centerY) {
+  function updateYandexCamera(centerY) {
     if (!yandexMap || !wantsYandex()) return;
     const now = performance.now();
-    yandexCameraTimer -= dt;
-    if (yandexCameraTimer > 0) return;
-    yandexCameraTimer = 1 / 60;
-    const y = camera.y + (viewportHeight / 2 - centerY / ratio) / camera.zoom;
+    const scale = camera.zoom * ratio;
+    const y = camera.y + (canvas.height / 2 - centerY) / scale;
     const projection = yandexMap.options.get('projection') || window.ymaps.projection.wgs84Mercator;
     const view = window.DriveGeography.providerView(geoGrid, projection, camera.x, y, camera.zoom, camera.zoom);
     const range = yandexMap.zoomRange?.getCurrent() || [1, 21];
@@ -2291,7 +2301,8 @@
     const jump = lastYandexCamera && Math.hypot(camera.x - lastYandexCamera.x, y - lastYandexCamera.y) *
       camera.zoom > Math.min(viewportWidth, viewportHeight) * 0.5;
     if (jump) {
-      lastYandexTiles = -Infinity;
+      yandexReadySince = null;
+      yandexIncompleteSince = null;
       yandexViewSince = now;
       nextYandexTileCheck = now + 350;
       setYandexWorldActive(false);
@@ -2301,18 +2312,21 @@
     const w = Math.max(1, Math.round(viewportWidth / scaleX));
     const h = Math.max(1, Math.round(viewportHeight / scaleY));
     const resized = !lastYandexCamera || w !== lastYandexCamera.w || h !== lastYandexCamera.h;
-    const moved = !lastYandexCamera || Math.hypot(camera.x - lastYandexCamera.x, y - lastYandexCamera.y) * camera.zoom > 0.2;
-    if (resized || moved || Math.abs(lastYandexCamera.zoom - zoom) > 0.003) {
+    const moved = !lastYandexCamera || Math.hypot(camera.x - lastYandexCamera.x, y - lastYandexCamera.y) * camera.zoom > 0.05;
+    if (resized || moved || Math.abs(lastYandexCamera.zoom - zoom) > 0.0005) {
       if (resized) {
         worldSatellite.style.width = `${w}px`;
         worldSatellite.style.height = `${h}px`;
         worldSatellite.style.transform = `translate(-50%, -50%) scale(${viewportWidth / w}, ${viewportHeight / h})`;
         yandexMap.container.fitToViewport();
       }
-      lastYandexCamera = { x: camera.x, y, zoom, w, h };
-      yandexMap.setCenter(view.center, zoom, { duration: 0 }).then(null, () => {
+      const requested = { x: camera.x, y, zoom, w, h };
+      lastYandexCamera = requested;
+      const center = projection.toGlobalPixels(view.center, zoom);
+      yandexMap.setGlobalPixelCenter(center, zoom, { duration: 0 }).then(null, () => {
+        if (lastYandexCamera !== requested || !wantsYandex()) return;
         lastYandexCamera = null;
-        lastYandexTiles = -Infinity;
+        yandexReadySince = null;
         setYandexWorldActive(false);
         satelliteStatus('camera-error', 'Яндекс не применил координаты или масштаб. Показан резервный фон.');
       });
@@ -2359,7 +2373,7 @@
         finish('api-missing', 'Скрипт загружен, но API Яндекса отсутствует. Показан резервный фон.');
         return;
       }
-      satelliteStatus('initializing', 'Инициализация API Яндекса…');
+      if (wantsYandex()) satelliteStatus('initializing', 'Инициализация API Яндекса…');
       window.ymaps.ready(() => {
         if (finished) return;
         try {
@@ -2385,23 +2399,17 @@
   }
 
   function syncImagerySettings() {
+    setYandexWorldActive(false);
     if (wantsYandex()) {
       lastYandexCamera = null;
-      lastYandexTiles = -Infinity;
+      yandexReadySince = null;
+      yandexIncompleteSince = null;
       yandexViewSince = performance.now();
-      activateYandexWorld();
+      if (yandexMap) satelliteStatus('tiles-loading', 'Загружаем снимки Яндекса…');
+      else activateYandexWorld();
     } else {
-      setYandexWorldActive(false);
-      if (worldSatelliteToggle.checked) satelliteStatus('archive', 'Выбран зимний спутниковый архив.');
-      else satelliteStatus('off', 'Онлайн-слой Яндекса выключен.');
+      satelliteStatus('off', '');
     }
-  }
-
-  function repaintTerrain() {
-    sceneCache.clear();
-    satelliteSceneCache.clear();
-    lastMap = 0;
-    redrawOverview();
   }
 
   function setupWorld() {
@@ -2418,12 +2426,16 @@
     });
     setupMultiplayer();
     setupSatelliteOverlays();
-    satelliteEnabled = readPreference('hm-drive-satellite') !== 'off';
-    satelliteToggle.checked = satelliteEnabled;
-    imagerySeason = readPreference('hm-drive-satellite-season') === 'winter' ? 'winter' : 'summer';
-    seasonInput.value = imagerySeason;
-    worldSatelliteToggle.checked = readPreference('hm-drive-yandex-world') !== 'off';
-    try { window.localStorage.removeItem('hm-drive-yandex-key'); } catch {}
+    const savedMode = readPreference('hm-drive-imagery');
+    if (['auto', 'archive', 'vector'].includes(savedMode)) imageryMode = savedMode;
+    else if (readPreference('hm-drive-yandex-world') === 'off') {
+      imageryMode = readPreference('hm-drive-satellite') === 'off' ? 'vector' : 'archive';
+    }
+    imageryModeInput.value = imageryMode;
+    try {
+      window.localStorage.removeItem('hm-drive-yandex-key');
+      window.localStorage.removeItem('hm-drive-satellite-season');
+    } catch {}
     syncImagerySettings();
   }
 
@@ -2818,21 +2830,12 @@
     configureTraffic();
     storePreference('hm-drive-traffic', densityInput.value);
   });
-  satelliteToggle.addEventListener('change', () => {
-    satelliteEnabled = satelliteToggle.checked;
-    storePreference('hm-drive-satellite', satelliteEnabled ? 'on' : 'off');
+  imageryModeInput.addEventListener('change', () => {
+    imageryMode = imageryModeInput.value;
+    storePreference('hm-drive-imagery', imageryMode);
     syncImagerySettings();
-    repaintTerrain();
-  });
-  seasonInput.addEventListener('change', () => {
-    imagerySeason = seasonInput.value;
-    storePreference('hm-drive-satellite-season', imagerySeason);
-    syncImagerySettings();
-    repaintTerrain();
-  });
-  worldSatelliteToggle.addEventListener('change', () => {
-    storePreference('hm-drive-yandex-world', worldSatelliteToggle.checked ? 'on' : 'off');
-    syncImagerySettings();
+    lastMap = 0;
+    redrawOverview();
   });
   ferryButton.addEventListener('click', boardFerry);
   byId('zoomInButton')?.addEventListener('click', () => { camera.mode = Math.min(2, camera.mode + 1); canvas.focus(); });

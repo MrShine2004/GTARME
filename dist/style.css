@@ -758,12 +758,11 @@ kbd {
 .setting-toggle { cursor: pointer; }
 .setting-label { display: grid; gap: 3px; }
 .setting-label small { color: var(--muted); font-size: .79rem; }
-#satelliteToggle { width: 20px; height: 20px; margin: 0 2px 0 0; }
 
 .world-satellite-settings { padding-top: 8px; border-top: 1px solid var(--line); }
-.setting-row #satelliteSeason { color: var(--ink); background: #243232; }
+.setting-row #imageryMode { color: var(--ink); background: #243232; max-width: 65%; }
 .world-satellite-settings .setting-row { padding-block: 8px; }
-#worldSatelliteToggle { width: 20px; height: 20px; margin: 0 2px 0 0; }
+.world-satellite-status:empty { display: none; }
 .world-satellite-status { display: block; min-height: 1.3em; margin-top: 6px; color: var(--muted); font-size: .76rem; line-height: 1.4; }
 
 .satellite-overlay-settings {

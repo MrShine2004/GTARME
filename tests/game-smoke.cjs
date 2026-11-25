@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 let namedDraws = 0;
-class MockPath { moveTo(...a) { valid(a); } lineTo(...a) { valid(a); } quadraticCurveTo(...a) { valid(a); } closePath() {} }
+const imageDraws = new Set();
+class MockPath { moveTo(...a) { valid(a); } lineTo(...a) { valid(a); } quadraticCurveTo(...a) { valid(a); } rect(...a) { valid(a); } closePath() {} }
 const gradient = { addColorStop() {} };
 function valid(args) { assert(!args.some((v) => typeof v === 'number' && !Number.isFinite(v)), 'Invalid canvas coordinate'); }
 const ctx = new Proxy({}, { get(target, key) {
@@ -12,7 +13,10 @@ const ctx = new Proxy({}, { get(target, key) {
   if (typeof key === 'string' && key.startsWith('create')) return () => gradient;
   return target[key] || ((...args) => {
     valid(args);
-    if (key === 'drawImage') namedDraws += 1;
+    if (key === 'drawImage') {
+      namedDraws += 1;
+      if (args[0].filename) imageDraws.add(args[0].filename);
+    }
   });
 } });
 class Element {
@@ -46,7 +50,7 @@ class Element {
 }
 class Image extends Element {
   constructor(){super('image');}
-  set src(x){assert(fs.existsSync('dist/'+x));this.width=2496;this.height=2800;this.dispatch('load');}
+  set src(x){assert(fs.existsSync('dist/'+x));this.filename=x;this.width=2496;this.height=2800;this.dispatch('load');}
 }
 const markup = fs.readFileSync('dist/index.html','utf8');
 const ids = [...markup.matchAll(/\bid="([^"]+)"/g)].map(([_,id])=>[id,new Element(id)]);
@@ -67,6 +71,7 @@ const storage=new Map();
 window.localStorage={getItem:(key)=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:(key)=>storage.delete(key)};
 storage.set('hm-drive-yandex-key', 'legacy-override');
 storage.set('hm-drive-yandex-world', 'off');
+storage.set('hm-drive-satellite-season', 'winter');
 storage.set('hm-drive-traffic', '0');
 const queue=[];
 const sandbox = { window, document, location:window.location, Image, console, performance, URLSearchParams, atob, Path2D:MockPath, requestAnimationFrame:(handler)=>queue.push(handler) };
@@ -75,7 +80,14 @@ const boot = performance.now();
 for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
-  if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, 'window.test = { car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry, updateCrossing, paintScene, pickMapPoint, localImagery, get crossing(){return crossing;}, get start(){return selectedStart;}, get color(){return carColor;} }; })();');
+  if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
+    car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
+    ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
+    updateCrossing, paintScene, pickMapPoint, localImagery, checkYandexTiles,
+    setMapProvider(map) { yandexMap = map; },
+    get onlineImagery() { return yandexWorldActive; },
+    get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
+  }; })();`);
   vm.runInContext(code,sandbox,{filename:script});
   if (script === 'geo-chunks.js') {
     window.DriveGeoChunks.create = ({ manifest, attach }) => {
@@ -94,8 +106,75 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
 const ready = performance.now() - boot;
 const city=window.DistrictData, game=window.test, car=game.car;
 assert.equal(storage.has('hm-drive-yandex-key'), false, 'legacy key override is removed');
+assert.equal(storage.has('hm-drive-satellite-season'), false, 'legacy winter setting is removed');
+assert.equal(elements.imageryMode.value, 'archive');
 game.paintScene(0.016);
-assert.match(elements.localSatelliteStatus.textContent, /2025-07-10/, 'local imagery loads in Kozmodemyansk');
+assert.match(elements.localSatelliteStatus.textContent, /25 м\/пиксель/, 'local imagery loads in Kozmodemyansk');
+assert(imageDraws.has('district-satellite.webp'));
+
+const geoGrid = window.DriveGeography.world(city);
+const boundary = geoGrid.toWorld(47.943333333333335, 56.63);
+game.reset({ x: boundary.x - 100, y: boundary.y, angle: 0 });
+const crossed = new Set();
+for (let i = 0; i < 120; i++) {
+  car.x += 2;
+  imageDraws.clear();
+  game.paintScene(1 / 120);
+  assert(imageDraws.size > 0, `a photograph is drawn throughout the drive, frame ${i}`);
+  imageDraws.forEach((filename) => crossed.add(filename));
+}
+assert.deepEqual([...crossed], ['sentinel-yoshkar-summer-1-1.webp', 'sentinel-yoshkar-summer-2-1.webp']);
+elements.imageryMode.value = 'vector';
+elements.imageryMode.dispatch('change');
+imageDraws.clear();
+game.paintScene(1 / 120);
+assert.equal(imageDraws.size, 0);
+elements.imageryMode.value = 'archive';
+elements.imageryMode.dispatch('change');
+assert.equal(storage.get('hm-drive-imagery'), 'archive');
+game.reset();
+
+let readyTiles = 4;
+game.setMapProvider({ layers: { each: (visit) => visit({ getTileStatus: () => ({ readyTileNumber: readyTiles, totalTileNumber: 4 }) }) } });
+game.checkYandexTiles(100);
+assert.equal(game.onlineImagery, false);
+game.checkYandexTiles(500);
+assert.equal(game.onlineImagery, true);
+readyTiles = 3;
+game.checkYandexTiles(700);
+game.checkYandexTiles(1900);
+assert.equal(game.onlineImagery, true, 'one delayed tile does not blink the full basemap');
+game.checkYandexTiles(2500);
+assert.equal(game.onlineImagery, false, 'fallback after tile availability stops recovering');
+readyTiles = 4;
+game.checkYandexTiles(2700);
+assert.equal(game.onlineImagery, false, 'a single positive sample does not switch back');
+game.checkYandexTiles(3100);
+assert.equal(game.onlineImagery, true);
+const positions = [];
+const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
+game.setMapProvider({
+  options: { get: () => projection },
+  container: { fitToViewport() {} },
+  layers: { each() {} },
+  setGlobalPixelCenter(center, zoom) {
+    positions.push(center[0] / 2 ** zoom);
+    return Promise.resolve();
+  },
+});
+elements.imageryMode.value = 'auto';
+elements.imageryMode.dispatch('change');
+for (let i = 0; i < 10; i++) {
+  car.x += 2;
+  game.paintScene(1 / 120);
+}
+assert.equal(positions.length, 10, 'online map gets the render camera on each moving frame at 120 Hz');
+assert(positions.every((position, i) => !i || position > positions[i - 1]));
+game.setMapProvider(null);
+elements.imageryMode.value = 'archive';
+elements.imageryMode.dispatch('change');
+game.reset();
+
 const cityPoint = window.DriveGeography.world(city).toWorld(47.8870, 56.6308);
 game.detailAround(cityPoint);
 const outlines = new Set([...game.tiles.values()].flatMap((tile) => tile.buildings || []));
