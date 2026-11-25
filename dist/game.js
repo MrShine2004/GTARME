@@ -811,6 +811,11 @@
   const seenShots = new Set();
   const { models: carModels, catalog: carCatalog, normalizeId } = window.DriveCars;
   let selectedCar = 'vaz';
+  const driftToggle = byId('driftToggle');
+  const driftStatus = byId('driftStatus');
+  let driftChain = 0;
+  let driftGrace = 0;
+  let driftBest = Math.max(0, Number(readPreference('hm-drive-drift-best')) || 0);
   let nitroCharge = 100;
   let nitroActive = false;
   const camera = { x: 0, y: 0, zoom: 6, mode: 1 };
@@ -872,6 +877,7 @@
   const nitroReadout = document.querySelector('.nitro-readout');
 
   function reset(position = selectedStart) {
+    finishDrift();
     Object.assign(car, position, stoppedCar);
     playerMode = 'car';
     Object.assign(pedestrian, position);
@@ -1038,6 +1044,23 @@
     if (particles.length > 60) particles.shift();
   }
 
+  function finishDrift(keepScore = true) {
+    const points = Math.floor(driftChain);
+    if (keepScore && points > driftBest) {
+      driftBest = points;
+      storePreference('hm-drive-drift-best', driftBest);
+    }
+    driftChain = 0;
+    driftGrace = 0;
+  }
+
+  function setDrift(enabled) {
+    if (!enabled) finishDrift();
+    driftToggle.checked = enabled;
+    storePreference('hm-drive-drift', enabled ? 'on' : 'off');
+    showActivityNotice(enabled ? 'Режим дрифта включён.' : 'Режим дрифта выключен.');
+  }
+
   function updateCar(dt) {
     const forward = action('up');
     const reverse = action('down');
@@ -1049,15 +1072,24 @@
     const stepCount = Math.ceil(dt / 0.012);
     for (let step = 0; step < stepCount; step++) {
       const next = window.DrivePhysics.step(car, model, dt / stepCount, surfaceAt, weather.current, {
-        throttle: Number(forward) - Number(reverse), brake, turn, nitro: nitroActive, metersPerUnit,
+        throttle: Number(forward) - Number(reverse), brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
       });
       if (blocked(next.x, next.y, next.angle)) {
         if (Math.abs(car.speed) > 7) dust(next.x, next.y, 0.55);
         const rebound = -Math.sign(next.speed) * Math.min(1.8, Math.abs(next.speed) * 0.18);
         Object.assign(car, stoppedCar, { speed: rebound, contact: next.contact });
+        finishDrift(false);
         break;
       }
       Object.assign(car, next);
+    }
+
+    if (driftToggle.checked) {
+      const angle = Math.abs(Math.atan2(car.drift, Math.max(0.1, car.speed))) * 180 / Math.PI;
+      if (car.speed > 6 && angle > 12 && angle < 65) {
+        driftChain += dt * (angle - 10) * car.speed * 0.32;
+        driftGrace = 0.8;
+      } else if (driftGrace > 0 && (driftGrace -= dt) <= 0) finishDrift();
     }
 
     dustTime -= dt;
@@ -2180,6 +2212,8 @@
     const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок', mud: 'грязь' };
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
     byId('surfaceStatus').textContent = playerMode === 'car' ? surfaces.join(' / ') : '';
+    driftStatus.hidden = !driftToggle.checked || playerMode !== 'car';
+    if (!driftStatus.hidden) driftStatus.textContent = `Дрифт · ${Math.floor(driftChain)} · рекорд ${driftBest}`;
     nitroFill.style.width = `${nitroCharge}%`;
     nitroPercent.textContent = `${Math.round(nitroCharge)}%`;
     nitroReadout.classList.toggle('is-active', nitroActive);
@@ -2267,6 +2301,7 @@
     if (event.code === 'KeyR' && !event.repeat) reset();
     if (event.code === 'KeyT' && !event.repeat) rescueToRoad();
     if (event.code === 'KeyF' && !event.repeat) boardFerry();
+    if (event.code === 'KeyG' && !event.repeat) setDrift(!driftToggle.checked);
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
     if (event.code === 'Equal' || event.code === 'NumpadAdd') camera.mode = Math.min(2, camera.mode + 1);
     if (event.code === 'Minus' || event.code === 'NumpadSubtract') camera.mode = Math.max(0, camera.mode - 1);
@@ -2399,6 +2434,7 @@
     showCarSelection();
     storePreference('hm-drive-model', selectedCar);
   });
+  driftToggle.addEventListener('change', () => setDrift(driftToggle.checked));
   densityInput.addEventListener('input', () => {
     configureTraffic();
     storePreference('hm-drive-traffic', densityInput.value);
@@ -2449,6 +2485,7 @@
     carModelInput.append(option);
   }
   selectedCar = normalizeId(readPreference('hm-drive-model'));
+  driftToggle.checked = readPreference('hm-drive-drift') === 'on';
   showCarSelection();
   const storedDensity = readPreference('hm-drive-traffic');
   if (storedDensity !== null && Number.isFinite(Number(storedDensity))) densityInput.value = storedDensity;

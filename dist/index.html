@@ -104,6 +104,7 @@
       </div>
       <div class="speed-scale" aria-hidden="true"><div class="speed-fill"></div></div>
       <div id="surfaceStatus" class="surface-status"></div>
+      <div id="driftStatus" class="drift-status" hidden></div>
     </section>
 
     <div class="touch-controls" aria-label="Сенсорное управление">
@@ -191,6 +192,13 @@
           <select id="carModel" aria-describedby="carSpecs"></select>
         </label>
         <small id="carSpecs" class="car-specs"></small>
+        <label class="setting-row setting-toggle">
+          <span class="setting-label">
+            <span>Дрифт</span>
+            <small>Помощь в заносе и очки за связки · G</small>
+          </span>
+          <input id="driftToggle" type="checkbox" aria-keyshortcuts="G">
+        </label>
         <div class="setting-slider">
           <div class="setting-row">
             <label for="trafficDensity">Плотность трафика</label>
