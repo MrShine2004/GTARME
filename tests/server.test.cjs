@@ -56,4 +56,15 @@ test('Node serves the game and exchanges snapshots between two players', { timeo
   const firstView = await sync({ ...first, x: 504 });
   assert.equal(firstView.find(({ id }) => id === second.id)?.x, second.x);
   assert.equal(firstView.find(({ id }) => id === first.id)?.x, 504);
+  await sync({ ...first, nitroActive: true });
+  assert.equal((await sync(second)).find(({ id }) => id === first.id)?.nitroActive, true);
+  for (const state of [
+    { mode: 'foot', nitroActive: true },
+    { mode: 'transport', transport: 'skis', nitroActive: true },
+    { nitroActive: 'true' },
+    { nitroActive: false },
+  ]) {
+    await sync({ ...first, ...state });
+    assert.equal((await sync(second)).find(({ id }) => id === first.id)?.nitroActive, false);
+  }
 });

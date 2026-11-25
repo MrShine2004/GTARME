@@ -115,6 +115,25 @@ assert(Math.abs(car.angle-steering)>0.1,'steering');
 const beforeBraking = Math.abs(car.speed);
 down('Space');run(50);up('Space');
 assert(Math.abs(car.speed) < beforeBraking,'handbrake slows the car');
+for (const model of window.DriveCars.catalog) {
+  elements.carModel.value = model;
+  elements.carModel.dispatch('change');
+  game.reset();
+  down('KeyW'); run(8); up('KeyW');
+  const normalSpeed = car.speed;
+  game.reset();
+  const beforeBoost = Number.parseInt(elements.nitroPercent.textContent);
+  down('KeyW'); down('ShiftLeft'); run(8); up('ShiftLeft'); up('KeyW');
+  assert(car.speed > normalSpeed, `${model}: NOS accelerates more than throttle alone`);
+  assert(Number.parseInt(elements.nitroPercent.textContent) < beforeBoost, `${model}: NOS uses charge`);
+}
+elements.carModel.value = 'vaz';
+elements.carModel.dispatch('change');
+game.reset();
+elements.vehicleToggle.dispatch('click'); run(6);
+assert(document.querySelector('.nitro-readout').hidden, 'NOS hidden when walking');
+game.reset(); run(6);
+assert(!document.querySelector('.nitro-readout').hidden, 'NOS visible in the car');
 elements.settingsButton.dispatch('click');
 assert(elements.settingsPanel.open);
 elements.carColor.value='#0c7945';elements.carColor.dispatch('input');

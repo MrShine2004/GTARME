@@ -115,6 +115,7 @@ class GameFiles(BaseHTTPRequestHandler):
                     'carY': data.get('carY') if isinstance(data.get('carY'), (int, float)) else data['y'],
                     'carAngle': data.get('carAngle') if isinstance(data.get('carAngle'), (int, float)) else data['angle'],
                     'mode': mode, 'transport': transport if mode == 'transport' else None,
+                    'nitroActive': mode == 'car' and health > 0 and data.get('nitroActive') is True,
                     'transportId': transport_id if mode == 'transport' else '', 'altitude': altitude if mode == 'transport' else 0,
                     'health': health, 'score': previous.get('score', 0),
                     'respawn_at': previous.get('respawn_at', 0) if health == 0 else 0,

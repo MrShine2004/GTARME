@@ -474,6 +474,7 @@ kbd {
 .nitro-meter { height: 5px; overflow: hidden; border-radius: 3px; background: #425354; }
 #nitroFill { display: block; width: 100%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4ac9db, #b2f6ff); transition: width .1s linear; }
 .nitro-readout.is-active #nitroFill { box-shadow: 0 0 10px #4ac9db; }
+.nitro-readout[hidden] { display: none; }
 .nitro-readout.is-empty { color: #879394; }
 
 .speed-readout {

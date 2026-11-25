@@ -197,6 +197,7 @@ const server = http.createServer((request, response) => {
           players.set(data.id, {
             x: data.x, y: data.y, angle: data.angle, color, model,
             carX, carY, carAngle,
+            nitroActive: mode === 'car' && health > 0 && data.nitroActive === true,
             mode, transport: mode === 'transport' ? transport : null, transportId: mode === 'transport' ? transportId : '', altitude: mode === 'transport' ? altitude : 0,
             health, score: previous?.score || 0,
             respawnAt: health === 0 ? previous.respawnAt : 0,

@@ -889,6 +889,7 @@
 
   function reset(position = selectedStart) {
     finishDrift();
+    nitroActive = false;
     worldActors.travel();
     Object.assign(car, position, stoppedCar);
     playerMode = 'car';
@@ -1098,7 +1099,8 @@
     const brake = action('brake');
     const turn = Number(action('right')) - Number(action('left'));
     const model = carModels[selectedCar];
-    nitroActive = action('nitro') && nitroCharge > 0 && forward && !reverse && car.speed >= 0;
+    nitroActive = action('nitro') && nitroCharge > 0 && forward && !reverse && car.speed >= 0
+      && !(brake && car.speed * metersPerUnit < 2);
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
     const stepCount = Math.ceil(dt / 0.012);
     for (let step = 0; step < stepCount; step++) {
@@ -1255,7 +1257,9 @@
       } else if (player.mode === 'foot') {
         paintPedestrian({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, player.color);
       }
-      else paintVehicle({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, { color: player.color, model: player.model });
+      else paintVehicle({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, {
+        color: player.color, model: player.model, nitro: player.mode === 'car' && player.nitroActive === true,
+      });
     }
     if (crossing) paintFerry();
     if (playerMode !== 'car') paintVehicle(car, { color: carColor, model: selectedCar });
@@ -2187,6 +2191,7 @@
         const sendResponse = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           id: multiplayerId, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: car.x, carY: car.y, carAngle: car.angle, color: carColor, model: selectedCar, shots: shotBatch,
+          nitroActive: canDrive() && nitroActive,
           raceCommand: races.pendingCommand(),
           ...(playerMode === 'transport' ? { transport: actor.type, transportId: actor.id, altitude: actor.altitude } : {}),
         }) });
@@ -2291,7 +2296,7 @@
     nitroReadout.classList.toggle('is-active', nitroActive);
     nitroReadout.classList.toggle('is-empty', nitroCharge < 1);
     document.querySelector('.car-name').textContent = mounted ? actor.name : playerMode === 'foot' ? 'Пешком' : carModels[selectedCar].name;
-    nitroReadout.hidden = playerMode !== 'car';
+    nitroReadout.hidden = playerMode !== 'car' || Boolean(crossing);
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot');
     const touchNitro = byId('touchNitro');
     const touchBoost = { helicopter: 'Взлёт', plane: 'Тяга' };
@@ -2346,7 +2351,9 @@
     lastFrame = now;
     const focus = activeActor();
     weather.update(now, focus.x, focus.y);
-    if (!mapOpen && !settingsOpen && !races.isDialogOpen()) {
+    const paused = mapOpen || settingsOpen || races.isDialogOpen();
+    if (!canDrive()) nitroActive = false;
+    if (!paused) {
       if (crossing) updateCrossing(dt);
       else {
         traffic.update(dt, focus.altitude ? car : focus, weather.current);
@@ -2363,6 +2370,10 @@
       paintMap(miniMap, false);
     }
     requestAnimationFrame(frame);
+  }
+
+  function canDrive() {
+    return playerMode === 'car' && !crossing && !mapOpen && !settingsOpen && !races.isDialogOpen() && !races.waitingForStart();
   }
 
   document.addEventListener('keydown', (event) => {
