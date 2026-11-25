@@ -778,6 +778,12 @@
 
   const car = { x: 0, y: 0, angle: 0, speed: 0, drift: 0 };
   const pedestrian = { x: 0, y: 0, angle: 0 };
+  const weatherStatus = byId('weatherStatus');
+  const weather = window.DriveWeather.create(district, (conditions) => {
+    weatherStatus.textContent = conditions.label;
+    weatherStatus.title = conditions.windSpeed ? `Ветер ${Math.round(conditions.windSpeed)} м/с · Open-Meteo` : 'Погода от Open-Meteo';
+    canvas.parentElement.style.setProperty('--weather-dim', Math.min(0.24, conditions.wet * 0.16 + conditions.snow * 0.12));
+  });
   let playerMode = 'car';
   let playerHealth = 3;
   let playerScore = 0;
@@ -1024,6 +1030,8 @@
     const brake = action('brake');
     const turn = Number(action('right')) - Number(action('left'));
     const road = roadUnder(car.x, car.y);
+    const conditions = weather.current;
+    const grip = 1 - conditions.wet * 0.2 - conditions.snow * 0.2 - conditions.ice * 0.35;
     const model = carModels[selectedCar] || carModels.vaz;
     const paved = road?.paving === 'asphalt' || road?.paving === 'stone';
     let topSpeed = (paved ? 37.5 : road?.paving === 'gravel' ? 24 : road ? 19 : 13.5) * model.speed;
@@ -1032,7 +1040,7 @@
     if (nitroActive) topSpeed *= 1.42;
     const previousSpeed = car.speed;
 
-    if (brake) car.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - 12 * dt);
+    if (brake) car.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - 12 * grip * dt);
     else if (forward) car.speed += (car.speed < -0.5 ? 9 : (paved ? 6.2 : road ? 4.65 : 3.9) * model.acceleration * (1 - Math.max(0, car.speed) / (topSpeed + 15)) + (nitroActive ? 11 : 0)) * dt;
     else if (reverse) car.speed -= (car.speed > 0.5 ? 10 : 3.6) * dt;
     else car.speed *= Math.max(0, 1 - (paved ? 0.52 : road ? 0.81 : 1.2) * dt);
@@ -1042,7 +1050,7 @@
 
     const direction = Math.sign(car.speed);
     const absSpeed = Math.abs(car.speed);
-    const turning = Math.min(absSpeed / 4.5, 1.55) / (1 + 0.0034 * absSpeed * absSpeed) * model.handling * (brake ? 1.55 : 1);
+    const turning = Math.min(absSpeed / 4.5, 1.55) / (1 + 0.0034 * absSpeed * absSpeed) * model.handling * grip * (brake ? 1.55 : 1);
     const angle = car.angle + turn * turning * direction * dt;
     car.drift += (turn * Math.min(absSpeed / 29, 1) * (brake ? 5.4 : 1.2) - car.drift) * Math.min(1, dt * 6.5);
     const dx = (Math.cos(angle) * car.speed + Math.sin(angle) * car.drift) * dt;
@@ -2225,6 +2233,8 @@
   function frame(now) {
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
+    const focus = playerMode === 'foot' ? pedestrian : car;
+    weather.update(now, focus.x, focus.y);
     if (!mapOpen && !settingsOpen) {
       if (crossing) updateCrossing(dt);
       else {
