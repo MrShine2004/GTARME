@@ -1,0 +1,474 @@
+(() => {
+  'use strict';
+
+  const types = {
+    bicycle: { name: 'Велосипед', icon: 'В', color: '#94dc88', speed: 10, accel: 3.4, turn: 2.55, controls: 'W газ · S тормоз · A/D руль' },
+    gyrocycle: { name: 'Гироцикл', icon: 'Г', color: '#edb053', speed: 8.5, accel: 4, turn: 2.9, controls: 'W вперёд · S назад · A/D поворот' },
+    plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
+    helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
+    skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W отталкиваться · S тормоз · A/D поворот' },
+    guide: { name: 'Экскурсовод', icon: 'i', color: '#d5a7f1' },
+    vendor: { name: 'Продавец', icon: 'i', color: '#f0be91' },
+  };
+  const airborne = (type) => type === 'plane' || type === 'helicopter';
+  const isNpc = (type) => type === 'guide' || type === 'vendor';
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const approach = (value, target, step) => value + clamp(target - value, -step, step);
+  const within = (item, view, padding = 0) => item.x >= view.left - padding && item.x <= view.right + padding &&
+    item.y >= view.top - padding && item.y <= view.bottom + padding;
+
+  function polygon(ctx, points, color) {
+    ctx.beginPath();
+    ctx.moveTo(...points[0]);
+    for (const point of points.slice(1)) ctx.lineTo(...point);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function oval(ctx, x, y, rx, ry, color) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function line(ctx, x1, y1, x2, y2, width, color) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  function drawTransport(ctx, state, ridden) {
+    const type = state.type || state.transport;
+    if (!types[type] || isNpc(type)) return;
+    const color = types[type].color;
+    const altitude = Math.max(0, state.altitude || 0);
+    const angle = state.angle || 0;
+    ctx.save();
+    ctx.translate(state.x, state.y);
+    const shadow = 0.18 + Math.min(altitude / 8, 15);
+    oval(ctx, shadow * 0.7, shadow, airborne(type) ? 3.7 : 1.05, airborne(type) ? 1.5 : 0.36, '#18272878');
+    ctx.translate(0, -Math.min(altitude / 23, 6));
+    ctx.rotate(angle);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#183035';
+    ctx.lineWidth = 0.17;
+    if (type === 'plane') {
+      polygon(ctx, [[1.3, 0], [0.3, -4.1], [-0.7, -4.1], [-1.15, 0], [-0.7, 4.1], [0.3, 4.1]], color);
+      polygon(ctx, [[-2.75, 0], [-2.95, -1.6], [-3.55, -1.65], [-3.75, 0], [-3.55, 1.65], [-2.95, 1.6]], color);
+      polygon(ctx, [[3.65, 0], [2.55, -0.72], [0.1, -0.62], [-3.7, -0.28], [-3.95, 0], [-3.7, 0.28], [0.1, 0.62], [2.55, 0.72]], '#eaf0e4');
+      oval(ctx, 1.35, 0, 0.76, 0.48, '#36637b');
+      line(ctx, 3.55, -1.03, 3.55, 1.03, 0.17, '#223f44');
+      oval(ctx, -0.15, -3.98, 0.2, 0.23, '#db584e');
+      oval(ctx, -0.15, 3.98, 0.2, 0.23, '#5cab72');
+    } else if (type === 'helicopter') {
+      polygon(ctx, [[-0.4, -0.57], [-4.4, -0.26], [-4.6, 0.2], [-0.45, 0.56]], color);
+      polygon(ctx, [[2.1, 0], [1.45, -0.9], [0.3, -1.01], [-0.8, -0.59], [-0.85, 0.59], [0.3, 1.01], [1.45, 0.9]], '#e6ead8');
+      oval(ctx, 1.12, 0, 0.68, 0.62, '#3b6d81');
+      line(ctx, -0.85, -1.03, 1.65, -1.03, 0.17, '#263a39');
+      line(ctx, -0.85, 1.03, 1.65, 1.03, 0.17, '#263a39');
+      line(ctx, -4.4, -0.65, -4.4, 0.65, 0.2, '#263a39');
+      ctx.rotate(ridden ? performance.now() / 28 : 0.85);
+      const blade = ridden ? '#263d4892' : '#344c4d';
+      line(ctx, -3.75, 0, 3.75, 0, 0.24, blade);
+      line(ctx, 0, -3.75, 0, 3.75, 0.21, blade);
+      oval(ctx, 0, 0, 0.25, 0.25, color);
+    } else if (type === 'skis') {
+      line(ctx, -0.97, -0.34, 1.11, -0.34, 0.21, '#dbeaf4');
+      line(ctx, -0.97, 0.34, 1.11, 0.34, 0.21, '#dbeaf4');
+      line(ctx, -0.59, -0.51, 0.27, -0.67, 0.095, '#75a9cb');
+      line(ctx, -0.59, 0.51, 0.27, 0.67, 0.095, '#75a9cb');
+    } else if (type === 'gyrocycle') {
+      oval(ctx, 0, 0, 0.49, 0.27, '#202a30');
+      line(ctx, -0.18, -0.43, -0.18, 0.43, 0.23, color);
+      line(ctx, 0.03, 0, 0.26, 0, 0.24, '#f8cf7f');
+    } else {
+      oval(ctx, -0.73, 0, 0.42, 0.12, '#152a31');
+      oval(ctx, 0.71, 0, 0.42, 0.12, '#152a31');
+      line(ctx, -0.66, 0, 0.73, 0, 0.15, color);
+      line(ctx, 0.37, -0.32, 0.37, 0.32, 0.13, '#7b9d82');
+      oval(ctx, -0.3, 0, 0.22, 0.12, '#263b42');
+    }
+    if (ridden && !airborne(type)) {
+      oval(ctx, -0.12, 0, 0.29, 0.28, '#162c37');
+      oval(ctx, 0.15, 0, 0.18, 0.16, '#e4c39f');
+    }
+    ctx.restore();
+  }
+
+  function drawNpc(ctx, actor) {
+    ctx.save();
+    ctx.translate(actor.x, actor.y);
+    oval(ctx, 0.24, 0.32, 0.41, 0.32, '#172e3770');
+    oval(ctx, 0, 0.17, 0.39, 0.27, types[actor.type].color);
+    oval(ctx, 0, -0.07, 0.22, 0.24, '#d4ae85');
+    oval(ctx, 0.01, -0.14, 0.19, 0.12, '#52403b');
+    ctx.restore();
+  }
+
+  function drawSiteLabel(ctx, actor) {
+    const { name, color } = types[actor.type];
+    ctx.save();
+    ctx.translate(actor.x, actor.y - (airborne(actor.type) ? 5.5 : 1.75));
+    ctx.font = '600 1.65px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = '#13282d';
+    ctx.strokeText(name, 0, 0);
+    ctx.fillStyle = color;
+    ctx.fillText(name, 0, 0);
+    ctx.restore();
+  }
+
+  function create({ district, action, blocked, onNotice, surfaceAt, weather, canInteract = () => true }) {
+    const spawn = district.spawn;
+    const fallback = {
+      id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
+      x: spawn.x - Math.sin(spawn.angle) * 10 + Math.cos(spawn.angle) * 15,
+      y: spawn.y + Math.cos(spawn.angle) * 10 + Math.sin(spawn.angle) * 15,
+    };
+    const sites = [fallback, ...(window.WorldActorSites || [])].map((site) => ({
+      angle: 0, speed: 0, altitude: 0, ...site,
+      checked: false, available: true,
+      controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
+    }));
+    const siteById = new Map(sites.map((site) => [site.id, site]));
+    let active = null;
+    let remote = new Map();
+    let openedNpc = null;
+    let nearby = null;
+    let guideDestination = null;
+    let lastGround = null;
+
+    const ui = document.createElement('aside');
+    ui.className = 'world-actors-panel';
+    ui.hidden = true;
+    ui.setAttribute('aria-label', 'Взаимодействие рядом');
+    const prompt = document.createElement('button');
+    prompt.className = 'world-actors-prompt';
+    prompt.type = 'button';
+    const dialogue = document.createElement('div');
+    dialogue.className = 'world-actors-dialogue';
+    dialogue.hidden = true;
+    ui.append(prompt, dialogue);
+    document.querySelector('main').append(ui);
+
+    function clearUi() {
+      openedNpc = null;
+      nearby = null;
+      dialogue.hidden = true;
+      prompt.hidden = false;
+      ui.hidden = true;
+    }
+
+    function clearGround(x, y, radius = 0) {
+      if (x < 2 + radius || y < 2 + radius || x > district.width - 2 - radius || y > district.height - 2 - radius) return false;
+      if (blocked(x, y)) return false;
+      if (!radius) return true;
+      return !blocked(x + radius, y) && !blocked(x - radius, y) && !blocked(x, y + radius) && !blocked(x, y - radius);
+    }
+
+    function prepareSite(site) {
+      if (site.checked) return;
+      site.checked = true;
+      const radius = airborne(site.type) ? 3 : 0;
+      if (clearGround(site.x, site.y, radius)) return;
+      for (const offset of [2, 4, 7, 12, 22, 37]) {
+        for (let index = 0; index < 12; index++) {
+          const angle = site.angle + index * Math.PI / 6;
+          const x = site.x + Math.cos(angle) * offset;
+          const y = site.y + Math.sin(angle) * offset;
+          if (!clearGround(x, y, radius)) continue;
+          site.x = x;
+          site.y = y;
+          return;
+        }
+      }
+      site.available = false;
+    }
+
+    function findNearby(pedestrian) {
+      let result = null;
+      let best = Infinity;
+      for (const site of sites) {
+        if (distance(site, pedestrian) > 52 || remote.has(site.id)) continue;
+        prepareSite(site);
+        if (!site.available) continue;
+        const span = distance(site, pedestrian);
+        const range = airborne(site.type) ? 10 : 5.5;
+        if (span > range || span >= best) continue;
+        result = site;
+        best = span;
+      }
+      return result;
+    }
+
+    function nearestSite(type, origin) {
+      return sites.filter((site) => site.type === type && site.available && !remote.has(site.id))
+        .reduce((best, site) => !best || distance(site, origin) < distance(best, origin) ? site : best, null);
+    }
+
+    function addButton(text, handler) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.addEventListener('click', handler);
+      dialogue.append(button);
+    }
+
+    function talkTo(actor) {
+      openedNpc = actor;
+      prompt.hidden = true;
+      dialogue.hidden = false;
+      ui.hidden = false;
+      const name = document.createElement('strong');
+      name.textContent = `${actor.name} · ${actor.siteName}`;
+      const line = document.createElement('p');
+      line.textContent = actor.type === 'vendor' ? 'Ищешь транспорт? Могу показать, где взять велосипед или гироцикл.' : 'Могу отметить ближайший транспорт на карте.';
+      dialogue.replaceChildren(name, line);
+      const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter'];
+      for (const type of options) {
+        const destination = nearestSite(type, actor);
+        if (!destination) continue;
+        addButton(types[type].name, () => {
+          guideDestination = destination;
+          const km = (distance(actor, destination) / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+          line.textContent = `${types[type].name} · ${destination.siteName} · ${km} км. Точка отмечена на карте.`;
+          onNotice(`На карте отмечено: ${destination.siteName}`);
+        });
+      }
+      addButton('Закрыть', () => {
+        if (!openedNpc) return;
+        openedNpc = null;
+        dialogue.hidden = true;
+        prompt.hidden = false;
+        prompt.focus();
+      });
+    }
+
+    function activate(site) {
+      if (isNpc(site.type)) {
+        if (openedNpc === site) clearUi();
+        else talkTo(site);
+        return true;
+      }
+      active = site;
+      lastGround = { x: site.x, y: site.y, angle: site.angle };
+      if (guideDestination === site) guideDestination = null;
+      clearUi();
+      onNotice(`${site.name} · ${site.controls}`);
+      return true;
+    }
+
+    function updateProximity(pedestrian) {
+      if (!pedestrian || active || !canInteract()) {
+        if (!ui.hidden) clearUi();
+        return;
+      }
+      const candidate = findNearby(pedestrian);
+      if (!candidate) {
+        if (!ui.hidden) clearUi();
+        return;
+      }
+      if (openedNpc && candidate !== openedNpc) clearUi();
+      nearby = candidate;
+      const text = isNpc(candidate.type) ? `E · Поговорить · ${candidate.name}` : `E · Использовать · ${candidate.name}`;
+      if (prompt.textContent !== text) prompt.textContent = text;
+      ui.hidden = false;
+    }
+
+    function interact(pedestrian) {
+      if (active || !canInteract()) return false;
+      const candidate = findNearby(pedestrian);
+      return candidate ? activate(candidate) : false;
+    }
+
+    // A mouse or touch action uses the same range check as the keyboard interaction.
+    prompt.addEventListener('click', () => {
+      if (nearby && !active && canInteract() && isNpc(nearby.type)) activate(nearby);
+      else if (nearby && !active && canInteract()) {
+        // The game's vehicle button owns the transition from walking to transport.
+        document.getElementById('vehicleToggle')?.click();
+      }
+    });
+
+    function groundMultipliers(vehicle) {
+      const surface = surfaceAt?.(vehicle.x, vehicle.y);
+      const conditions = weather?.();
+      const name = typeof surface === 'string' ? surface : surface?.name || surface?.paving || surface?.kind;
+      const snow = conditions?.snow || conditions?.snowfall || conditions?.snowDepth || name === 'snow';
+      const wet = (conditions?.wet || conditions?.wetness || conditions?.rain) > 0.15;
+      const paved = /asphalt|pav|concrete|stone/.test(name || '');
+      if (vehicle.type === 'skis') return snow > 0.15 ? [1.25, 0.95] : paved ? [0.29, 0.47] : [0.48, 0.66];
+      return paved ? [1, wet ? 0.78 : 1] : [vehicle.type === 'gyrocycle' ? 0.54 : 0.74, snow ? 0.55 : 0.82];
+    }
+
+    function update(dt) {
+      if (!active) return;
+      const vehicle = active;
+      const up = action('up');
+      const down = action('down');
+      const brake = action('brake');
+      const shift = action('nitro');
+      const turn = Number(action('right')) - Number(action('left'));
+      const drive = types[vehicle.type];
+      if (vehicle.type === 'plane') {
+        const target = down || brake ? 0 : up ? (shift ? 65 : 53) : vehicle.altitude > 0 ? 25 : 0;
+        vehicle.speed = approach(vehicle.speed, target, (up ? 7.5 : down || brake ? 11 : 3.3) * dt);
+        vehicle.angle += turn * (vehicle.altitude > 0 ? 0.72 : clamp(vehicle.speed / 3, 0, 1.4)) * dt;
+        if (up && !down && !brake && vehicle.speed >= 24) vehicle.altitude = Math.min(180, vehicle.altitude + (shift ? 17 : 12) * dt);
+        else if (vehicle.altitude > 0) vehicle.altitude = Math.max(0, vehicle.altitude - (down || brake || vehicle.speed < 18 ? 10 : 0.8) * dt);
+      } else if (vehicle.type === 'helicopter') {
+        const target = vehicle.altitude > 0.35 && !brake ? up ? 30 : down ? -9 : 0 : 0;
+        vehicle.speed = approach(vehicle.speed, target, (brake ? 15 : 11) * dt);
+        vehicle.angle += turn * 1.6 * dt;
+        vehicle.altitude = clamp(vehicle.altitude + (Number(shift) * 12 - Number(brake) * 9) * dt, 0, 180);
+      } else {
+        const [speedFactor, grip] = groundMultipliers(vehicle);
+        const target = brake ? 0 : up ? drive.speed * speedFactor * (shift ? 1.12 : 1) : down && vehicle.type === 'gyrocycle' ? -2.4 : 0;
+        vehicle.speed = approach(vehicle.speed, target, (brake || down ? 7 * grip : up ? drive.accel : 1.5) * dt);
+        vehicle.angle += turn * drive.turn * grip * (vehicle.type === 'gyrocycle' ? 1 : clamp(Math.abs(vehicle.speed) / 1.4, 0, 1)) * (vehicle.speed < 0 ? -1 : 1) * dt;
+      }
+      const wind = vehicle.altitude > 1 ? weather?.() : null;
+      const driftX = (wind?.windX || 0) * 0.28;
+      const driftY = (wind?.windY || 0) * 0.28;
+      const x = clamp(vehicle.x + (Math.cos(vehicle.angle) * vehicle.speed + driftX) * dt, 4, district.width - 4);
+      const y = clamp(vehicle.y + (Math.sin(vehicle.angle) * vehicle.speed + driftY) * dt, 4, district.height - 4);
+      const radius = airborne(vehicle.type) ? 3 : 0;
+      if (vehicle.altitude > 1 || clearGround(x, y, radius)) {
+        vehicle.x = x;
+        vehicle.y = y;
+      } else {
+        vehicle.speed = 0;
+        // Keep the aircraft aloft if the ground below it is occupied.
+        if (airborne(vehicle.type) && !clearGround(vehicle.x, vehicle.y, radius)) vehicle.altitude = 1.05;
+      }
+      if (vehicle.altitude === 0) lastGround = { x: vehicle.x, y: vehicle.y, angle: vehicle.angle };
+    }
+
+    function exit(pedestrian) {
+      if (!active) return false;
+      if (active.altitude > 0.15) {
+        onNotice('Сначала приземлитесь.');
+        return false;
+      }
+      if (Math.abs(active.speed) > 1.1) {
+        onNotice('Сначала остановитесь.');
+        return false;
+      }
+      const step = airborne(active.type) ? 5.5 : 2.2;
+      const offsets = [Math.PI / 2, -Math.PI / 2, Math.PI];
+      for (const offset of offsets) {
+        const x = active.x + Math.cos(active.angle + offset) * step;
+        const y = active.y + Math.sin(active.angle + offset) * step;
+        if (!clearGround(x, y)) continue;
+        Object.assign(pedestrian, { x, y, angle: active.angle });
+        active.speed = 0;
+        active = null;
+        onNotice('Вы снова пешком.');
+        return true;
+      }
+      onNotice('Рядом нет свободного места для выхода.');
+      return false;
+    }
+
+    function travel() {
+      if (active) {
+        if (lastGround) Object.assign(active, lastGround);
+        active.speed = 0;
+        active.altitude = 0;
+        active = null;
+      }
+      clearUi();
+    }
+
+    function setRemotePlayers(players) {
+      const next = new Map();
+      for (const player of players) {
+        if (player.mode !== 'transport' || !siteById.has(player.transportId)) continue;
+        const previous = remote.get(player.transportId);
+        const parkedAt = (player.altitude || 0) <= 0.15 ? { x: player.x, y: player.y, angle: player.angle } : previous?.parkedAt;
+        next.set(player.transportId, { parkedAt });
+      }
+      for (const [id, data] of remote) {
+        if (next.has(id) || !data.parkedAt) continue;
+        const site = siteById.get(id);
+        if (active === site) continue;
+        Object.assign(site, data.parkedAt, { checked: true, available: true });
+      }
+      remote = next;
+    }
+
+    function drawRunway(ctx, site, view) {
+      if (!site.runway) return;
+      const [[x1, y1], [x2, y2]] = site.runway;
+      if (Math.min(x1, x2) > view.right + 25 || Math.max(x1, x2) < view.left - 25 ||
+        Math.min(y1, y2) > view.bottom + 25 || Math.max(y1, y2) < view.top - 25) return;
+      ctx.save();
+      line(ctx, x1, y1, x2, y2, site.paved ? 14 : 9, site.paved ? '#4d5456d9' : '#5665509c');
+      ctx.setLineDash([6, 10]);
+      line(ctx, x1, y1, x2, y2, 0.25, '#e9eed193');
+      ctx.restore();
+    }
+
+    function draw(ctx, view) {
+      for (const site of sites) {
+        drawRunway(ctx, site, view);
+        if (active === site || remote.has(site.id) || !within(site, view, 45)) continue;
+        prepareSite(site);
+        if (!site.available || !within(site, view, 8)) continue;
+        if (isNpc(site.type)) drawNpc(ctx, site);
+        else drawTransport(ctx, site, false);
+        drawSiteLabel(ctx, site);
+      }
+      if (active && within(active, view, 18)) drawTransport(ctx, active, true);
+    }
+
+    function drawMap(ctx, transform, size, full) {
+      const { left, top, scale } = transform;
+      const bins = new Set();
+      const drawn = new Set();
+      ctx.save();
+      for (const site of [guideDestination, ...sites]) {
+        if (!site || drawn.has(site) || !site.available || site === active || remote.has(site.id)) continue;
+        const x = left + site.x * scale;
+        const y = top + site.y * scale;
+        if (x < -8 || y < -8 || x > size.width + 8 || y > size.height + 8) continue;
+        const pointed = site === guideDestination;
+        if (full && scale < 0.012 && !airborne(site.type) && !pointed) continue;
+        const bin = `${Math.floor(x / 23)}:${Math.floor(y / 23)}`;
+        if (!pointed && bins.has(bin)) continue;
+        bins.add(bin);
+        drawn.add(site);
+        oval(ctx, x, y, pointed ? 9 : 7, pointed ? 9 : 7, pointed ? '#fff0c0' : '#142c35');
+        oval(ctx, x, y, pointed ? 7 : 5.7, pointed ? 7 : 5.7, types[site.type].color);
+        ctx.fillStyle = '#15272b';
+        ctx.font = '800 8px system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.fillText(types[site.type].icon, x, y + 0.2);
+      }
+      ctx.restore();
+    }
+
+    return {
+      get active() { return active; }, interact, exit, update, updateProximity, travel,
+      draw, drawMap, setRemotePlayers,
+      drawRemote,
+    };
+  }
+
+  function drawRemote(ctx, state) {
+    drawTransport(ctx, { ...state, type: state.transport }, true);
+  }
+
+  window.WorldActors = Object.freeze({ create, types, drawRemote });
+})();

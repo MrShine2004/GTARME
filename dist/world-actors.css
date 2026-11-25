@@ -1,0 +1,58 @@
+.world-actors-panel {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: clamp(104px, 14vh, 170px);
+  width: max-content;
+  max-width: calc(100% - 1.5rem);
+  transform: translateX(-50%);
+  font-size: 0.875rem;
+}
+
+.world-actors-prompt,
+.world-actors-dialogue {
+  color: #f4e5cf;
+  background: #162d34f2;
+  border: 1px solid #7ca4a978;
+  border-radius: 0.75rem;
+  box-shadow: 0 0.25rem 1.25rem #101d26a1;
+}
+
+.world-actors-prompt {
+  min-height: 2.5rem;
+  padding: 0.5rem 0.85rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.world-actors-dialogue {
+  max-width: 24rem;
+  padding: 0.85rem;
+}
+
+.world-actors-dialogue p {
+  margin: 0.45rem 0;
+  line-height: 1.35;
+}
+
+.world-actors-dialogue button {
+  margin: 0.15rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid #789da879;
+  border-radius: 0.35rem;
+  background: #23434d;
+  color: #f4e5cf;
+  font: inherit;
+  cursor: pointer;
+}
+
+.world-actors-panel button:focus-visible {
+  outline: 2px solid #ffcd82;
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .world-actors-panel { bottom: clamp(155px, 25vh, 220px); }
+}

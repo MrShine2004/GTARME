@@ -7,6 +7,7 @@
   <meta name="description" content="Свободная поездка по Марий Эл за рулём знакомых автомобилей.">
   <title>Марий Эл · Свободная поездка</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="world-actors.css">
   <script src="district-data.js" defer></script>
   <script src="elevation-data.js" defer></script>
   <script src="advanced-data.js" defer></script>
@@ -15,6 +16,8 @@
   <script src="traffic.js" defer></script>
   <script src="weather.js" defer></script>
   <script src="driving-physics.js" defer></script>
+  <script src="world-actors-data.js" defer></script>
+  <script src="world-actors.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -95,7 +98,7 @@
       </div>
       <div class="dashboard-middle">
         <div class="speed-readout"><span id="speedValue">0</span><span class="speed-unit">км/ч</span></div>
-        <div class="gear-readout"><span id="gearValue" aria-label="Передача">N</span><span>Передача</span></div>
+        <div class="gear-readout"><span id="gearValue" aria-label="Передача">N</span><span id="gearLabel">Передача</span></div>
       </div>
       <div class="nitro-readout" aria-label="Запас закиси азота">
         <span>N₂O</span>

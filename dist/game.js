@@ -875,9 +875,20 @@
   const nitroFill = byId('nitroFill');
   const nitroPercent = byId('nitroPercent');
   const nitroReadout = document.querySelector('.nitro-readout');
+  const worldActors = window.WorldActors.create({
+    district, action, blocked: pedestrianBlocked, onNotice: showActivityNotice, surfaceAt,
+    weather: () => weather.current,
+    canInteract: () => !mapOpen && !settingsOpen,
+  });
+
+  function activeActor() {
+    if (playerMode === 'transport') return worldActors.active;
+    return playerMode === 'foot' ? pedestrian : car;
+  }
 
   function reset(position = selectedStart) {
     finishDrift();
+    worldActors.travel();
     Object.assign(car, position, stoppedCar);
     playerMode = 'car';
     Object.assign(pedestrian, position);
@@ -928,8 +939,13 @@
 
   function toggleVehicleMode() {
     if (playerHealth <= 0) return;
+    if (playerMode === 'transport') {
+      if (worldActors.exit(pedestrian)) playerMode = 'foot';
+      return;
+    }
     if (playerMode === 'car') {
       if (crossing) return;
+      finishDrift();
       Object.assign(car, stoppedCar);
       const sideX = -Math.sin(car.angle) * 3.1;
       const sideY = Math.cos(car.angle) * 3.1;
@@ -938,6 +954,10 @@
       Object.assign(pedestrian, exit, { angle: car.angle });
       playerMode = 'foot';
       showActivityNotice('Вы вышли из машины.');
+      return;
+    }
+    if (worldActors.interact(pedestrian)) {
+      if (worldActors.active) playerMode = 'transport';
       return;
     }
     if (distance(pedestrian.x, pedestrian.y, car.x, car.y) > 7) {
@@ -1120,10 +1140,11 @@
   function paintScene(dt) {
     const center = Math.min(viewportWidth, viewportHeight);
     const baseZoom = clamp(center / 130, 5, 8.15);
-    const zoom = baseZoom * [0.66, 1, 1.38][camera.mode];
+    const focus = activeActor();
+    const altitude = focus.altitude || 0;
+    const zoom = baseZoom * [0.66, 1, 1.38][camera.mode] / (1 + altitude / 80);
     const motion = 1 - Math.exp(-dt * 5);
-    const focus = playerMode === 'foot' ? pedestrian : car;
-    const forward = playerMode === 'car' ? clamp(car.speed * 0.68, -8, 26) : 0;
+    const forward = clamp((focus.speed || 0) * 0.68, -8, 26 + altitude * 0.29);
     camera.zoom += (zoom - camera.zoom) * motion;
     camera.x += (focus.x + Math.cos(focus.angle) * forward - camera.x) * motion;
     camera.y += (focus.y + Math.sin(focus.angle) * forward - camera.y) * motion;
@@ -1163,6 +1184,7 @@
       }
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
+    worldActors.draw(view, { left, top, right: endX, bottom: endY });
     view.strokeStyle = '#292f28a3';
     view.lineWidth = 0.19;
     view.beginPath();
@@ -1211,19 +1233,23 @@
       player.drawY = Number.isFinite(player.drawY) ? player.drawY + (player.y - player.drawY) * blend : player.y;
       const angleDelta = Math.atan2(Math.sin(player.angle - (player.drawAngle ?? player.angle)), Math.cos(player.angle - (player.drawAngle ?? player.angle)));
       player.drawAngle = (player.drawAngle ?? player.angle) + angleDelta * blend;
-      if (player.drawX < left - 5 || player.drawX > endX + 5 || player.drawY < top - 5 || player.drawY > endY + 5) continue;
       if (player.health === 0) continue;
-      if (player.mode === 'foot') {
-        if (Number.isFinite(player.carX) && Number.isFinite(player.carY)) paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.color, model: player.model });
+      if (player.mode !== 'car' && player.carX >= left - 5 && player.carX <= endX + 5 && player.carY >= top - 5 && player.carY <= endY + 5) {
+        paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.color, model: player.model });
+      }
+      if (player.drawX < left - 18 || player.drawX > endX + 18 || player.drawY < top - 18 || player.drawY > endY + 18) continue;
+      if (player.mode === 'transport') {
+        worldActors.drawRemote(view, { ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle });
+      } else if (player.mode === 'foot') {
         paintPedestrian({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, player.color);
       }
       else paintVehicle({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, { color: player.color, model: player.model });
     }
     if (crossing) paintFerry();
-    if (playerMode === 'foot') paintVehicle(car, { color: carColor, model: selectedCar });
+    if (playerMode !== 'car') paintVehicle(car, { color: carColor, model: selectedCar });
     if (playerHealth > 0) {
       if (playerMode === 'foot') paintPedestrian(pedestrian, carColor);
-      else paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
+      else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
     }
   }
 
@@ -1376,9 +1402,10 @@
 
   function mapTransform(mapWidth, mapHeight, full) {
     const fitScale = Math.min((mapWidth - 24) / width, (mapHeight - 24) / height);
-    const scale = full ? fitScale * overviewView.zoom : Math.min(mapWidth, mapHeight) / 285;
-    const x = full ? overviewView.x : car.x;
-    const y = full ? overviewView.y : car.y;
+    const actor = activeActor();
+    const scale = full ? fitScale * overviewView.zoom : Math.min(mapWidth, mapHeight) / (285 + (actor.altitude || 0) * 3);
+    const x = full ? overviewView.x : actor.x;
+    const y = full ? overviewView.y : actor.y;
     return { scale, left: mapWidth / 2 - x * scale, top: mapHeight / 2 - y * scale };
   }
 
@@ -1536,6 +1563,7 @@
 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (full) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
+    worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
     if (full && selectedSpawn) {
       const x = left + selectedSpawn.x * scale;
@@ -1554,7 +1582,7 @@
       ctx.lineTo(x, y + 11);
       ctx.stroke();
     }
-    const markerActor = playerMode === 'foot' ? pedestrian : car;
+    const markerActor = activeActor();
     const markerX = left + markerActor.x * scale;
     const markerY = top + markerActor.y * scale;
     ctx.translate(markerX, markerY);
@@ -1720,7 +1748,7 @@
       if (ferryStatus.textContent !== message) ferryStatus.textContent = message;
       return;
     }
-    if (playerMode === 'foot') {
+    if (playerMode !== 'car') {
       ferryPrompt.hidden = true;
       return;
     }
@@ -1875,7 +1903,7 @@
   }
 
   function rescueToRoad() {
-    const position = nearestRoadPosition();
+    const position = nearestRoadPosition(activeActor());
     if (!position) {
       byId('rescueButton').title = 'Поблизости не нашлось свободного участка дороги';
       return;
@@ -2122,10 +2150,14 @@
     const sync = async () => {
       if (busy) return;
       busy = true;
-      const actor = playerMode === 'foot' ? pedestrian : car;
+      const actor = activeActor();
       const shotBatch = pendingShots.slice();
       try {
-        const sendResponse = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: multiplayerId, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode, carX: car.x, carY: car.y, carAngle: car.angle, color: carColor, model: selectedCar, shots: shotBatch }) });
+        const sendResponse = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          id: multiplayerId, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
+          carX: car.x, carY: car.y, carAngle: car.angle, color: carColor, model: selectedCar, shots: shotBatch,
+          ...(playerMode === 'transport' ? { transport: actor.type, transportId: actor.id, altitude: actor.altitude } : {}),
+        }) });
         if (!sendResponse.ok) throw new Error('offline');
         const data = await sendResponse.json();
         const sentIds = new Set(shotBatch.map((shot) => shot.id));
@@ -2164,12 +2196,14 @@
           const serverLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
           visibleShots.push({ ...shot, length: Math.min(serverLength, localBlock ?? 28), life: 0.16 });
         }
+        worldActors.setRemotePlayers(multiplayerPlayers.values());
         panel.classList.toggle('is-online', true);
         panel.classList.remove('is-offline');
         label.textContent = multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
         redrawOverview();
       } catch {
         multiplayerPlayers.clear();
+        worldActors.setRemotePlayers([]);
         panel.classList.remove('is-online');
         panel.classList.add('is-offline');
         label.textContent = 'Сервер мультиплеера недоступен';
@@ -2204,10 +2238,15 @@
 
   function updateHud() {
     const { topSpeedKph, gearCount } = carModels[selectedCar];
-    const speed = Math.round(Math.hypot(car.speed, car.drift) * metersPerUnit * 3.6);
+    const actor = activeActor();
+    const mounted = playerMode === 'transport';
+    const flying = mounted && (actor.type === 'plane' || actor.type === 'helicopter');
+    const speed = Math.round(Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit * 3.6);
     const gear = car.speed < -0.45 ? 'R' : speed > 1 ? Math.min(gearCount, 1 + Math.floor(speed / topSpeedKph * gearCount * 1.3)) : 'N';
     speedValue.textContent = String(speed).padStart(2, '0');
-    gearValue.textContent = gear;
+    gearValue.textContent = flying ? `${Math.round(actor.altitude || 0)} м` : mounted ? '—' : gear;
+    gearValue.setAttribute('aria-label', flying ? 'Высота' : 'Передача');
+    byId('gearLabel').textContent = flying ? 'Высота' : mounted ? '' : 'Передача';
     speedDial.style.setProperty('--speed-progress', `${clamp(speed / topSpeedKph, 0, 1) * 100}%`);
     const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок', mud: 'грязь' };
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
@@ -2218,23 +2257,28 @@
     nitroPercent.textContent = `${Math.round(nitroCharge)}%`;
     nitroReadout.classList.toggle('is-active', nitroActive);
     nitroReadout.classList.toggle('is-empty', nitroCharge < 1);
-    document.querySelector('.car-name').textContent = playerMode === 'foot' ? 'Пешком' : carModels[selectedCar]?.name || carModels.vaz.name;
-    nitroReadout.hidden = playerMode === 'foot';
+    document.querySelector('.car-name').textContent = mounted ? actor.name : playerMode === 'foot' ? 'Пешком' : carModels[selectedCar].name;
+    nitroReadout.hidden = playerMode !== 'car';
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot');
     const touchNitro = byId('touchNitro');
-    touchNitro.textContent = playerMode === 'foot' ? 'БЕГ' : 'N₂O';
-    touchNitro.setAttribute('aria-label', playerMode === 'foot' ? 'Бежать' : 'Закись азота');
-    const hint = playerMode === 'foot'
-      ? `Пешком · WASD/стрелки — движение · мышь — направление · Shift — бежать · клик/«Огонь» — стрелять · E — к машине · ♥ ${playerHealth}`
+    const touchBoost = { helicopter: 'Взлёт', plane: 'Тяга' };
+    const boostLabel = mounted ? touchBoost[actor.type] || 'Быстрее' : playerMode === 'foot' ? 'Бег' : 'N₂O';
+    touchNitro.textContent = boostLabel;
+    touchNitro.setAttribute('aria-label', boostLabel === 'N₂O' ? 'Закись азота' : boostLabel);
+    const hint = mounted
+      ? `${actor.controls} · E — выйти`
+      : playerMode === 'foot'
+      ? `Пешком · WASD/стрелки — движение · мышь — направление · Shift — бежать · E — взаимодействовать · ♥ ${playerHealth}`
       : `E выйти · Shift N₂O · клик/«Огонь» — лазертаг пешком · ♥ ${playerHealth}`;
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     const score = ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
     const nextHint = `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
-    vehicleToggle.setAttribute('aria-label', playerMode === 'foot' ? 'Сесть в свою машину' : 'Выйти из машины');
-    vehicleToggle.title = playerMode === 'foot' ? 'Сесть в машину (E)' : 'Выйти из машины (E)';
-    const actor = playerMode === 'foot' ? pedestrian : car;
+    const interactionLabel = playerMode === 'foot' ? 'Взаимодействовать' : 'Выйти из транспорта';
+    vehicleToggle.setAttribute('aria-label', interactionLabel);
+    vehicleToggle.title = `${interactionLabel} (E)`;
+    worldActors.updateProximity(playerMode === 'foot' ? pedestrian : null);
     const road = roadUnder(actor.x, actor.y);
     const street = crossing ? 'Паром · Волга' : closestStreet(actor.x, actor.y)?.name || road?.ref || closestPlace(actor.x, actor.y)?.name || 'Марий Эл';
     if (street !== lastStreet) {
@@ -2265,13 +2309,14 @@
   function frame(now) {
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
-    const focus = playerMode === 'foot' ? pedestrian : car;
+    const focus = activeActor();
     weather.update(now, focus.x, focus.y);
     if (!mapOpen && !settingsOpen) {
       if (crossing) updateCrossing(dt);
       else {
-        traffic.update(dt, car, weather.current);
-        if (playerMode === 'foot') updatePedestrian(dt);
+        traffic.update(dt, focus.altitude ? car : focus, weather.current);
+        if (playerMode === 'transport') worldActors.update(dt);
+        else if (playerMode === 'foot') updatePedestrian(dt);
         else updateCar(dt);
       }
     }

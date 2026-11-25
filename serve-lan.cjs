@@ -80,12 +80,18 @@ const mime = new Map([
   ['.js', 'text/javascript; charset=utf-8'],
   ['.webp', 'image/webp'],
 ]);
+const carModels = new Set([
+  'vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'chevrolet-niva',
+  'granta', 'priora', 'vesta', 'vaz2109', 'vaz2110', 'camry', 'octavia', 'duster', 'nexia', 'sandero',
+  'sport', 'suv', 'taxi',
+]);
+const transportTypes = new Set(['bicycle', 'plane', 'helicopter', 'gyrocycle', 'skis']);
 
 function ipv4Bits(address) {
   return address.split('.').reduce((bits, octet) => (bits << 8) | Number(octet), 0);
 }
 
-function activePlayers(now = Date.now()) {
+function prunePlayers(now) {
   for (const [id, player] of players) {
     if (now - player.updated > 5000) players.delete(id);
     else if (player.health === 0 && now >= player.respawnAt) {
@@ -93,11 +99,15 @@ function activePlayers(now = Date.now()) {
       player.respawnAt = 0;
     }
   }
-  return [...players].map(([id, p]) => ({ id, x: p.x, y: p.y, angle: p.angle, carX: p.carX, carY: p.carY, carAngle: p.carAngle, color: p.color, model: p.model, mode: p.mode, health: p.health, score: p.score }));
+}
+
+function activePlayers(now) {
+  prunePlayers(now);
+  return [...players].map(([id, { updated, respawnAt, ...player }]) => ({ id, ...player }));
 }
 
 function acceptShots(data, now) {
-  if (data.mode !== 'foot' || !Array.isArray(data.shots)) return;
+  if (players.get(data.id)?.mode !== 'foot' || !Array.isArray(data.shots)) return;
   for (const shot of data.shots.slice(0, 8)) {
     if (!shot || typeof shot.id !== 'string' || !shot.id.startsWith(`${data.id}-`) || !/^[a-f0-9-]{16,40}-\d+$/.test(shot.id) || processedShots.has(shot.id)) continue;
     if (![shot.x, shot.y, shot.angle].every(Number.isFinite) || Math.abs(shot.x) > 10000000 || Math.abs(shot.y) > 10000000 || Math.hypot(shot.x - data.x, shot.y - data.y) > 3) continue;
@@ -164,13 +174,17 @@ const server = http.createServer((request, response) => {
     }
     if (request.method === 'POST') {
       let body = '';
-      request.on('data', (chunk) => { body += chunk; if (body.length > 2048) request.destroy(); });
+      request.on('data', (chunk) => { body += chunk; if (body.length > 8192) request.destroy(); });
       request.on('end', () => {
         try {
           const data = JSON.parse(body);
           if (typeof data.id !== 'string' || !/^[a-f0-9-]{16,40}$/.test(data.id) || !['x', 'y', 'angle'].every((key) => Number.isFinite(data[key]) && Math.abs(data[key]) < 10000000)) throw new Error('invalid state');
           const color = typeof data.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : '#d98455';
-          const model = ['vaz', 'sport', 'suv', 'taxi'].includes(data.model) ? data.model : 'vaz';
+          const model = carModels.has(data.model) ? data.model : 'vaz';
+          const transport = transportTypes.has(data.transport) ? data.transport : null;
+          const mode = data.mode === 'foot' ? 'foot' : data.mode === 'transport' && transport ? 'transport' : 'car';
+          const transportId = typeof data.transportId === 'string' && /^[a-z0-9:_-]{1,80}$/i.test(data.transportId) ? data.transportId : '';
+          const altitude = Number.isFinite(data.altitude) ? Math.max(0, Math.min(data.altitude, 2_000)) : 0;
           const now = Date.now();
           const previous = players.get(data.id);
           const health = previous?.health === 0 && now >= previous.respawnAt ? 3 : previous?.health ?? 3;
@@ -180,12 +194,12 @@ const server = http.createServer((request, response) => {
           players.set(data.id, {
             x: data.x, y: data.y, angle: data.angle, color, model,
             carX, carY, carAngle,
-            mode: data.mode === 'foot' ? 'foot' : 'car',
+            mode, transport: mode === 'transport' ? transport : null, transportId: mode === 'transport' ? transportId : '', altitude: mode === 'transport' ? altitude : 0,
             health, score: previous?.score || 0,
             respawnAt: health === 0 ? previous.respawnAt : 0,
             updated: now,
           });
-          activePlayers(now);
+          prunePlayers(now);
           acceptShots(data, now);
           response.end(JSON.stringify(multiplayerSnapshot(now)));
         } catch { response.writeHead(400).end(); }
@@ -256,5 +270,4 @@ server.on('error', (error) => {
 server.listen(port, host, () => {
   const base = hosted ? `listening on ${port}` : `http://${host}:${port}/`;
   console.log(base);
-  if (!hosted) console.log(`http://${host}:${port}/advanced.html`);
 });

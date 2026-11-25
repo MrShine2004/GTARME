@@ -57,6 +57,12 @@ TYPES = {
     '.css': 'text/css; charset=utf-8',
     '.webp': 'image/webp',
 }
+CAR_MODELS = (
+    'vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'chevrolet-niva',
+    'granta', 'priora', 'vesta', 'vaz2109', 'vaz2110', 'camry', 'octavia', 'duster', 'nexia', 'sandero',
+    'sport', 'suv', 'taxi',
+)
+TRANSPORT_TYPES = ('bicycle', 'plane', 'helicopter', 'gyrocycle', 'skis')
 
 
 @lru_cache(maxsize=4)
@@ -76,8 +82,13 @@ class GameFiles(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         try:
-            length = min(int(self.headers.get('Content-Length', '0')), 2048)
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 8192:
+                self.send_error(413)
+                return
             data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError()
             pid = data.get('id')
             if not isinstance(pid, str) or not re.fullmatch(r'[a-f0-9-]{16,40}', pid): raise ValueError()
             state = {key: data[key] for key in ('x', 'y', 'angle')}
@@ -85,7 +96,14 @@ class GameFiles(BaseHTTPRequestHandler):
             color = data.get('color', '#d98455')
             if not isinstance(color, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', color): color = '#d98455'
             model = data.get('model', 'vaz')
-            if model not in ('vaz', 'sport', 'suv', 'taxi'): model = 'vaz'
+            if model not in CAR_MODELS: model = 'vaz'
+            transport = data['transport'] if data.get('transport') in TRANSPORT_TYPES else None
+            mode = data.get('mode')
+            if mode != 'foot' and (mode != 'transport' or not transport): mode = 'car'
+            transport_id = data.get('transportId')
+            if not isinstance(transport_id, str) or not re.fullmatch(r'[a-zA-Z0-9:_-]{1,80}', transport_id): transport_id = ''
+            altitude = data.get('altitude')
+            altitude = max(0, min(altitude, 2_000)) if type(altitude) in (int, float) and math.isfinite(altitude) else 0
             with self.server.players_lock:
                 now = time.time()
                 previous = self.server.players.get(pid, {})
@@ -95,7 +113,8 @@ class GameFiles(BaseHTTPRequestHandler):
                     'carX': data.get('carX') if isinstance(data.get('carX'), (int, float)) else data['x'],
                     'carY': data.get('carY') if isinstance(data.get('carY'), (int, float)) else data['y'],
                     'carAngle': data.get('carAngle') if isinstance(data.get('carAngle'), (int, float)) else data['angle'],
-                    'mode': 'foot' if data.get('mode') == 'foot' else 'car',
+                    'mode': mode, 'transport': transport if mode == 'transport' else None,
+                    'transportId': transport_id if mode == 'transport' else '', 'altitude': altitude if mode == 'transport' else 0,
                     'health': health, 'score': previous.get('score', 0),
                     'respawn_at': previous.get('respawn_at', 0) if health == 0 else 0,
                     'updated': now,
@@ -104,7 +123,7 @@ class GameFiles(BaseHTTPRequestHandler):
                 self.server.players = {key: value for key, value in self.server.players.items() if now - value['updated'] < 5}
                 snapshot = self._snapshot_unlocked(now)
             self.send_json(snapshot)
-        except (ValueError, TypeError, json.JSONDecodeError):
+        except (ValueError, TypeError, KeyError, OverflowError):
             self.send_error(400)
 
     def send_json(self, payload):
@@ -132,7 +151,10 @@ class GameFiles(BaseHTTPRequestHandler):
                 player['respawn_at'] = 0
         self.server.shots = {key: shot for key, shot in self.server.shots.items() if now - shot['created'] <= 0.26}
         self.server.processed_shots = {key: created for key, created in self.server.processed_shots.items() if now - created <= 30}
-        players = [{'id': key, 'x': p['x'], 'y': p['y'], 'angle': p['angle'], 'carX': p['carX'], 'carY': p['carY'], 'carAngle': p['carAngle'], 'color': p['color'], 'model': p['model'], 'mode': p['mode'], 'health': p['health'], 'score': p['score']} for key, p in self.server.players.items()]
+        players = [
+            {'id': pid, **{key: value for key, value in player.items() if key not in ('updated', 'respawn_at')}}
+            for pid, player in self.server.players.items()
+        ]
         shots = [{key: value for key, value in shot.items() if key != 'created'} for shot in self.server.shots.values()]
         return {'players': players, 'shots': shots}
 
@@ -228,7 +250,7 @@ def main():
         server.processed_shots = {}
         server.players_lock = threading.Lock()
         url = f'http://{args.address.ip}:{args.port}'
-        print(f'{url}/\n{url}/advanced.html', flush=True)
+        print(f'{url}/', flush=True)
         server.serve_forever()
 
 
