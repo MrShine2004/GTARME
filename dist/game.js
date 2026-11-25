@@ -221,21 +221,22 @@
     return geometry.rings || (geometry.points ? [geometry.points, ...(geometry.holes || [])] : []);
   }
 
-  for (const layer of landLayers) {
-    for (const geometry of district[layer] || []) {
+  function indexLand(layer, geometry, overviewOnly = false) {
       const rings = geometryRings(geometry).filter((ring) => ring.length >= (layer === 'streams' ? 2 : 3));
-      if (!rings.length) continue;
+      if (!rings.length) return null;
       const bounds = boundsOf(rings[0]);
       const feature = { rings, bounds, layer, kind: geometry.kind, width: Number(geometry.width) || 1.1 };
       if (layer === 'water') feature.edges = rings.map(riverEdges);
-      land[layer].push(feature);
-      if (layer === 'boundary' || layer === 'districtBoundary') continue;
+      if (overviewOnly || layer === 'water' || layer === 'boundary' || layer === 'districtBoundary') land[layer].push(feature);
+      if (overviewOnly || layer === 'boundary' || layer === 'districtBoundary') return null;
       useLandCells(bounds.left - 5, bounds.top - 5, bounds.right + 5, bounds.bottom + 5, (key) => {
         if (!landIndex.has(key)) landIndex.set(key, []);
         landIndex.get(key).push(feature);
       });
-    }
+      return feature;
   }
+  for (const layer of landLayers) for (const geometry of district[layer] || []) indexLand(layer, geometry);
+  for (const geometry of district.overviewForests || []) indexLand('forests', geometry, true);
 
   function drawPath(feature) {
     if (feature.path) return feature.path;
@@ -283,42 +284,24 @@
     const radius = Math.hypot(width, height) / 2;
     const bounds = points ? boundsOf(points) : { left: x - radius, top: y - radius, right: x + radius, bottom: y + radius };
     building.radius = radius;
+    building.bounds = bounds;
     useTiles(bounds.left - 5, bounds.top - 5, bounds.right + 5, bounds.bottom + 5, (tile) => tile.buildings.push(building));
   }
 
-  function populate() {
-    for (const entry of district.buildings || []) {
-      if (!entry.points) {
-        indexBuilding(entry);
-        continue;
-      }
+  function addBuilding(entry, style) {
       const { left, top, right, bottom } = boundsOf(entry.points);
-      indexBuilding({
+      const building = {
         ...entry,
+        rings: geometryRings(entry),
         x: (left + right) / 2,
         y: (top + bottom) / 2,
         width: right - left,
         height: bottom - top,
         heightMeters: entry.height,
-        variant: Math.floor(random() * 8),
-      });
-    }
-
-    for (const segment of segments) {
-      if (segment.road.width < 6.5 || segment.road.paving !== 'asphalt' || segment.length < 19 || random() > 0.095) continue;
-      const angle = Math.atan2(segment.dy, segment.dx);
-      const along = 0.28 + random() * 0.43;
-      const offset = (segment.road.width / 2 + 1.15) * (random() < 0.5 ? -1 : 1);
-      const x = segment.x + segment.dx * along - Math.sin(angle) * offset;
-      const y = segment.y + segment.dy * along + Math.cos(angle) * offset;
-      if (distance(x, y, district.spawn.x, district.spawn.y) < 24 || !dry(x, y)) continue;
-      const tile = tileAt(x, y);
-      if (tile.buildings.length < 3 || hitsBuilding(x, y)) continue;
-      const otherRoad = tile.segments.some((candidate) => candidate.road !== segment.road && segmentDistance(x, y, candidate) < candidate.road.width / 2 + 3);
-      if (otherRoad) continue;
-      const prop = { x, y, angle, color: ['#a9a092', '#65818b', '#8b6e64', '#959982'][Math.floor(random() * 4)] };
-      useTiles(x - 3, y - 3, x + 3, y + 3, (neighbor) => neighbor.props.push(prop));
-    }
+        variant: style,
+      };
+      indexBuilding(building);
+      return building;
   }
 
   const vegetation = new Map();
@@ -602,6 +585,11 @@
 
   const roofs = ['#8a6552', '#796653', '#818278', '#667772', '#786155', '#9a7c63', '#8c9082', '#676e64'];
 
+  function traceBuilding(ctx, building) {
+    ctx.beginPath();
+    for (const ring of building.rings) path(ctx, ring, true);
+  }
+
   function paintBuilding(ctx, building) {
     const { points, x, y, width, height, angle, variant } = building;
     if (!points) {
@@ -611,19 +599,20 @@
     ctx.save();
     const levels = clamp(Number(building.levels) || Number(building.heightMeters) / 3 || (building.kind === 'apartments' ? 4 : 1), 1, 10);
     ctx.translate(0.85 + levels * 0.48, 1.7 + levels * 0.67);
-    shape(ctx, points, '#26382b6d');
+    traceBuilding(ctx, building);
+    ctx.fillStyle = '#26382b6d';
+    ctx.fill('evenodd');
     ctx.restore();
-    ctx.beginPath();
-    path(ctx, points, true);
+    traceBuilding(ctx, building);
     const mappedColor = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
     ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
-    ctx.fill();
+    ctx.fill('evenodd');
     ctx.strokeStyle = '#2d372d77';
     ctx.lineWidth = 0.36;
     ctx.stroke();
     if (building.roof === 'flat') return;
     ctx.save();
-    ctx.clip();
+    ctx.clip('evenodd');
     ctx.fillStyle = '#221e2133';
     let longest = 0;
     let direction = 0;
@@ -650,8 +639,8 @@
     ctx.strokeStyle = 'rgba(34, 44, 39, .9)';
     ctx.lineWidth = 0.42;
     if (building.points) {
-      path(ctx, building.points, true);
-      ctx.fill();
+      traceBuilding(ctx, building);
+      ctx.fill('evenodd');
       ctx.stroke();
     } else {
       ctx.translate(building.x, building.y);
@@ -781,7 +770,76 @@
     return scene;
   }
 
-  populate();
+  const installedDetails = new Map();
+  function attachDetails(records, region) {
+    for (const { id, layer, geometry } of records) {
+      const key = `${region}:${id}`;
+      const known = installedDetails.get(key);
+      if (known) {
+        known.references++;
+        continue;
+      }
+      let feature;
+      if (layer === 'buildings') {
+        const style = [...id].reduce((hash, char) => Math.imul(hash, 31) + char.charCodeAt(0), 0) >>> 0;
+        feature = addBuilding(geometry, style % 8);
+      } else if (layer === 'props') {
+        const { x, y } = geometry;
+        feature = geometry;
+        useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => tile.props.push(feature));
+      } else feature = indexLand(layer, geometry);
+      if (feature) installedDetails.set(key, { feature, references: 1 });
+    }
+    invalidateDetails();
+  }
+
+  function detachDetails(records, region) {
+    for (const { id, layer } of records) {
+      const key = `${region}:${id}`;
+      const entry = installedDetails.get(key);
+      if (!entry || --entry.references > 0) continue;
+      const { feature } = entry;
+      installedDetails.delete(key);
+      if (layer === 'buildings') {
+        const { left, top, right, bottom } = feature.bounds;
+        useTiles(left - 5, top - 5, right + 5, bottom + 5, (tile) => { tile.buildings = tile.buildings.filter((item) => item !== feature); }, false);
+      } else if (layer === 'props') {
+        const { x, y } = feature;
+        useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => { tile.props = tile.props.filter((item) => item !== feature); }, false);
+      } else {
+        const { left, top, right, bottom } = feature.bounds;
+        useLandCells(left - 5, top - 5, right + 5, bottom + 5, (cell) => {
+          const rest = (landIndex.get(cell) || []).filter((item) => item !== feature);
+          if (rest.length) landIndex.set(cell, rest);
+          else landIndex.delete(cell);
+        });
+      }
+    }
+    invalidateDetails();
+  }
+
+  function invalidateDetails() {
+    sceneCache.clear();
+    satelliteSceneCache.clear();
+    vegetation.clear();
+  }
+
+  const detailChunks = window.DriveGeoChunks.create({
+    manifest: window.GeographyRegions,
+    attach: attachDetails,
+    detach: detachDetails,
+    async fetchChunk(filename) {
+      const response = await fetch(filename, { signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error(`Geography HTTP ${response.status}`);
+      return response.json();
+    },
+  });
+  let pendingDeparture = null;
+  let detailsLoading = false;
+
+  function detailAround({ x, y }, margin = 460) {
+    return detailChunks.ensure({ left: x - margin, right: x + margin, top: y - margin, bottom: y + margin });
+  }
 
   const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
   const car = { x: 0, y: 0, angle: 0, ...stoppedCar };
@@ -993,8 +1051,8 @@
   function hitsBuilding(x, y) {
     for (const building of tileAt(x, y).buildings) {
       if (distance(x, y, building.x, building.y) > building.radius + 0.2) continue;
-      if (building.points) {
-        if (pointInPolygon(x, y, building.points)) return true;
+      if (building.rings) {
+        if (window.DriveGeography.containsBuilding(building.rings, x, y)) return true;
         continue;
       }
       const dx = x - building.x;
@@ -1076,11 +1134,11 @@
   }
 
   function fireWeapon(angle = pedestrian.angle) {
-    if (playerMode !== 'foot' || playerHealth <= 0 || shotCooldown > 0) return;
+    if (playerMode !== 'foot' || playerHealth <= 0 || shotCooldown > 0 || !detailAround(pedestrian)) return;
     const shot = {
       id: `${multiplayerId || 'local'}-${++shotCounter}`,
-      x: pedestrian.x + Math.cos(angle) * 0.65,
-      y: pedestrian.y + Math.sin(angle) * 0.65,
+      x: pedestrian.x,
+      y: pedestrian.y,
       angle,
     };
     const obstruction = shotBlockDistance(shot.x, shot.y, angle, 28);
@@ -1097,10 +1155,21 @@
   function shotBlockDistance(x, y, angle, range) {
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    for (let along = 0.12; along <= range; along += 0.12) {
-      if (pedestrianBlocked(x + cosine * along, y + sine * along)) return along;
+    const endX = x + cosine * range, endY = y + sine * range;
+    const candidates = new Set();
+    useTiles(Math.min(x, endX), Math.min(y, endY), Math.max(x, endX), Math.max(y, endY), (tile) => {
+      for (const building of tile.buildings) candidates.add(building);
+    }, false);
+    let wall = null;
+    for (const building of candidates) {
+      const hit = window.DriveGeography.rayBuilding(building.rings, x, y, cosine, sine, wall ?? range);
+      if (hit !== null) wall = hit;
     }
-    return null;
+    for (let along = 0.12; along <= (wall ?? range); along += 0.12) {
+      const px = x + cosine * along, py = y + sine * along;
+      if (!dry(px, py) || hitsProps(px, py)) return along;
+    }
+    return wall;
   }
 
   function worldPointAtScreen(clientX, clientY) {
@@ -1984,6 +2053,20 @@
   function depart(position) {
     if (teleportLocked()) return;
     if (returnSharedVehicle(() => depart(position))) return;
+    if (!detailAround(position)) {
+      pendingDeparture = position;
+      travelStatus.textContent = 'Загружаем геометрию места назначения…';
+      return;
+    }
+    pendingDeparture = null;
+    if (hitsBuilding(position.x, position.y)) {
+      const safe = nearestRoadPosition(position);
+      if (!safe || distance(safe.x, safe.y, position.x, position.y) > 350) {
+        travelStatus.textContent = 'Поблизости нет свободной точки старта.';
+        return;
+      }
+      position = safe;
+    }
     selectedStart = position;
     reset(position);
     setMap(false);
@@ -2474,9 +2557,16 @@
   function frame(now) {
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
+    const destination = pendingDeparture;
+    if (destination && detailAround(destination)) depart(destination);
     const focus = activeActor();
     weather.update(now, focus.x, focus.y);
-    const paused = mapOpen || settingsOpen || races.isDialogOpen() || vehicleCommand;
+    const loading = !pendingDeparture && !detailAround(focus);
+    if (loading !== detailsLoading) {
+      detailsLoading = loading;
+      if (loading) showActivityNotice('Загружаем геометрию местности…');
+    }
+    const paused = mapOpen || settingsOpen || races.isDialogOpen() || vehicleCommand || detailsLoading;
     if (!canDrive()) nitroActive = false;
     if (!paused) {
       if (crossing) updateCrossing(dt);
@@ -2498,7 +2588,7 @@
   }
 
   function canDrive() {
-    return playerMode === 'car' && !vehicleCommand && !crossing && !mapOpen && !settingsOpen && !races.isDialogOpen() && !races.waitingForStart();
+    return playerMode === 'car' && !detailsLoading && !vehicleCommand && !crossing && !mapOpen && !settingsOpen && !races.isDialogOpen() && !races.waitingForStart();
   }
 
   document.addEventListener('keydown', (event) => {

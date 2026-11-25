@@ -38,6 +38,11 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
     assert(response.headers.get('content-type')?.startsWith(type), route);
   }
   assert.equal((await request('/missing.js')).status, 404);
+  const { regions } = require('../dist/geography-regions.js');
+  const chunk = await request('/' + Object.values(regions[0].tiles)[0]);
+  assert.equal(chunk.status, 200);
+  assert(chunk.headers.get('content-type')?.startsWith('application/json'));
+  assert(Array.isArray(await chunk.json()));
 
   const initial = await request('/multiplayer');
   assert.deepEqual((await initial.json()).players, []);

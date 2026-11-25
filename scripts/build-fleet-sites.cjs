@@ -16,7 +16,13 @@ function rings(shape) {
   return Array.isArray(shape[0]?.[0]) ? shape : [shape];
 }
 
-const obstacles = [...district.water, ...district.buildings].map((shape) => {
+const { regions } = require('../dist/geography-regions.js');
+const buildings = new Map();
+for (const region of regions) for (const filename of Object.values(region.tiles)) {
+  const records = JSON.parse(fs.readFileSync(path.join(root, 'dist', filename), 'utf8'));
+  for (const record of records) if (record.layer === 'buildings') buildings.set(`${region.id}:${record.id}`, record.geometry);
+}
+const obstacles = [...district.water, ...buildings.values()].map((shape) => {
   const geometry = rings(shape);
   if (!geometry[0]?.length) return null;
   const bounds = [Infinity, Infinity, -Infinity, -Infinity];

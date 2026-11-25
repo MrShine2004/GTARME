@@ -1,8 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const geo = require('../dist/geography.js');
+const regions = require('../dist/geography-regions.js');
+const { shotBlocked } = require('../building-geometry.cjs');
 
 const grid = geo.world({
   width: 283773, height: 170922,
@@ -32,4 +36,35 @@ test('a regional raster is clipped to its own coverage, including its pixel cent
   close(sample.lat, source.north - 0.62 * (source.north - source.south));
   assert(grid.toWorld(47.8868, 56.6315).x > box.left + box.width);
   assert.throws(() => geo.rasterBounds(grid, { ...source, crs: 'EPSG:32638' }), /reprojected/);
+});
+
+test('building outlines and server shot obstacles agree at four real locations', () => {
+  for (const [lon, lat, id] of [
+    [46.5456, 56.3390, 'buildings-30853'],
+    [46.5632, 56.3226, 'buildings-14720'],
+    [47.8870, 56.6308, 'osm-way-108210901-0'],
+    [47.9180, 56.6224, 'osm-way-1152336353-0'],
+  ]) {
+    const { x, y } = grid.toWorld(lon, lat);
+    const chunks = geo.filesIn(regions, { left: x - 350, right: x + 350, top: y - 350, bottom: y + 350 });
+    const building = chunks.flatMap(({ filename }) => JSON.parse(fs.readFileSync(path.join(__dirname, '../dist', filename))))
+      .find((record) => record.layer === 'buildings' && record.id === id);
+    assert(building, id);
+    const rings = geo.ringsOf(building.geometry);
+    const { left, top, bottom, right } = geo.boundsOf(rings[0]);
+    const row = (top + bottom) / 2;
+    const entry = geo.rayBuilding(rings, left - 1, row, 1, 0, right - left + 2);
+    assert(entry > 0, id);
+    assert(geo.containsBuilding(rings, left - 1 + entry + 0.01, row), id);
+    const serverEntry = shotBlocked(left - 1, row, 0, entry + 0.1);
+    assert(serverEntry !== null && serverEntry <= entry, id);
+  }
+});
+
+test('a courtyard remains open until a ray reaches an actual wall', () => {
+  const rings = [[[0, 0], [20, 0], [20, 20], [0, 20]], [[5, 5], [15, 5], [15, 15], [5, 15]]];
+  assert.equal(geo.containsBuilding(rings, 10, 10), false);
+  assert.equal(geo.containsBuilding(rings, 3, 10), true);
+  assert.equal(geo.rayBuilding(rings, 10, 10, 1, 0, 4.9), null);
+  assert.equal(geo.rayBuilding(rings, 10, 10, 1, 0, 8), 5);
 });

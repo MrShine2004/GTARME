@@ -8,6 +8,6 @@
   },
   "scripts": {
     "start": "node serve-lan.cjs",
-    "test": "node --test tests/game-smoke.cjs tests/server.test.cjs tests/skis.test.cjs tests/fleet.test.cjs"
+    "test": "node --test tests/game-smoke.cjs tests/server.test.cjs tests/skis.test.cjs tests/fleet.test.cjs tests/geography.test.cjs"
   }
 }

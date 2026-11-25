@@ -9,6 +9,7 @@ const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
+const { shotBlocked } = require('./building-geometry.cjs');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const hosted = !hostArgument && Boolean(process.env.PORT);
@@ -29,56 +30,6 @@ if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback
 }
 
 const root = path.join(__dirname, 'dist');
-const shotObstacles = JSON.parse(fs.readFileSync(path.join(root, 'shot-obstacles.json'), 'utf8'));
-const shotObstacleGrid = new Map();
-const shotObstacleCellSize = 256;
-
-function pointInRing(x, y, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [ax, ay] = ring[i];
-    const [bx, by] = ring[j];
-    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
-  }
-  return inside;
-}
-
-for (const [ring, holes] of shotObstacles) {
-  if (!Array.isArray(ring) || ring.length < 3) continue;
-  const bounds = ring.reduce((box, [x, y]) => ({
-    left: Math.min(box.left, x), right: Math.max(box.right, x),
-    top: Math.min(box.top, y), bottom: Math.max(box.bottom, y),
-  }), { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity });
-  const obstacle = { ring, holes, ...bounds };
-  const minX = Math.floor(bounds.left / shotObstacleCellSize);
-  const maxX = Math.floor(bounds.right / shotObstacleCellSize);
-  const minY = Math.floor(bounds.top / shotObstacleCellSize);
-  const maxY = Math.floor(bounds.bottom / shotObstacleCellSize);
-  for (let cellY = minY; cellY <= maxY; cellY++) {
-    for (let cellX = minX; cellX <= maxX; cellX++) {
-      const key = `${cellX}:${cellY}`;
-      if (!shotObstacleGrid.has(key)) shotObstacleGrid.set(key, []);
-      shotObstacleGrid.get(key).push(obstacle);
-    }
-  }
-}
-
-function shotBlocked(x, y, angle, range) {
-  const cosine = Math.cos(angle);
-  const sine = Math.sin(angle);
-  for (let along = 0.15; along < range; along += 0.18) {
-    const pointX = x + cosine * along;
-    const pointY = y + sine * along;
-    const candidates = shotObstacleGrid.get(`${Math.floor(pointX / shotObstacleCellSize)}:${Math.floor(pointY / shotObstacleCellSize)}`) || [];
-    for (const obstacle of candidates) {
-      if (pointX < obstacle.left || pointX > obstacle.right || pointY < obstacle.top || pointY > obstacle.bottom) continue;
-      if (!pointInRing(pointX, pointY, obstacle.ring)) continue;
-      if (obstacle.holes.some((hole) => pointInRing(pointX, pointY, hole))) continue;
-      return along;
-    }
-  }
-  return null;
-}
 
 const players = new Map();
 const races = new RaceRooms();
@@ -89,6 +40,7 @@ const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
   ['.webp', 'image/webp'],
 ]);
 const carModels = new Set([
@@ -249,7 +201,7 @@ const server = http.createServer((request, response) => {
 
   const filename = pathname === '/' ? 'index.html' : pathname.slice(1);
   const type = mime.get(path.extname(filename));
-  if (!/^\/[a-z0-9.-]*$/i.test(pathname) || !type) {
+  if (!/^\/[a-z0-9._-]*$/i.test(pathname) || !type) {
     response.writeHead(404).end();
     return;
   }
@@ -261,7 +213,7 @@ const server = http.createServer((request, response) => {
       return;
     }
 
-    const text = type.startsWith('text/');
+    const text = type.startsWith('text/') || type.startsWith('application/json');
     const acceptsGzip = (request.headers['accept-encoding'] || '').split(',').some((item) => {
       const [encoding, ...parameters] = item.trim().split(';');
       return encoding === 'gzip' && !parameters.some((parameter) => /^\s*q=0(?:\.0*)?\s*$/.test(parameter));

@@ -76,6 +76,19 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, 'window.test = { car, blocked, dry, roads, segments, tiles, roadClearance, width, height, ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry, updateCrossing, paintScene, pickMapPoint, get crossing(){return crossing;}, get start(){return selectedStart;}, get satellite(){return satellite;}, get color(){return carColor;} }; })();');
   vm.runInContext(code,sandbox,{filename:script});
+  if (script === 'geo-chunks.js') {
+    window.DriveGeoChunks.create = ({ manifest, attach }) => {
+      const loaded = new Set();
+      return { ensure(box) {
+        for (const { filename, region } of window.DriveGeography.filesIn(manifest, box)) {
+          if (loaded.has(filename)) continue;
+          attach(JSON.parse(fs.readFileSync('dist/' + filename, 'utf8')), region);
+          loaded.add(filename);
+        }
+        return true;
+      } };
+    };
+  }
 }
 const ready = performance.now() - boot;
 const city=window.DistrictData, game=window.test, car=game.car;
