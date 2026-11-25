@@ -1,0 +1,89 @@
+#raceButton {
+  min-width: 55px;
+  width: 100%;
+  height: 32px;
+  padding-inline: 7px;
+  font-size: .78rem;
+}
+
+#raceButton.race-has-invite {
+  color: #a6edf5;
+  border-color: #8bdce9;
+}
+
+.race-dialog {
+  width: min(470px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: clamp(13px, 3vw, 22px);
+  color: var(--ink);
+  background: #172427;
+}
+
+.race-dialog::backdrop { background: rgba(7, 15, 18, .77); }
+.race-dialog :is(h2, h3, p) { margin: 0; }
+.race-dialog h2 { font: 1.75rem Georgia, serif; }
+.race-dialog h3 { font-size: 1rem; }
+.race-content { display: grid; gap: 15px; }
+
+.race-header, .race-actions, .race-results li, .race-invite {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.race-header, .race-results li { justify-content: space-between; }
+.race-header { margin-bottom: 15px; }
+.race-actions { flex-wrap: wrap; }
+.race-section { display: grid; gap: 9px; }
+.race-section + .race-section { border-top: 1px solid var(--line); padding-top: 12px; }
+.race-muted { color: var(--muted); font-size: .86rem; }
+
+.race-action, .race-field select {
+  min-height: 42px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: #263636;
+  font-size: .86rem;
+}
+
+.race-action:hover:not(:disabled) { background: #344847; }
+.race-action:disabled { cursor: default; opacity: .55; }
+.race-header .race-action { min-width: 42px; font-size: 1.35rem; }
+.race-field { display: grid; gap: 5px; color: var(--muted); font-size: .86rem; }
+
+.race-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 5px 10px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.race-roster legend { color: var(--muted); font-size: .86rem; }
+.race-invite { padding: 4px 0; font-size: .84rem; }
+.race-invite input { accent-color: var(--accent); }
+.race-player-color { width: .72rem; height: .72rem; border: 1px solid #d1b998; border-radius: 50%; }
+
+.race-results { display: grid; gap: 6px; margin: 0; padding: 0; }
+.race-results li { list-style: none; }
+.race-dialog .race-feedback:not(:empty) { margin-top: 10px; color: #ffc49c; font-size: .86rem; }
+
+.race-map-notice { flex: 1 0 100%; margin: 0; color: #a6edf5; font-size: .86rem; }
+.race-map-controls { flex: 1 0 100%; }
+.race-map-controls[hidden] { display: none; }
+.is-race-picking :is(.travel-controls, .spawn-controls),
+.is-race-locked :is(.travel-controls, .spawn-controls) { display: none; }
+
+.race-hud {
+  width: 100%;
+  margin-top: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  color: #a6edf5;
+  font-size: .8rem;
+  text-align: left;
+}

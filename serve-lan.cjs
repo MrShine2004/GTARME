@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
+const RaceRooms = require('./races.cjs');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const hosted = Boolean(process.env.PORT);
@@ -72,6 +73,7 @@ function shotBlocked(x, y, angle, range) {
 }
 
 const players = new Map();
+const races = new RaceRooms();
 const worldShots = new Map();
 const processedShots = new Map();
 const mime = new Map([
@@ -201,7 +203,8 @@ const server = http.createServer((request, response) => {
           });
           prunePlayers(now);
           acceptShots(data, now);
-          response.end(JSON.stringify(multiplayerSnapshot(now)));
+          const race = races.sync(data.id, data.raceCommand, players, now);
+          response.end(JSON.stringify({ ...multiplayerSnapshot(now), race }));
         } catch { response.writeHead(400).end(); }
       });
       return;

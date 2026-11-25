@@ -9,6 +9,7 @@ import time
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from races import RaceRooms
 
 
 ROOT = Path(__file__).resolve().parent / 'dist'
@@ -122,6 +123,7 @@ class GameFiles(BaseHTTPRequestHandler):
                 self.accept_shots(pid, data, now)
                 self.server.players = {key: value for key, value in self.server.players.items() if now - value['updated'] < 5}
                 snapshot = self._snapshot_unlocked(now)
+                snapshot['race'] = self.server.races.sync(pid, data.get('raceCommand'), self.server.players, int(now * 1000))
             self.send_json(snapshot)
         except (ValueError, TypeError, KeyError, OverflowError):
             self.send_error(400)
@@ -246,6 +248,7 @@ def main():
     with ThreadingHTTPServer((str(args.address.ip), args.port), GameFiles) as server:
         server.network = args.address.network
         server.players = {}
+        server.races = RaceRooms()
         server.shots = {}
         server.processed_shots = {}
         server.players_lock = threading.Lock()

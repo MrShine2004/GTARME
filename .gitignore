@@ -1,5 +1,6 @@
 /outputs/
 /checkpoints/
+__pycache__/
 node_modules/
 checkpoints/
 outputs/

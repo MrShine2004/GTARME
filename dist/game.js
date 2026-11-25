@@ -810,6 +810,7 @@
   const visibleShots = [];
   const seenShots = new Set();
   const { models: carModels, catalog: carCatalog, normalizeId } = window.DriveCars;
+  const races = window.MariElRaces;
   let selectedCar = 'vaz';
   const driftToggle = byId('driftToggle');
   const driftStatus = byId('driftStatus');
@@ -878,7 +879,7 @@
   const worldActors = window.WorldActors.create({
     district, action, blocked: pedestrianBlocked, onNotice: showActivityNotice, surfaceAt,
     weather: () => weather.current,
-    canInteract: () => !mapOpen && !settingsOpen,
+    canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
   });
 
   function activeActor() {
@@ -899,6 +900,16 @@
     lastMap = 0;
     crossing = null;
     traffic.reset();
+  }
+
+  function teleportLocked() {
+    if (!races.teleportLocked()) return false;
+    showActivityNotice('Переезд доступен после финиша или выхода из гонки.');
+    return true;
+  }
+
+  function resetToStart() {
+    if (!teleportLocked()) reset();
   }
 
   function showActivityNotice(message) {
@@ -1184,6 +1195,7 @@
       }
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
+    races.drawWorld(view, { left, top, right: endX, bottom: endY });
     worldActors.draw(view, { left, top, right: endX, bottom: endY });
     view.strokeStyle = '#292f28a3';
     view.lineWidth = 0.19;
@@ -1564,6 +1576,7 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (full) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
+    races.drawMap(ctx, transform, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
     if (full && selectedSpawn) {
       const x = left + selectedSpawn.x * scale;
@@ -1603,15 +1616,13 @@
     ctx.stroke();
     ctx.fill();
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    let playerNumber = 0;
     for (const player of multiplayerPlayers.values()) {
       const x = left + player.x * scale;
       const y = top + player.y * scale;
       if (x < -12 || x > mapWidth + 12 || y < -12 || y > mapHeight + 12) continue;
-      playerNumber++;
       paintPlayerMapMarker(ctx, x, y, player.angle, player.color, full ? 5.2 : 4.2);
       if (full) {
-        const label = `Игрок ${playerNumber}`;
+        const label = races.playerName(player.id);
         ctx.font = '600 11px system-ui, sans-serif';
         ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
@@ -1848,10 +1859,16 @@
     const y = (point.y - top) / scale;
     const place = drawnPlaces.find((mark) => distance(mark.x, mark.y, point.x, point.y) < 7 ||
       (Math.abs(mark.labelY - point.y) < 7 && point.x > mark.labelX && point.x < mark.labelX + mark.labelWidth));
-    if (place) choosePlace(place.place);
     const radius = clamp(15 / scale, 27, 1250);
     const clicked = place && scale < 0.022 ? place.place : { x, y };
     const valid = clicked.x >= 0 && clicked.y >= 0 && clicked.x <= width && clicked.y <= height;
+    if (races.isPicking()) {
+      races.pickPoint(valid ? travelPosition(clicked, [radius]) : null);
+      redrawOverview();
+      return;
+    }
+    if (teleportLocked()) return;
+    if (place) choosePlace(place.place);
     selectedSpawn = valid ? travelPosition(clicked, [radius]) : null;
     spawnButton.disabled = !selectedSpawn;
     if (selectedSpawn) {
@@ -1862,6 +1879,7 @@
   }
 
   function depart(position) {
+    if (teleportLocked()) return;
     selectedStart = position;
     reset(position);
     setMap(false);
@@ -1903,6 +1921,7 @@
   }
 
   function rescueToRoad() {
+    if (teleportLocked()) return;
     const position = nearestRoadPosition(activeActor());
     if (!position) {
       byId('rescueButton').title = 'Поблизости не нашлось свободного участка дороги';
@@ -1913,6 +1932,7 @@
   }
 
   function travelToPlace() {
+    if (teleportLocked()) return;
     const place = pickedPlace();
     if (!place) return;
     const position = travelPosition(place);
@@ -2112,6 +2132,17 @@
   }
 
   function setupWorld() {
+    races.init({
+      redraw: redrawOverview,
+      focusGame: () => canvas.focus(),
+      openMap: () => setMap(true),
+      closeMap: () => setMap(false),
+      clearInput: () => {
+        keys.clear();
+        touch.clear();
+        for (const button of document.querySelectorAll('.is-pressed')) button.classList.remove('is-pressed');
+      },
+    });
     setupMultiplayer();
     setupYandexWorld();
     setupSatelliteOverlays();
@@ -2142,8 +2173,8 @@
     }
     const newPlayerId = () => window.crypto?.randomUUID?.() || Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
     try {
-      multiplayerId = window.localStorage.getItem('hm-drive-player-id') || newPlayerId();
-      window.localStorage.setItem('hm-drive-player-id', multiplayerId);
+      multiplayerId = window.sessionStorage.getItem('hm-drive-player-id') || newPlayerId();
+      window.sessionStorage.setItem('hm-drive-player-id', multiplayerId);
     } catch { multiplayerId = newPlayerId(); }
     const endpoint = new URL('/multiplayer', location.href);
     let busy = false;
@@ -2156,6 +2187,7 @@
         const sendResponse = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           id: multiplayerId, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: car.x, carY: car.y, carAngle: car.angle, color: carColor, model: selectedCar, shots: shotBatch,
+          raceCommand: races.pendingCommand(),
           ...(playerMode === 'transport' ? { transport: actor.type, transportId: actor.id, altitude: actor.altitude } : {}),
         }) });
         if (!sendResponse.ok) throw new Error('offline');
@@ -2197,6 +2229,7 @@
           visibleShots.push({ ...shot, length: Math.min(serverLength, localBlock ?? 28), life: 0.16 });
         }
         worldActors.setRemotePlayers(multiplayerPlayers.values());
+        races.sync(data.race, data.players, multiplayerId);
         panel.classList.toggle('is-online', true);
         panel.classList.remove('is-offline');
         label.textContent = multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
@@ -2292,6 +2325,8 @@
       audio.volume.gain.setTargetAtTime(muted || mapOpen || settingsOpen || crossing || document.hidden ? 0 : 0.042 + speed * 0.0002, currentTime, 0.09);
     }
     updateFerryPrompt();
+    byId('resetButton').disabled = races.teleportLocked();
+    byId('rescueButton').disabled = races.teleportLocked();
   }
 
   function closestPlace(x, y) {
@@ -2311,12 +2346,13 @@
     lastFrame = now;
     const focus = activeActor();
     weather.update(now, focus.x, focus.y);
-    if (!mapOpen && !settingsOpen) {
+    if (!mapOpen && !settingsOpen && !races.isDialogOpen()) {
       if (crossing) updateCrossing(dt);
       else {
         traffic.update(dt, focus.altitude ? car : focus, weather.current);
         if (playerMode === 'transport') worldActors.update(dt);
         else if (playerMode === 'foot') updatePedestrian(dt);
+        else if (races.waitingForStart()) Object.assign(car, stoppedCar);
         else updateCar(dt);
       }
     }
@@ -2331,7 +2367,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (settingsOpen) return;
+    if (settingsOpen || races.isDialogOpen()) return;
     if ((event.code === 'KeyM' && event.target !== destinationSelect) || (mapOpen && event.code === 'Escape')) {
       event.preventDefault();
       if (!event.repeat) setMap(!mapOpen);
@@ -2343,7 +2379,7 @@
       toggleVehicleMode();
       return;
     }
-    if (event.code === 'KeyR' && !event.repeat) reset();
+    if (event.code === 'KeyR' && !event.repeat) resetToStart();
     if (event.code === 'KeyT' && !event.repeat) rescueToRoad();
     if (event.code === 'KeyF' && !event.repeat) boardFerry();
     if (event.code === 'KeyG' && !event.repeat) setDrift(!driftToggle.checked);
@@ -2457,7 +2493,7 @@
   mapPanel.addEventListener('click', (event) => {
     if (event.target === mapPanel) setMap(false);
   });
-  byId('resetButton').addEventListener('click', () => { reset(); canvas.focus(); });
+  byId('resetButton').addEventListener('click', () => { resetToStart(); canvas.focus(); });
   byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
   byId('rescueButton').addEventListener('click', rescueToRoad);
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
