@@ -274,10 +274,12 @@
     return inside;
   }
 
-  function dry(x, y) {
+  function waterAt(x, y) {
     const key = Math.floor(y / landCellSize) * landColumns + Math.floor(x / landCellSize);
-    return !(landIndex.get(key) || []).some((feature) => feature.layer === 'water' && containsLand(feature, x, y));
+    return (landIndex.get(key) || []).find((feature) => feature.layer === 'water' && containsLand(feature, x, y));
   }
+
+  function dry(x, y) { return !waterAt(x, y); }
 
   function indexBuilding(building) {
     const { x, y, width, height, points } = building;
@@ -1045,32 +1047,36 @@
     activityNoticeUntil = performance.now() + 1800;
   }
 
-  function hitsBuilding(x, y) {
+  function buildingAt(x, y) {
     for (const building of tileAt(x, y).buildings) {
       if (distance(x, y, building.x, building.y) > building.radius + 0.2) continue;
       if (building.rings) {
-        if (window.DriveGeography.containsBuilding(building.rings, x, y)) return true;
+        if (window.DriveGeography.containsBuilding(building.rings, x, y)) return building;
         continue;
       }
       const dx = x - building.x;
       const dy = y - building.y;
       const cosine = Math.cos(building.angle || 0);
       const sine = Math.sin(building.angle || 0);
-      if (Math.abs(dx * cosine + dy * sine) < building.width / 2 && Math.abs(dy * cosine - dx * sine) < building.height / 2) return true;
+      if (Math.abs(dx * cosine + dy * sine) < building.width / 2 && Math.abs(dy * cosine - dx * sine) < building.height / 2) return building;
     }
-    return false;
+    return null;
   }
 
-  function hitsProps(x, y) {
+  function hitsBuilding(x, y) { return Boolean(buildingAt(x, y)); }
+
+  function propAt(x, y) {
     for (const prop of tileAt(x, y).props) {
       const dx = x - prop.x;
       const dy = y - prop.y;
       const cosine = Math.cos(prop.angle);
       const sine = Math.sin(prop.angle);
-      if (Math.abs(dx * cosine + dy * sine) < 2.08 && Math.abs(dy * cosine - dx * sine) < 0.86) return true;
+      if (Math.abs(dx * cosine + dy * sine) < 2.08 && Math.abs(dy * cosine - dx * sine) < 0.86) return prop;
     }
-    return treesForTile(columnAt(x), rowAt(y)).some((tree) => tree.size > 3.5 && distance(x, y, tree.x, tree.y) < 0.46);
+    return treesForTile(columnAt(x), rowAt(y)).find((tree) => tree.size > 3.5 && distance(x, y, tree.x, tree.y) < 0.46);
   }
+
+  function hitsProps(x, y) { return Boolean(propAt(x, y)); }
 
   function pedestrianBlocked(x, y) {
     return !dry(x, y) || hitsBuilding(x, y) || hitsProps(x, y);
@@ -1213,22 +1219,45 @@
     if (action('fire')) fireWeapon();
   }
 
-  function blocked(x, y, angle) {
-    const model = carModels[selectedCar];
+  function carContact({ x, y, angle }, model) {
+    const { boxContact, polygonNormal } = window.DrivePhysics;
     const halfLength = model.lengthM * 0.47 / metersPerUnit;
     const halfWidth = model.widthM * 0.47 / metersPerUnit;
-    if (x < halfLength || y < halfLength || x > width - halfLength || y > height - halfLength) return true;
+    if (x < halfLength) return { nx: 1, ny: 0, depth: halfLength - x };
+    if (x > width - halfLength) return { nx: -1, ny: 0, depth: x - (width - halfLength) };
+    if (y < halfLength) return { nx: 0, ny: 1, depth: halfLength - y };
+    if (y > height - halfLength) return { nx: 0, ny: -1, depth: y - (height - halfLength) };
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
+    let deepest = traffic.contact({ x, y, angle }, model, metersPerUnit);
     for (const length of [-halfLength, 0, halfLength]) {
-      for (const side of [-halfWidth, halfWidth]) {
+      for (const side of [-halfWidth, 0, halfWidth]) {
         const sampleX = x + cosine * length - sine * side;
         const sampleY = y + sine * length + cosine * side;
-        if ((!dry(sampleX, sampleY) && roadClearance(sampleX, sampleY) > -0.18) || hitsBuilding(sampleX, sampleY) || hitsProps(sampleX, sampleY) || traffic.blocked(sampleX, sampleY, car)) return true;
+        const building = buildingAt(sampleX, sampleY);
+        const prop = building ? null : propAt(sampleX, sampleY);
+        let contact;
+        if (building) {
+          contact = building.rings ? polygonNormal(building.rings, sampleX, sampleY)
+            : boxContact(sampleX, sampleY, building, building.width / 2, building.height / 2);
+        } else if (prop) {
+          if (prop.size) {
+            const dx = sampleX - prop.x, dy = sampleY - prop.y;
+            const distanceToTrunk = Math.hypot(dx, dy);
+            contact = { nx: distanceToTrunk ? dx / distanceToTrunk : -cosine,
+              ny: distanceToTrunk ? dy / distanceToTrunk : -sine, depth: 0.46 - distanceToTrunk };
+          } else contact = boxContact(sampleX, sampleY, prop, 2.08, 0.86);
+        } else {
+          const water = waterAt(sampleX, sampleY);
+          if (water && roadClearance(sampleX, sampleY) > -0.18) contact = polygonNormal(water.rings, sampleX, sampleY);
+        }
+        if (contact && (!deepest || contact.depth > deepest.depth)) deepest = contact;
       }
     }
-    return false;
+    return deepest;
   }
+
+  function blocked(x, y, angle) { return Boolean(carContact({ x, y, angle }, carModels[selectedCar])); }
 
   function dust(x, y, amount) {
     particles.push({ x, y, radius: 0.25 + random() * 0.45, dx: (random() - 0.5) * 4.5, dy: (random() - 0.5) * 4, life: amount });
@@ -1262,18 +1291,18 @@
       && !(brake && car.speed * metersPerUnit < 2);
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
     const stepCount = Math.ceil(dt / 0.012);
+    const stepTime = dt / stepCount;
+    const contactAt = (pose) => carContact(pose, model);
     for (let step = 0; step < stepCount; step++) {
-      const next = window.DrivePhysics.step(car, model, dt / stepCount, surfaceAt, weather.current, {
+      const next = window.DrivePhysics.step(car, model, stepTime, surfaceAt, weather.current, {
         throttle: Number(forward) - Number(reverse), brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
       });
-      if (blocked(next.x, next.y, next.angle)) {
-        if (Math.abs(car.speed) > 7) dust(next.x, next.y, 0.55);
-        const rebound = -Math.sign(next.speed) * Math.min(1.8, Math.abs(next.speed) * 0.18);
-        Object.assign(car, stoppedCar, { speed: rebound, contact: next.contact });
+      const result = window.DrivePhysics.resolveMotion(car, next, model, stepTime, metersPerUnit, contactAt);
+      Object.assign(car, result.pose);
+      if (result.impact > 5) {
+        dust(car.x, car.y, 0.55);
         finishDrift(false);
-        break;
       }
-      Object.assign(car, next);
     }
 
     if (driftToggle.checked) {
@@ -2626,7 +2655,7 @@
     if (!paused) {
       if (crossing) updateCrossing(dt);
       else {
-        traffic.update(dt, focus.altitude ? car : focus, weather.current);
+        traffic.update(dt, focus.altitude ? car : focus, weather.current, playerMode === 'car' ? carModels[selectedCar] : null);
         if (playerMode === 'transport') worldActors.update(dt);
         else if (playerMode === 'foot') updatePedestrian(dt);
         else if (races.waitingForStart()) Object.assign(car, stoppedCar);

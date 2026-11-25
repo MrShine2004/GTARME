@@ -113,5 +113,114 @@
     };
   }
 
-  window.DrivePhysics = { step };
+  function boxContact(x, y, box, halfLength, halfWidth) {
+    const cosine = Math.cos(box.angle || 0), sine = Math.sin(box.angle || 0);
+    const dx = x - box.x, dy = y - box.y;
+    const along = dx * cosine + dy * sine, across = dy * cosine - dx * sine;
+    const endDepth = halfLength - Math.abs(along), sideDepth = halfWidth - Math.abs(across);
+    if (endDepth <= 0 || sideDepth <= 0) return null;
+    if (endDepth < sideDepth) {
+      const sign = along < 0 ? -1 : 1;
+      return { nx: sign * cosine, ny: sign * sine, depth: endDepth };
+    }
+    const sign = across < 0 ? -1 : 1;
+    return { nx: -sign * sine, ny: sign * cosine, depth: sideDepth };
+  }
+
+  function vehicleContact(car, model, other, otherModel, metersPerUnit = 1) {
+    const offsetX = car.x - other.x, offsetY = car.y - other.y;
+    const reach = (model.lengthM + otherModel.lengthM + model.widthM + otherModel.widthM) / (2 * metersPerUnit);
+    if (offsetX * offsetX + offsetY * offsetY >= reach * reach) return null;
+    const a = [Math.cos(car.angle), Math.sin(car.angle)];
+    const b = [Math.cos(other.angle), Math.sin(other.angle)];
+    let nearest = null;
+    for (const [nx, ny] of [a, [-a[1], a[0]], b, [-b[1], b[0]]]) {
+      const extent = (axis, dimensions) => (Math.abs(nx * axis[0] + ny * axis[1]) * dimensions.lengthM +
+        Math.abs(ny * axis[0] - nx * axis[1]) * dimensions.widthM) * 0.47 / metersPerUnit;
+      const separation = nx * offsetX + ny * offsetY;
+      const depth = extent(a, model) + extent(b, otherModel) - Math.abs(separation);
+      if (depth <= 0) return null;
+      if (!nearest || depth < nearest.depth) {
+        const sign = separation < 0 ? -1 : 1;
+        nearest = { nx: nx * sign, ny: ny * sign, depth };
+      }
+    }
+    return nearest;
+  }
+
+  function polygonNormal(rings, x, y) {
+    let nearest = null;
+    for (const ring of rings) {
+      for (let index = 0, last = ring.length - 1; index < ring.length; last = index++) {
+        const [ax, ay] = ring[last], [bx, by] = ring[index];
+        const dx = bx - ax, dy = by - ay;
+        const lengthSquared = dx * dx + dy * dy;
+        if (!lengthSquared) continue;
+        const fraction = clamp(((x - ax) * dx + (y - ay) * dy) / lengthSquared, 0, 1);
+        const vx = ax + dx * fraction - x, vy = ay + dy * fraction - y;
+        const depth = Math.hypot(vx, vy);
+        if (depth > 0 && (!nearest || depth < nearest.depth)) nearest = { nx: vx / depth, ny: vy / depth, depth };
+      }
+    }
+    return nearest;
+  }
+
+  function sweep(start, end, contactAt, metersPerUnit) {
+    const dx = end.x - start.x, dy = end.y - start.y;
+    const turn = Math.atan2(Math.sin(end.angle - start.angle), Math.cos(end.angle - start.angle));
+    const count = Math.max(1, Math.ceil((Math.hypot(dx, dy) * metersPerUnit + Math.abs(turn) * 2.8) / 0.28));
+    const at = (fraction) => ({ x: start.x + dx * fraction, y: start.y + dy * fraction, angle: start.angle + turn * fraction });
+    for (let index = 1; index <= count; index++) {
+      let high = index / count;
+      let contact = contactAt(at(high));
+      if (!contact) continue;
+      let low = (index - 1) / count;
+      for (let attempt = 0; attempt < 7; attempt++) {
+        const middle = (low + high) / 2;
+        const probe = contactAt(at(middle));
+        if (probe) {
+          high = middle;
+          contact = probe;
+        } else low = middle;
+      }
+      return { pose: at(low), contact, fraction: low };
+    }
+    return { pose: end, contact: null, fraction: 1 };
+  }
+
+  function resolveMotion(car, next, model, dt, metersPerUnit, contactAt) {
+    let hit = sweep(car, next, contactAt, metersPerUnit);
+    if (!hit.contact) return { pose: next, impact: 0 };
+    const existing = contactAt(car);
+    if (existing) {
+      const nextContact = contactAt(next);
+      if (!nextContact || nextContact.depth < existing.depth - 0.00001) return { pose: next, impact: 0 };
+      const push = Math.min(0.22 / metersPerUnit, existing.depth + 0.005);
+      const position = { x: car.x + existing.nx * push, y: car.y + existing.ny * push, angle: car.angle };
+      const remainingContact = contactAt(position);
+      hit = { pose: !remainingContact || remainingContact.depth < existing.depth ? position : car,
+        contact: existing, fraction: remainingContact ? 1 : 0 };
+    }
+    const { nx, ny, mass = Infinity, velocityX = 0, velocityY = 0 } = hit.contact;
+    const nextCos = Math.cos(next.angle), nextSin = Math.sin(next.angle);
+    let vx = next.speed * nextCos - next.drift * nextSin;
+    let vy = next.speed * nextSin + next.drift * nextCos;
+    const inward = Math.min(0, vx * nx + vy * ny);
+    const approach = Math.max(0, -((vx - velocityX) * nx + (vy - velocityY) * ny));
+    const transfer = Number.isFinite(mass) ? mass / (model.massKg + mass) : 1;
+    const impact = approach * metersPerUnit * transfer;
+    const scrape = 1 - Math.min(0.23, impact * 0.014);
+    const rebound = impact > 4 ? Math.min(1.4, impact * 0.075) / metersPerUnit : 0;
+    vx = (vx - inward * nx) * scrape + rebound * nx;
+    vy = (vy - inward * ny) * scrape + rebound * ny;
+    const remaining = dt * (1 - hit.fraction);
+    const pose = remaining > 0 ? sweep(hit.pose, { ...hit.pose, x: hit.pose.x + vx * remaining, y: hit.pose.y + vy * remaining },
+      contactAt, metersPerUnit).pose : hit.pose;
+    const { angle } = pose;
+    const cosine = Math.cos(angle), sine = Math.sin(angle);
+    return { pose: { ...next, x: pose.x, y: pose.y, angle, speed: vx * cosine + vy * sine, drift: vy * cosine - vx * sine,
+      accel: impact > 4 ? 0 : next.accel, yawRate: next.yawRate * (impact > 4 ? 0.4 : 0.8) }, impact };
+  }
+
+  window.DrivePhysics = { step, resolveMotion, boxContact, polygonNormal, vehicleContact };
 })();

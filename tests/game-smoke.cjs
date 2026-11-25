@@ -221,6 +221,18 @@ assert(Math.abs(car.angle-steering)>0.1,'steering');
 const beforeBraking = Math.abs(car.speed);
 down('Space');run(50);up('Space');
 assert(Math.abs(car.speed) < beforeBraking,'handbrake slows the car');
+const face = wallStart + wallEntry;
+const approach = [5, 6, 7, 8, 9].map((gap) => ({ x: face - gap, y: wallY, angle: 0 }))
+  .find(({ x, y, angle }) => !game.blocked(x, y, angle));
+assert(approach, 'there is a clear approach to the Yoshkar-Ola building');
+game.reset(approach);
+car.speed = 13;
+down('KeyW'); run(55); up('KeyW');
+assert(car.x > approach.x + 0.5 && car.x < face, 'the car reaches the real building without passing through');
+const atWall = car.x;
+down('KeyS'); run(110); up('KeyS');
+assert(car.speed < -0.45 && car.x < atWall - 0.3, 'the car can reverse away from the real building after impact');
+game.reset();
 for (const model of window.DriveCars.catalog) {
   elements.carModel.value = model;
   elements.carModel.dispatch('change');

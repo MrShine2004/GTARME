@@ -94,7 +94,7 @@
       return speed;
     }
 
-    function update(dt, player, weather) {
+    function update(dt, player, weather, playerModel = null) {
       if (!density) return;
       if (!nodes) connectRoads();
       const maximum = Math.max(1, Math.round(density * 0.22));
@@ -107,22 +107,35 @@
         }
         const target = targetSpeed(vehicle, player, grip);
         vehicle.speed += (target - vehicle.speed) * Math.min(1, dt * grip * (target < vehicle.speed ? 4 : 1.5));
-        vehicle.progress += vehicle.speed * dt;
-        if (vehicle.progress > vehicle.segment.length) {
+        let nextSegment = vehicle.segment, nextForward = vehicle.forward;
+        let nextProgress = vehicle.progress + vehicle.speed * dt;
+        if (nextProgress > vehicle.segment.length) {
           const next = continuation(vehicle);
           if (!next) {
             vehicles.splice(index, 1);
             continue;
           }
-          vehicle.progress = Math.min(next.segment.length, vehicle.progress - vehicle.segment.length);
-          vehicle.segment = next.segment;
-          vehicle.forward = next.forward;
+          nextProgress = Math.min(next.segment.length, nextProgress - vehicle.segment.length);
+          nextSegment = next.segment;
+          nextForward = next.forward;
         }
-        const nextPosition = placement(vehicle.segment, vehicle.forward, vehicle.progress);
+        const nextPosition = placement(nextSegment, nextForward, nextProgress);
         const difference = Math.atan2(Math.sin(nextPosition.angle - vehicle.angle), Math.cos(nextPosition.angle - vehicle.angle));
-        vehicle.angle += difference * Math.min(1, dt * 11);
-        vehicle.x += (nextPosition.x - vehicle.x) * Math.min(1, dt * 18);
-        vehicle.y += (nextPosition.y - vehicle.y) * Math.min(1, dt * 18);
+        const proposed = {
+          angle: vehicle.angle + difference * Math.min(1, dt * 11),
+          x: vehicle.x + (nextPosition.x - vehicle.x) * Math.min(1, dt * 18),
+          y: vehicle.y + (nextPosition.y - vehicle.y) * Math.min(1, dt * 18),
+        };
+        if (playerModel) {
+          const npcModel = window.DriveCars.models[vehicle.model];
+          const test = window.DrivePhysics.vehicleContact;
+          const overlap = test(proposed, npcModel, player, playerModel);
+          if (overlap && overlap.depth >= (test(vehicle, npcModel, player, playerModel)?.depth ?? 0)) {
+            vehicle.speed = 0;
+            continue;
+          }
+        }
+        Object.assign(vehicle, proposed, { progress: nextProgress, segment: nextSegment, forward: nextForward });
       }
       spawnDelay -= dt;
       if (vehicles.length < maximum && spawnDelay <= 0) {
@@ -131,24 +144,16 @@
       }
     }
 
-    function blocked(x, y, escapeFrom = null) {
-      return vehicles.some((vehicle) => {
+    function contact(pose, playerModel, metersPerUnit) {
+      let deepest = null;
+      for (const vehicle of vehicles) {
         const model = window.DriveCars.models[vehicle.model];
-        const halfLength = model.lengthM / 2;
-        const halfWidth = model.widthM / 2;
-        if (distance(x, y, vehicle) > Math.hypot(halfLength, halfWidth)) return false;
-        const dx = x - vehicle.x;
-        const dy = y - vehicle.y;
-        const cosine = Math.cos(vehicle.angle);
-        const sine = Math.sin(vehicle.angle);
-        const overlaps = Math.abs(dx * cosine + dy * sine) < halfLength && Math.abs(dy * cosine - dx * sine) < halfWidth;
-        if (!overlaps || !escapeFrom) return overlaps;
-        const fromX = escapeFrom.x - vehicle.x;
-        const fromY = escapeFrom.y - vehicle.y;
-        const overlapsFrom = Math.abs(fromX * cosine + fromY * sine) < halfLength && Math.abs(fromY * cosine - fromX * sine) < halfWidth;
-        if (!overlapsFrom) return true;
-        return distance(x, y, vehicle) <= distance(escapeFrom.x, escapeFrom.y, vehicle) + 0.025;
-      });
+        const overlap = window.DrivePhysics.vehicleContact(pose, playerModel, vehicle, model, metersPerUnit);
+        if (!overlap || (deepest && deepest.depth >= overlap.depth)) continue;
+        deepest = { ...overlap, mass: model.massKg, velocityX: Math.cos(vehicle.angle) * vehicle.speed,
+          velocityY: Math.sin(vehicle.angle) * vehicle.speed };
+      }
+      return deepest;
     }
 
     function setDensity(nextDensity) {
@@ -162,7 +167,7 @@
       spawnDelay = 0;
     }
 
-    return { update, blocked, reset, setDensity, vehicles };
+    return { update, contact, reset, setDensity, vehicles };
   }
 
   window.RoadTraffic = { create: createTraffic };
