@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111d20">
-  <meta name="description" content="Поездка по Марий Эл и Козьмодемьянску за рулём ВАЗ-2114.">
+  <meta name="description" content="Свободная поездка по Марий Эл за рулём знакомых автомобилей.">
   <title>Марий Эл · Свободная поездка</title>
   <link rel="stylesheet" href="style.css">
   <script src="district-data.js" defer></script>
   <script src="elevation-data.js" defer></script>
   <script src="advanced-data.js" defer></script>
+  <script src="car-models.js" defer></script>
   <script src="art.js" defer></script>
   <script src="traffic.js" defer></script>
   <script src="weather.js" defer></script>
@@ -86,7 +87,7 @@
       </button>
     </section>
 
-    <section class="dashboard panel" aria-label="Приборная панель ВАЗ-2114">
+    <section class="dashboard panel" aria-label="Приборная панель">
       <div class="dashboard-top">
         <div class="current-street"><span class="location-icon" aria-hidden="true"></span><span id="districtValue">Козьмодемьянск</span></div>
         <span class="car-name">ВАЗ-2114</span>
@@ -180,18 +181,14 @@
           <button id="closeSettingsButton" class="tool-button panel" type="button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
         </header>
         <div class="setting-row">
-          <label for="carColor">Цвет ВАЗ-2114</label>
+          <label for="carColor">Цвет кузова</label>
           <input id="carColor" type="color" value="#25282b">
         </div>
         <label class="setting-row car-model-row">
           <span>Автомобиль</span>
-          <select id="carModel">
-            <option value="vaz">ВАЗ-2114 · универсальный</option>
-            <option value="sport">Спорткупе · быстрый</option>
-            <option value="suv">Внедорожник · бездорожье</option>
-            <option value="taxi">Такси · экономичный</option>
-          </select>
+          <select id="carModel" aria-describedby="carSpecs"></select>
         </label>
+        <small id="carSpecs" class="car-specs"></small>
         <div class="setting-slider">
           <div class="setting-row">
             <label for="trafficDensity">Плотность трафика</label>

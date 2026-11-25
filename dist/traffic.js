@@ -56,7 +56,9 @@
         if (away < 70 || away > 360 || !safe(position.x, position.y)) continue;
         if (vehicles.some((vehicle) => distance(position.x, position.y, vehicle) < 15)) continue;
         const color = paints[Math.floor(Math.random() * paints.length)];
-        vehicles.push({ ...position, segment, forward, progress, speed: actualLimit(segment) * 0.6, color, style: 0.83 + Math.random() * 0.24 });
+        const catalog = window.DriveCars.catalog;
+        const model = catalog[Math.floor(Math.random() * catalog.length)];
+        vehicles.push({ ...position, segment, forward, progress, speed: actualLimit(segment) * 0.6, color, model, style: 0.83 + Math.random() * 0.24 });
         return;
       }
     }

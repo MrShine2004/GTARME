@@ -728,6 +728,7 @@ kbd {
 
 .settings-dialog input { accent-color: var(--accent); cursor: pointer; }
 .car-model-row { border-top: 1px solid var(--line); padding-block: 12px; }
+.car-specs { display: block; margin: -4px 0 12px; color: var(--muted); line-height: 1.45; }
 #carModel { max-width: 64%; min-height: 38px; padding: 0 26px 0 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--ink); background: #243232; font-size: .82rem; }
 
 #carColor {

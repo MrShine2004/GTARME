@@ -176,6 +176,21 @@
   }
 
   const carPalettes = new Map();
+  const carBodies = {
+    classic:      { tail: 0.8, nose: 0.7, rearGlass: -9.3, frontGlass: 6.5, roofRear: -6.7, roofFront: 2.5 },
+    classicSedan: { tail: 1.9, nose: 2.1, rearGlass: -10.8, frontGlass: 7.7, roofRear: -6.9, roofFront: 2.7 },
+    compactSedan: { tail: 2.2, nose: 2.5, rearGlass: -10.9, frontGlass: 8.0, roofRear: -7.2, roofFront: 2.8 },
+    sportSedan:   { tail: 2.4, nose: 3.0, rearGlass: -12.0, frontGlass: 8.5, roofRear: -7.2, roofFront: 2.3 },
+    uprightSedan: { tail: 1.4, nose: 1.6, rearGlass: -9.9, frontGlass: 7.6, roofRear: -7.9, roofFront: 3.4 },
+    longSedan:    { tail: 2.0, nose: 2.7, rearGlass: -11.3, frontGlass: 7.5, roofRear: -6.5, roofFront: 1.9 },
+    liftback:     { tail: 1.9, nose: 2.4, rearGlass: -12.8, frontGlass: 7.7, roofRear: -8.8, roofFront: 3.3 },
+    hatch:        { tail: 2.0, nose: 2.5, rearGlass: -13.4, frontGlass: 8.7, roofRear: -10.5, roofFront: 4.1 },
+    uprightHatch: { tail: 1.1, nose: 1.8, rearGlass: -13.8, frontGlass: 7.8, roofRear: -11.1, roofFront: 4.2 },
+    classicHatch: { tail: 0.9, nose: 1.0, rearGlass: -13.5, frontGlass: 7.9, roofRear: -11.8, roofFront: 3.5 },
+    samara:       { tail: 1.5, nose: 1.8, rearGlass: -12.5, frontGlass: 7.4, roofRear: -10, roofFront: 3.4 },
+    shortSuv:     { tail: 0.65, nose: 0.75, rearGlass: -13.2, frontGlass: 6.5, roofRear: -11.7, roofFront: 3.5 },
+    suv:          { tail: 1.2, nose: 1.8, rearGlass: -13.4, frontGlass: 7.4, roofRear: -11.1, roofFront: 4.1 },
+  };
 
   function carPalette(color) {
     const key = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#25282b';
@@ -196,10 +211,12 @@
     ctx.save();
     ctx.translate(x, y);
     const model = options.model || 'vaz';
+    const spec = window.DriveCars?.models[model];
+    const body = carBodies[spec?.bodyStyle] || carBodies.samara;
+    const axle = spec ? 15.45 * spec.wheelbaseM / spec.lengthM : 9.2;
+    const offroad = spec?.drive === 'awd' || model === 'suv';
     oval(ctx, 2.3, 2.9, 16, 9.1, 'rgba(8, 13, 19, .58)', angle);
     ctx.rotate(angle);
-    if (model === 'suv') ctx.scale(1.04, 1.16);
-    if (model === 'sport') ctx.scale(1.08, 0.91);
 
     if (options.nitro) {
       const flame = ctx.createLinearGradient(-16, 0, -28, 0);
@@ -216,10 +233,11 @@
     }
 
     ctx.fillStyle = '#171c23';
-    ctx.fillRect(-11.6, -8, 5.4, 2.65);
-    ctx.fillRect(-11.6, 5.35, 5.4, 2.65);
-    ctx.fillRect(6.5, -8, 5.6, 2.65);
-    ctx.fillRect(6.5, 5.35, 5.6, 2.65);
+    const tireLength = offroad ? 6.1 : 5.4;
+    for (const wheel of [-axle, axle]) {
+      ctx.fillRect(wheel - tireLength / 2, -8, tireLength, 2.65);
+      ctx.fillRect(wheel - tireLength / 2, 5.35, tireLength, 2.65);
+    }
 
     const paint = ctx.createLinearGradient(0, -7, 0, 7);
     const colors = carPalette(options.color);
@@ -228,9 +246,10 @@
     paint.addColorStop(0.7, colors.body);
     paint.addColorStop(1, colors.shadow);
     polygon(ctx, [
-      -15.4, -4.6, -13.7, -6.5, -9.5, -7.2, 9.9, -7, 13.9, -6.15,
-      15.2, -4.55, 15.5, 4.1, 13.8, 6.2, 9.8, 7, -9.4, 7.2,
-      -13.9, 6.5, -15.4, 4.6,
+      -15.45, -7.2 + body.tail, -15.05 + body.tail, -6.85, -10, -7.2,
+      10, -7.2, 15.2 - body.nose, -6.8, 15.45, -7.2 + body.nose,
+      15.45, 7.2 - body.nose, 15.2 - body.nose, 6.8, 10, 7.2, -10, 7.2,
+      -15.05 + body.tail, 6.85, -15.45, 7.2 - body.tail,
     ], paint);
     ctx.lineWidth = 0.8;
     ctx.strokeStyle = colors.seam;
@@ -251,16 +270,20 @@
     glass.addColorStop(0, '#687b83');
     glass.addColorStop(0.34, '#2d4654');
     glass.addColorStop(1, '#152432');
+    const { rearGlass, frontGlass, roofRear, roofFront } = body;
     polygon(ctx, [
-      -11.4, -4.05, -8.15, -5.7, 3.2, -5.65, 7.2, -4.35,
-      7.2, 4.35, 3.2, 5.65, -8.15, 5.7, -11.4, 4.05,
+      rearGlass, -4.05, roofRear - 0.6, -5.7, roofFront + 0.3, -5.65, frontGlass, -4.35,
+      frontGlass, 4.35, roofFront + 0.3, 5.65, roofRear - 0.6, 5.7, rearGlass, 4.05,
     ], glass);
 
-    polygon(ctx, [-8.05, -4.05, -5.9, -4.45, 2.8, -4.38, 3.9, -3.48, 3.9, 3.48, 2.8, 4.38, -5.9, 4.45, -8.05, 4.05], colors.body);
-    polygon(ctx, [-7.4, -3.68, 2.7, -3.9, 3.5, -3.24, -6.9, -3.08], colors.light);
-    polygon(ctx, [-7.35, 3.28, 3.55, 3.08, 2.8, 4.15, -6.7, 4.15], colors.shadow);
-    polygon(ctx, [4.15, -4.2, 6.82, -4, 6.82, -3.05, 4.45, -2.5], 'rgba(204, 228, 220, .44)');
-    polygon(ctx, [-11.15, -3.7, -8.55, -4.55, -9.5, -2.95, -11.15, -2.35], 'rgba(204, 228, 220, .37)');
+    polygon(ctx, [
+      roofRear, -3.8, roofRear + 1.4, -4.45, roofFront - 0.55, -4.38, roofFront + 0.6, -3.48,
+      roofFront + 0.6, 3.48, roofFront - 0.55, 4.38, roofRear + 1.4, 4.45, roofRear, 3.8,
+    ], colors.body);
+    polygon(ctx, [roofRear + 0.5, -3.45, roofFront - 0.6, -3.9, roofFront + 0.3, -3.24, roofRear + 1, -3.08], colors.light);
+    polygon(ctx, [roofRear + 0.5, 3.28, roofFront + 0.3, 3.08, roofFront - 0.55, 4.15, roofRear + 1, 4.15], colors.shadow);
+    polygon(ctx, [roofFront + 0.9, -4.2, frontGlass - 0.4, -4, frontGlass - 0.4, -3.05, roofFront + 1.2, -2.5], 'rgba(204, 228, 220, .44)');
+    polygon(ctx, [rearGlass + 0.25, -3.7, roofRear - 0.45, -4.55, roofRear - 0.8, -2.95, rearGlass + 0.25, -2.35], 'rgba(204, 228, 220, .37)');
 
     if (model === 'taxi') {
       ctx.fillStyle = '#f2cb50';
@@ -272,16 +295,17 @@
       ctx.fillRect(-1.9, .2, 1.03, 2.5);
     }
 
-    if (model === 'suv') {
+    if (offroad) {
       ctx.fillStyle = '#1a2225';
       ctx.fillRect(-7.2, -6.45, 11.4, .62);
       ctx.fillRect(-7.2, 5.83, 11.4, .62);
     }
 
     ctx.fillStyle = colors.seam;
-    ctx.fillRect(-2.31, -5.7, 0.65, 1.5);
-    ctx.fillRect(-2.31, 4.1, 0.65, 1.5);
-    ctx.fillRect(7.8, -4.4, 0.55, 8.8);
+    const pillar = (roofRear + roofFront) / 2;
+    ctx.fillRect(pillar, -5.7, 0.65, 1.5);
+    ctx.fillRect(pillar, 4.1, 0.65, 1.5);
+    ctx.fillRect(frontGlass + 0.6, -4.4, 0.55, 8.8);
     ctx.fillStyle = colors.light;
     ctx.fillRect(8.75, -5.5, 4.1, 0.65);
     ctx.fillRect(-13.35, -5.6, 1.58, 0.55);
@@ -307,8 +331,9 @@
     ctx.fillRect(-14.42, -5.07, 0.90, 0.55);
     ctx.fillRect(-14.42, 4.52, 0.90, 0.55);
     ctx.fillStyle = '#fff1ba';
-    ctx.fillRect(13.65, -5.18, 1.13, 2.35);
-    ctx.fillRect(13.65, 2.83, 1.13, 2.35);
+    for (const side of [-1, 1]) {
+      polygon(ctx, [15.1 - body.nose, side * 5.8, 14.9, side * 4.9, 14.9, side * 2.9, 13.6, side * 3.7], '#fff1ba');
+    }
     ctx.fillStyle = '#cdd0ca';
     ctx.fillRect(-15.15, -1.28, 0.66, 2.56);
     ctx.fillRect(14.8, -1.23, 0.55, 2.46);

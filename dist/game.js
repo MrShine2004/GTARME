@@ -793,12 +793,7 @@
   const pendingShots = [];
   const visibleShots = [];
   const seenShots = new Set();
-  const carModels = {
-    vaz: { name: 'ВАЗ-2114', speed: 1, acceleration: 1, handling: 1 },
-    sport: { name: 'Спорткупе', speed: 1.28, acceleration: 1.25, handling: 1.1 },
-    suv: { name: 'Внедорожник', speed: 0.94, acceleration: 0.96, handling: 0.94 },
-    taxi: { name: 'Такси', speed: 0.98, acceleration: 1.04, handling: 1.04 },
-  };
+  const { models: carModels, catalog: carCatalog, normalizeId } = window.DriveCars;
   let selectedCar = 'vaz';
   let nitroCharge = 100;
   let nitroActive = false;
@@ -1177,7 +1172,7 @@
     }
     for (const vehicle of traffic.vehicles) {
       if (vehicle.x < left - 5 || vehicle.x > endX + 5 || vehicle.y < top - 5 || vehicle.y > endY + 5) continue;
-      paintVehicle(vehicle, { color: vehicle.color });
+      paintVehicle(vehicle, { color: vehicle.color, model: vehicle.model });
     }
     for (const player of multiplayerPlayers.values()) {
       const blend = 1 - Math.exp(-dt * 24);
@@ -1202,10 +1197,11 @@
   }
 
   function paintVehicle(vehicle, options) {
+    const model = carModels[options.model] || carModels.vaz;
     view.save();
     view.translate(vehicle.x, vehicle.y);
     view.rotate(vehicle.angle);
-    view.scale(4.12 / 30.9, 1.65 / 14.4);
+    view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
     art.drawCar(view, 0, 0, 0, options);
     view.restore();
   }
@@ -2397,10 +2393,9 @@
     storePreference('hm-drive-color', carColor);
   });
   carModelInput.addEventListener('change', () => {
-    selectedCar = carModels[carModelInput.value] ? carModelInput.value : 'vaz';
-    carModelInput.value = selectedCar;
+    selectedCar = normalizeId(carModelInput.value);
+    showCarSelection();
     storePreference('hm-drive-model', selectedCar);
-    document.querySelector('.car-name').textContent = carModels[selectedCar].name;
   });
   densityInput.addEventListener('input', () => {
     configureTraffic();
@@ -2439,10 +2434,20 @@
   const storedColor = readPreference('hm-drive-color');
   if (/^#[0-9a-f]{6}$/i.test(storedColor || '')) colorInput.value = storedColor;
   carColor = colorInput.value || carColor;
-  const storedModel = readPreference('hm-drive-model');
-  selectedCar = carModels[storedModel] ? storedModel : 'vaz';
-  carModelInput.value = selectedCar;
-  document.querySelector('.car-name').textContent = carModels[selectedCar].name;
+  function showCarSelection() {
+    const model = carModels[selectedCar];
+    const drive = { fwd: 'передний', rwd: 'задний', awd: 'полный' }[model.drive];
+    carModelInput.value = selectedCar;
+    byId('carSpecs').textContent = `${model.variant} · ${Math.round(model.powerKw / 0.7355)} л. с. · ${model.torqueNm} Н·м · ${model.topSpeedKph} км/ч · привод ${drive}`;
+  }
+  for (const id of carCatalog) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = carModels[id].name;
+    carModelInput.append(option);
+  }
+  selectedCar = normalizeId(readPreference('hm-drive-model'));
+  showCarSelection();
   const storedDensity = readPreference('hm-drive-traffic');
   if (storedDensity !== null && Number.isFinite(Number(storedDensity))) densityInput.value = storedDensity;
   configureTraffic();
