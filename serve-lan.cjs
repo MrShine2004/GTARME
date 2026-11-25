@@ -11,14 +11,20 @@ const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
-const hosted = Boolean(process.env.PORT);
-const host = hosted ? '0.0.0.0' : hostArgument;
+const hosted = !hostArgument && Boolean(process.env.PORT);
+const adapters = Object.values(os.networkInterfaces()).flat().filter((address) => address.family === 'IPv4' && !address.internal);
+const privateAddresses = [...new Set(adapters.map(({ address }) => address)
+  .filter((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)))];
+if (hostArgument === '--lan' && privateAddresses.length !== 1) {
+  console.error('Choose your LAN IPv4 address and pass it explicitly:', privateAddresses.join(', ') || 'no private IPv4 address found');
+  process.exit(1);
+}
+const host = hosted ? '0.0.0.0' : hostArgument === '--lan' ? privateAddresses[0] : hostArgument;
 const port = Number(hosted ? process.env.PORT : portArgument);
 const loopback = !hosted && host === '127.0.0.1';
-const interfaces = Object.values(os.networkInterfaces()).flat();
-const adapter = hosted ? null : interfaces.find((address) => address.family === 'IPv4' && !address.internal && address.address === host);
+const adapter = adapters.find(({ address }) => address === host);
 if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback && port === 0) && (port < 1024 || port > 65535))) {
-  console.error('Usage: node serve-lan.cjs <local IPv4 address> [port]');
+  console.error('Usage: node serve-lan.cjs <local IPv4 address | --lan> [port]');
   process.exit(1);
 }
 
