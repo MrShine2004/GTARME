@@ -28,7 +28,7 @@
     const sideways = car.drift * metersPerUnit;
     const yaw = car.yawRate;
     const steeringLimit = Math.min(0.54, Math.atan(8 * wheelbase / (speed * speed + 8)));
-    const countersteer = input.drift ? clamp(-Math.atan2(sideways, Math.max(4, Math.abs(speed))) * 0.5, -0.25, 0.25) : 0;
+    const countersteer = input.drift && speed > 4 ? clamp(Math.atan2(sideways, speed) * 0.5, -0.25, 0.25) : 0;
     car.steering += (clamp(input.turn * steeringLimit + countersteer, -0.58, 0.58) - car.steering) * (1 - Math.exp(-dt * 9));
 
     const topSpeed = model.topSpeedKph / 3.6;
