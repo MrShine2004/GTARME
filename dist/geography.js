@@ -25,16 +25,18 @@
   }
 
   // Fit the provider's own projection to the local east/north slopes around the camera.
-  function providerView(grid, projection, x, y, cssScaleX, cssScaleY) {
+  function providerView(grid, projection, x, y, cssScaleX, cssScaleY, verticalSpan = 200) {
     const geo = grid.toGeo(x, y);
     const east = grid.toGeo(x + 100, y);
-    const south = grid.toGeo(x, y + 100);
+    const north = grid.toGeo(x, y - verticalSpan / 2);
+    const south = grid.toGeo(x, y + verticalSpan / 2);
     const center = [geo.lat, geo.lon];
     const p0 = projection.toGlobalPixels(center, 0);
     const pe = projection.toGlobalPixels([east.lat, east.lon], 0);
     const ps = projection.toGlobalPixels([south.lat, south.lon], 0);
     const xAtZero = Math.abs(pe[0] - p0[0]) / 100;
-    const yAtZero = Math.abs(ps[1] - p0[1]) / 100;
+    const pn = projection.toGlobalPixels([north.lat, north.lon], 0);
+    const yAtZero = Math.abs(ps[1] - pn[1]) / verticalSpan;
     const zoom = Math.log2(cssScaleX / xAtZero);
     return { center, zoom, scaleX: cssScaleX / xAtZero, scaleY: cssScaleY / yAtZero };
   }

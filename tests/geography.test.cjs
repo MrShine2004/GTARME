@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 const geo = require('../dist/geography.js');
 const regions = require('../dist/geography-regions.js');
 const { shotBlocked } = require('../building-geometry.cjs');
@@ -51,6 +52,65 @@ test('the provider camera scales the projection independently on each axis', () 
     close((shifted[0] - base[0]) * view.scaleX, 175, 1e-5);
     close((shifted[1] - base[1]) * view.scaleY, 105, 1e-5);
   }
+});
+
+test('detailed imagery is requested from Terrascope only for the visible region', () => {
+  const requests = [];
+  class Image {
+    constructor() { this.handlers = {}; }
+    addEventListener(name, callback) { this.handlers[name] = callback; }
+    set src(url) { requests.push(url); this.handlers.load(); }
+  }
+  const window = { DriveGeography: geo, location: { protocol: 'https:' } };
+  const scope = vm.createContext({ window, Image, URLSearchParams, performance });
+  for (const script of ['satellite-sources.js', 'local-imagery.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../dist', script), 'utf8'), scope);
+  }
+  const imagery = window.LocalImagery.create(grid, window.SatelliteSources, () => {});
+  const { x, y } = grid.toWorld(48.47, 56.674);
+  const box = { left: x - 150, top: y - 150, right: x + 150, bottom: y + 150 };
+  imagery.update([{ box, overview: true, detail: false, network: true }]);
+  assert(requests.length && requests.every((name) => name.startsWith('worldcover-mari-el-')));
+  const view = { box, detail: true, network: true, metersPerPixel: 1 };
+  imagery.update([view]);
+  const [remote] = imagery.ready(view).filter((tile) => tile.regional);
+  assert(remote, 'detailed layer is available away from the bundled city archives');
+  const url = new URL(remote.filename);
+  assert.equal(url.hostname, 'titiler.terrascope.be');
+  assert.equal(url.searchParams.get('CRS'), 'EPSG:4326');
+  const [south, west, north, east] = url.searchParams.get('BBOX').split(',').map(Number);
+  const topLeft = grid.toWorld(west, north);
+  const bottomRight = grid.toWorld(east, south);
+  close(topLeft.x, remote.left, 0.001);
+  close(topLeft.y, remote.top, 0.001);
+  close(bottomRight.x, remote.left + remote.width, 0.001);
+  close(bottomRight.y, remote.top + remote.height, 0.001);
+  const alreadyRequested = requests.length;
+  imagery.update([view]);
+  assert.equal(requests.length, alreadyRequested);
+});
+
+test('online imagery aims for device resolution and obeys the available zoom range', () => {
+  const window = { DriveGeography: geo };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/yandex-imagery.js'), 'utf8'), { window, performance });
+  const host = { style: {}, classList: { toggle() {} } };
+  const layer = window.YandexImagery.create(host, grid, () => {});
+  const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
+  let max = 30;
+  const zooms = [];
+  layer.setMap({
+    options: { get: () => projection }, zoomRange: { getCurrent: () => [0, max] },
+    container: { fitToViewport() {} }, layers: { each() {} },
+    setGlobalPixelCenter(_, zoom) { zooms.push(zoom); return Promise.resolve(); },
+  });
+  const center = grid.toWorld(47.8869, 56.6316);
+  const camera = { ...center, scale: 7, width: 1200, height: 800, pixelRatio: 1 };
+  layer.update(camera);
+  layer.update({ ...camera, pixelRatio: 2 });
+  assert.equal(zooms[1], zooms[0] + 1, 'HiDPI targets one additional native zoom level');
+  max = zooms[0] - 1;
+  layer.update({ ...camera, pixelRatio: 2 });
+  assert.equal(zooms[2], max);
 });
 
 test('building outlines and server shot obstacles agree at four real locations', () => {

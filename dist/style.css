@@ -603,7 +603,12 @@ kbd {
 #overviewCanvas {
   touch-action: none;
   cursor: grab;
+  position: relative;
+  z-index: 1;
 }
+
+.overview-wrap .map-north, .overview-wrap .map-view-tools { z-index: 2; }
+.overview-wrap .satellite-world.is-active ~ .map-view-tools { bottom: 27px; }
 
 #overviewCanvas:active { cursor: grabbing; }
 

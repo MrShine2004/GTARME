@@ -15,6 +15,7 @@
   <script src="geo-chunks.js" defer></script>
   <script src="satellite-sources.js" defer></script>
   <script src="local-imagery.js" defer></script>
+  <script src="yandex-imagery.js" defer></script>
   <script src="elevation-data.js" defer></script>
   <script src="advanced-data.js" defer></script>
   <script src="car-models.js" defer></script>
@@ -166,7 +167,8 @@
           </div>
         </div>
         <div class="overview-wrap">
-        <canvas id="overviewCanvas" width="960" height="660" tabindex="0" aria-label="Обзорная карта Республики Марий Эл. Север вверху." aria-describedby="overviewMapScale overviewMapHelp"></canvas>
+          <div id="satelliteOverview" class="satellite-world" aria-hidden="true"></div>
+          <canvas id="overviewCanvas" width="960" height="660" tabindex="0" aria-label="Обзорная карта Республики Марий Эл. Север вверху." aria-describedby="overviewMapScale overviewMapHelp"></canvas>
           <span id="overviewMapScale" class="visually-hidden"></span>
           <span id="overviewMapHelp" class="visually-hidden">Перетаскивайте карту, чтобы осмотреть республику. Нажмите на карту, чтобы выбрать точку старта. Кнопки меняют масштаб.</span>
           <span class="map-north" aria-hidden="true"><i></i>С</span>
@@ -179,6 +181,7 @@
         <footer class="map-dialog-footer">
           <span class="player-key"><i></i>Ваша машина</span>
           <span class="player-key remote-player-key"><i></i>Другие игроки</span>
+          <span id="overviewImageryStatus" class="map-attribution"></span>
           <div class="map-source-links">
             <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
             <a class="map-attribution" href="map-sources.html" target="_blank" rel="noopener">Источники карты</a>

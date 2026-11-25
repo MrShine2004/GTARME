@@ -83,9 +83,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
     car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
-    updateCrossing, paintScene, pickMapPoint, localImagery, checkYandexTiles,
-    setMapProvider(map) { yandexMap = map; },
-    get onlineImagery() { return yandexWorldActive; },
+    updateCrossing, paintScene, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
   }; })();`);
   vm.runInContext(code,sandbox,{filename:script});
@@ -109,8 +107,8 @@ assert.equal(storage.has('hm-drive-yandex-key'), false, 'legacy key override is 
 assert.equal(storage.has('hm-drive-satellite-season'), false, 'legacy winter setting is removed');
 assert.equal(elements.imageryMode.value, 'archive');
 game.paintScene(0.016);
-assert.match(elements.localSatelliteStatus.textContent, /25 м\/пиксель/, 'local imagery loads in Kozmodemyansk');
-assert(imageDraws.has('district-satellite.webp'));
+assert.match(elements.localSatelliteStatus.textContent, /10 м\/пиксель/, 'native local imagery loads in Kozmodemyansk');
+assert([...imageDraws].some((filename) => filename.startsWith('worldcover-kozmodemyansk-')));
 
 const geoGrid = window.DriveGeography.world(city);
 const boundary = geoGrid.toWorld(47.943333333333335, 56.63);
@@ -135,25 +133,26 @@ assert.equal(storage.get('hm-drive-imagery'), 'archive');
 game.reset();
 
 let readyTiles = 4;
-game.setMapProvider({ layers: { each: (visit) => visit({ getTileStatus: () => ({ readyTileNumber: readyTiles, totalTileNumber: 4 }) }) } });
-game.checkYandexTiles(100);
-assert.equal(game.onlineImagery, false);
-game.checkYandexTiles(500);
-assert.equal(game.onlineImagery, true);
+game.drivingSatellite.setMap({ layers: { each: (visit) => visit({ getTileStatus: () => ({ readyTileNumber: readyTiles, totalTileNumber: 4 }) }) } });
+const tileClock = performance.now();
+game.drivingSatellite.check(tileClock + 100);
+assert.equal(game.drivingSatellite.active, false);
+game.drivingSatellite.check(tileClock + 500);
+assert.equal(game.drivingSatellite.active, true);
 readyTiles = 3;
-game.checkYandexTiles(700);
-game.checkYandexTiles(1900);
-assert.equal(game.onlineImagery, true, 'one delayed tile does not blink the full basemap');
-game.checkYandexTiles(2500);
-assert.equal(game.onlineImagery, false, 'fallback after tile availability stops recovering');
+game.drivingSatellite.check(tileClock + 700);
+game.drivingSatellite.check(tileClock + 1900);
+assert.equal(game.drivingSatellite.active, true, 'one delayed tile does not blink the full basemap');
+game.drivingSatellite.check(tileClock + 2500);
+assert.equal(game.drivingSatellite.active, false, 'fallback after tile availability stops recovering');
 readyTiles = 4;
-game.checkYandexTiles(2700);
-assert.equal(game.onlineImagery, false, 'a single positive sample does not switch back');
-game.checkYandexTiles(3100);
-assert.equal(game.onlineImagery, true);
+game.drivingSatellite.check(tileClock + 2700);
+assert.equal(game.drivingSatellite.active, false, 'a single positive sample does not switch back');
+game.drivingSatellite.check(tileClock + 3100);
+assert.equal(game.drivingSatellite.active, true);
 const positions = [];
 const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
-game.setMapProvider({
+const provider = {
   options: { get: () => projection },
   container: { fitToViewport() {} },
   layers: { each() {} },
@@ -161,7 +160,8 @@ game.setMapProvider({
     positions.push(center[0] / 2 ** zoom);
     return Promise.resolve();
   },
-});
+};
+game.drivingSatellite.setMap(provider);
 elements.imageryMode.value = 'auto';
 elements.imageryMode.dispatch('change');
 for (let i = 0; i < 10; i++) {
@@ -170,7 +170,7 @@ for (let i = 0; i < 10; i++) {
 }
 assert.equal(positions.length, 10, 'online map gets the render camera on each moving frame at 120 Hz');
 assert(positions.every((position, i) => !i || position > positions[i - 1]));
-game.setMapProvider(null);
+game.drivingSatellite.setMap(null);
 elements.imageryMode.value = 'archive';
 elements.imageryMode.dispatch('change');
 game.reset();
@@ -252,6 +252,9 @@ assert(!elements.settingsPanel.open);
 down('KeyM');run(3);
 assert(elements.mapPanel.open);
 assert(elements.overviewMapScale.textContent.includes('км'));
+assert.equal(elements.overviewImageryStatus.textContent, 'Снимки Copernicus Sentinel‑2');
+assert([...imageDraws].some((filename) => filename.startsWith('worldcover-mari-el-3-0')),
+  'fit-to-map imagery loads the other end of the republic independently of the player');
 const target=game.destinations.find((p)=>p.name==='Микряково');
 assert(target);
 elements.destinationSelect.value=String(game.destinations.indexOf(target));elements.destinationSelect.dispatch('change');
