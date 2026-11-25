@@ -36,7 +36,8 @@
   function pavement(road) {
     const surface = road.surface || '';
     if (/gravel|fine_gravel|compacted|pebblestone/.test(surface)) return 'gravel';
-    if (/ground|dirt|earth|grass|mud|sand|unpaved/.test(surface)) return 'dirt';
+    if (surface === 'mud' || surface === 'sand' || surface === 'grass') return surface;
+    if (/ground|dirt|earth|unpaved/.test(surface)) return 'dirt';
     if (/sett|paving_stones|cobblestone|concrete/.test(surface)) return 'stone';
     return !surface && road.kind === 'track' ? 'dirt' : 'asphalt';
   }
@@ -134,6 +135,17 @@
       road = segment.road;
     }
     return road;
+  }
+
+  function surfaceAt(x, y) {
+    const road = roadUnder(x, y);
+    if (road) return road.paving;
+    const cell = Math.floor(y / landCellSize) * landColumns + Math.floor(x / landCellSize);
+    for (const feature of landIndex.get(cell) || []) {
+      if (feature.layer === 'fields' && containsLand(feature, x, y)) return 'dirt';
+    }
+    const cover = worldCoverClassAt(x, y);
+    return cover === 60 ? 'sand' : cover === 40 ? 'dirt' : 'grass';
   }
 
   let seed = 382017;
@@ -679,7 +691,10 @@
       ctx.stroke(lines);
     }
     const narrowFirst = [...groups.values()].sort((a, b) => a.width - b.width);
-    const textures = { asphalt: terrainPatterns.asphalt, gravel: terrainPatterns.gravel, dirt: terrainPatterns.dirt, stone: terrainPatterns.stone };
+    const textures = {
+      asphalt: terrainPatterns.asphalt, gravel: terrainPatterns.gravel, dirt: terrainPatterns.dirt, stone: terrainPatterns.stone,
+      grass: terrainPatterns.ground, sand: '#a19267', mud: '#55463a',
+    };
     for (const { width: roadWidth, paving, lines } of narrowFirst) {
       ctx.strokeStyle = textures[paving] || textures.asphalt;
       ctx.lineWidth = roadWidth;
@@ -776,7 +791,8 @@
 
   populate();
 
-  const car = { x: 0, y: 0, angle: 0, speed: 0, drift: 0 };
+  const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
+  const car = { x: 0, y: 0, angle: 0, ...stoppedCar };
   const pedestrian = { x: 0, y: 0, angle: 0 };
   const weatherStatus = byId('weatherStatus');
   const weather = window.DriveWeather.create(district, (conditions) => {
@@ -856,7 +872,7 @@
   const nitroReadout = document.querySelector('.nitro-readout');
 
   function reset(position = selectedStart) {
-    Object.assign(car, position, { speed: 0, drift: 0 });
+    Object.assign(car, position, stoppedCar);
     playerMode = 'car';
     Object.assign(pedestrian, position);
     camera.x = car.x;
@@ -908,7 +924,7 @@
     if (playerHealth <= 0) return;
     if (playerMode === 'car') {
       if (crossing) return;
-      car.speed = 0;
+      Object.assign(car, stoppedCar);
       const sideX = -Math.sin(car.angle) * 3.1;
       const sideY = Math.cos(car.angle) * 3.1;
       const candidates = [1, -1].map((side) => ({ x: car.x + sideX * side, y: car.y + sideY * side }));
@@ -1001,11 +1017,14 @@
   }
 
   function blocked(x, y, angle) {
-    if (x < 2.5 || y < 2.5 || x > width - 2.5 || y > height - 2.5) return true;
+    const model = carModels[selectedCar];
+    const halfLength = model.lengthM * 0.47 / metersPerUnit;
+    const halfWidth = model.widthM * 0.47 / metersPerUnit;
+    if (x < halfLength || y < halfLength || x > width - halfLength || y > height - halfLength) return true;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    for (const length of [-1.94, 0, 1.94]) {
-      for (const side of [-0.78, 0.78]) {
+    for (const length of [-halfLength, 0, halfLength]) {
+      for (const side of [-halfWidth, halfWidth]) {
         const sampleX = x + cosine * length - sine * side;
         const sampleY = y + sine * length + cosine * side;
         if ((!dry(sampleX, sampleY) && roadClearance(sampleX, sampleY) > -0.18) || hitsBuilding(sampleX, sampleY) || hitsProps(sampleX, sampleY) || traffic.blocked(sampleX, sampleY, car)) return true;
@@ -1024,52 +1043,32 @@
     const reverse = action('down');
     const brake = action('brake');
     const turn = Number(action('right')) - Number(action('left'));
-    const road = roadUnder(car.x, car.y);
-    const conditions = weather.current;
-    const grip = 1 - conditions.wet * 0.2 - conditions.snow * 0.2 - conditions.ice * 0.35;
-    const model = carModels[selectedCar] || carModels.vaz;
-    const paved = road?.paving === 'asphalt' || road?.paving === 'stone';
-    let topSpeed = (paved ? 37.5 : road?.paving === 'gravel' ? 24 : road ? 19 : 13.5) * model.speed;
-    nitroActive = action('nitro') && nitroCharge > 0 && forward && !crossing;
+    const model = carModels[selectedCar];
+    nitroActive = action('nitro') && nitroCharge > 0 && forward && !reverse && car.speed >= 0;
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
-    if (nitroActive) topSpeed *= 1.42;
-    const previousSpeed = car.speed;
-
-    if (brake) car.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - 12 * grip * dt);
-    else if (forward) car.speed += (car.speed < -0.5 ? 9 : (paved ? 6.2 : road ? 4.65 : 3.9) * model.acceleration * (1 - Math.max(0, car.speed) / (topSpeed + 15)) + (nitroActive ? 11 : 0)) * dt;
-    else if (reverse) car.speed -= (car.speed > 0.5 ? 10 : 3.6) * dt;
-    else car.speed *= Math.max(0, 1 - (paved ? 0.52 : road ? 0.81 : 1.2) * dt);
-    if (car.speed > topSpeed) car.speed = Math.max(topSpeed, car.speed - (paved ? 5 : 9) * dt);
-    car.speed = Math.max(car.speed, -8.2);
-    if (!forward && !reverse && Math.abs(car.speed) < 0.08) car.speed = 0;
-
-    const direction = Math.sign(car.speed);
-    const absSpeed = Math.abs(car.speed);
-    const turning = Math.min(absSpeed / 4.5, 1.55) / (1 + 0.0034 * absSpeed * absSpeed) * model.handling * grip * (brake ? 1.55 : 1);
-    const angle = car.angle + turn * turning * direction * dt;
-    car.drift += (turn * Math.min(absSpeed / 29, 1) * (brake ? 5.4 : 1.2) - car.drift) * Math.min(1, dt * 6.5);
-    const dx = (Math.cos(angle) * car.speed + Math.sin(angle) * car.drift) * dt;
-    const dy = (Math.sin(angle) * car.speed - Math.cos(angle) * car.drift) * dt;
-    const x = car.x + dx;
-    const y = car.y + dy;
-    if (blocked(x, y, angle)) {
-      if (!blocked(car.x, car.y, angle)) car.angle = angle;
-      car.speed = -direction * Math.min(1.9, Math.abs(previousSpeed) * 0.2);
-      car.drift = 0;
-      if (Math.abs(previousSpeed) > 7) dust(x, y, 0.55);
-    } else {
-      car.angle = angle % tau;
-      car.x = x;
-      car.y = y;
+    const stepCount = Math.ceil(dt / 0.012);
+    for (let step = 0; step < stepCount; step++) {
+      const next = window.DrivePhysics.step(car, model, dt / stepCount, surfaceAt, weather.current, {
+        throttle: Number(forward) - Number(reverse), brake, turn, nitro: nitroActive, metersPerUnit,
+      });
+      if (blocked(next.x, next.y, next.angle)) {
+        if (Math.abs(car.speed) > 7) dust(next.x, next.y, 0.55);
+        const rebound = -Math.sign(next.speed) * Math.min(1.8, Math.abs(next.speed) * 0.18);
+        Object.assign(car, stoppedCar, { speed: rebound, contact: next.contact });
+        break;
+      }
+      Object.assign(car, next);
     }
 
     dustTime -= dt;
-    if (dustTime <= 0 && Math.abs(car.speed) > 3.4 && (!paved || (brake && turn))) {
+    const paved = car.contact.every((surface) => surface === 'asphalt' || surface === 'stone');
+    const sliding = Math.abs(car.drift) > 1.1 || brake;
+    if (dustTime <= 0 && Math.abs(car.speed) > 3.4 && (!paved || sliding)) {
       dustTime = 0.035;
       const rearX = car.x - Math.cos(car.angle) * 1.42;
       const rearY = car.y - Math.sin(car.angle) * 1.42;
       dust(rearX, rearY, paved ? 0.4 : 0.64);
-      if (paved && brake) {
+      if (paved && sliding) {
         for (const side of [-1, 1]) skidMarks.push({ x: rearX + Math.sin(car.angle) * side * 0.68, y: rearY - Math.cos(car.angle) * side * 0.68, angle: car.angle });
         if (skidMarks.length > 160) skidMarks.splice(0, 2);
       }
@@ -1725,8 +1724,7 @@
     for (let i = 1; i < course.length; i++) lengths.push(lengths.at(-1) + distance(course[i][0], course[i][1], course[i - 1][0], course[i - 1][1]));
     const length = lengths.at(-1);
     crossing = { course, lengths, length, elapsed: 0, duration: clamp(length / 105, 12, 32), to };
-    car.speed = 0;
-    car.drift = 0;
+    Object.assign(car, stoppedCar);
     particles.length = 0;
     keys.clear();
     touch.clear();
@@ -2173,11 +2171,15 @@
   }
 
   function updateHud() {
-    const speed = Math.round(Math.abs(car.speed) * metersPerUnit * 3.6);
-    const gear = car.speed < -0.45 ? 'R' : speed > 94 ? '5' : speed > 67 ? '4' : speed > 42 ? '3' : speed > 20 ? '2' : speed > 1 ? '1' : 'N';
+    const { topSpeedKph, gearCount } = carModels[selectedCar];
+    const speed = Math.round(Math.hypot(car.speed, car.drift) * metersPerUnit * 3.6);
+    const gear = car.speed < -0.45 ? 'R' : speed > 1 ? Math.min(gearCount, 1 + Math.floor(speed / topSpeedKph * gearCount * 1.3)) : 'N';
     speedValue.textContent = String(speed).padStart(2, '0');
     gearValue.textContent = gear;
-    speedDial.style.setProperty('--speed-progress', `${clamp(speed / 135, 0, 1) * 100}%`);
+    speedDial.style.setProperty('--speed-progress', `${clamp(speed / topSpeedKph, 0, 1) * 100}%`);
+    const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок', mud: 'грязь' };
+    const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
+    byId('surfaceStatus').textContent = playerMode === 'car' ? surfaces.join(' / ') : '';
     nitroFill.style.width = `${nitroCharge}%`;
     nitroPercent.textContent = `${Math.round(nitroCharge)}%`;
     nitroReadout.classList.toggle('is-active', nitroActive);
@@ -2234,7 +2236,7 @@
     if (!mapOpen && !settingsOpen) {
       if (crossing) updateCrossing(dt);
       else {
-        traffic.update(dt, car);
+        traffic.update(dt, car, weather.current);
         if (playerMode === 'foot') updatePedestrian(dt);
         else updateCar(dt);
       }

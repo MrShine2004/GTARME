@@ -3,7 +3,7 @@
 
   const paints = ['#c5c1b6', '#6a777e', '#60544d', '#692d31', '#355262', '#a19c82', '#303439'];
   const distance = (x, y, point) => Math.hypot(x - point.x, y - point.y);
-  const allowed = (segment) => segment.road.width >= 4.5 && segment.road.kind !== 'track' && segment.road.paving !== 'dirt';
+  const allowed = (segment) => segment.road.width >= 4.5 && segment.road.kind !== 'track' && ['asphalt', 'stone', 'gravel'].includes(segment.road.paving);
   const key = (x, y) => `${x},${y}`;
   const nodeKey = (segment, forward) => forward ? key(segment.endX, segment.endY) : key(segment.x, segment.y);
 
@@ -79,33 +79,34 @@
       return choice[Math.floor(Math.random() * choice.length)] || null;
     }
 
-    function targetSpeed(vehicle, player) {
+    function targetSpeed(vehicle, player, grip) {
       const cosine = Math.cos(vehicle.angle);
       const sine = Math.sin(vehicle.angle);
-      let speed = actualLimit(vehicle.segment) * vehicle.style;
+      let speed = actualLimit(vehicle.segment) * vehicle.style * grip;
       for (const other of [...vehicles, player]) {
         if (other === vehicle) continue;
         const dx = other.x - vehicle.x;
         const dy = other.y - vehicle.y;
         const ahead = dx * cosine + dy * sine;
         const offset = Math.abs(dy * cosine - dx * sine);
-        if (ahead > 0.05 && ahead < 17 && offset < 1.65) speed = Math.min(speed, Math.max(0, (ahead - 5.5) * 1.03));
+        if (ahead > 0.05 && ahead < 17 / grip && offset < 1.65) speed = Math.min(speed, Math.max(0, (ahead - 5.5) * grip));
       }
       return speed;
     }
 
-    function update(dt, player) {
+    function update(dt, player, weather) {
       if (!density) return;
       if (!nodes) connectRoads();
       const maximum = Math.max(1, Math.round(density * 0.22));
+      const grip = weather ? Math.max(0.38, 1 - weather.wet * 0.18 - weather.snow * 0.26 - weather.ice * 0.42) : 1;
       for (let index = vehicles.length - 1; index >= 0; index--) {
         const vehicle = vehicles[index];
         if (distance(vehicle.x, vehicle.y, player) > 420 || index >= maximum) {
           vehicles.splice(index, 1);
           continue;
         }
-        const target = targetSpeed(vehicle, player);
-        vehicle.speed += (target - vehicle.speed) * Math.min(1, dt * (target < vehicle.speed ? 4 : 1.5));
+        const target = targetSpeed(vehicle, player, grip);
+        vehicle.speed += (target - vehicle.speed) * Math.min(1, dt * grip * (target < vehicle.speed ? 4 : 1.5));
         vehicle.progress += vehicle.speed * dt;
         if (vehicle.progress > vehicle.segment.length) {
           const next = continuation(vehicle);
@@ -132,16 +133,19 @@
 
     function blocked(x, y, escapeFrom = null) {
       return vehicles.some((vehicle) => {
-        if (distance(x, y, vehicle) > 2.6) return false;
+        const model = window.DriveCars.models[vehicle.model];
+        const halfLength = model.lengthM / 2;
+        const halfWidth = model.widthM / 2;
+        if (distance(x, y, vehicle) > Math.hypot(halfLength, halfWidth)) return false;
         const dx = x - vehicle.x;
         const dy = y - vehicle.y;
         const cosine = Math.cos(vehicle.angle);
         const sine = Math.sin(vehicle.angle);
-        const overlaps = Math.abs(dx * cosine + dy * sine) < 2.05 && Math.abs(dy * cosine - dx * sine) < 0.79;
+        const overlaps = Math.abs(dx * cosine + dy * sine) < halfLength && Math.abs(dy * cosine - dx * sine) < halfWidth;
         if (!overlaps || !escapeFrom) return overlaps;
         const fromX = escapeFrom.x - vehicle.x;
         const fromY = escapeFrom.y - vehicle.y;
-        const overlapsFrom = Math.abs(fromX * cosine + fromY * sine) < 2.05 && Math.abs(fromY * cosine - fromX * sine) < 0.79;
+        const overlapsFrom = Math.abs(fromX * cosine + fromY * sine) < halfLength && Math.abs(fromY * cosine - fromX * sine) < halfWidth;
         if (!overlapsFrom) return true;
         return distance(x, y, vehicle) <= distance(escapeFrom.x, escapeFrom.y, vehicle) + 0.025;
       });

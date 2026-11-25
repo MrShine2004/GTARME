@@ -423,6 +423,8 @@ kbd {
 }
 
 .dashboard-top { gap: 7px; }
+.surface-status { color: var(--muted); font-size: .75rem; margin-top: 5px; }
+.surface-status:empty { display: none; }
 
 .current-street {
   display: flex;
