@@ -3,6 +3,7 @@
 
   const district = window.DistrictData;
   const art = window.CityArt;
+  const geoGrid = window.DriveGeography.world(district);
   const byId = (id) => document.getElementById(id);
   const canvas = byId('gameCanvas');
   const view = canvas.getContext('2d', { alpha: true });
@@ -442,16 +443,7 @@
   };
 
   function geographicLayer(image, source) {
-    const bounds = source.west !== undefined ? source : district.geoBounds;
-    const horizontal = width / (bounds.east - bounds.west);
-    const vertical = height / (bounds.north - bounds.south);
-    return {
-      image,
-      left: (source.west - bounds.west) * horizontal,
-      top: (bounds.north - source.north) * vertical,
-      width: (source.east - source.west) * horizontal,
-      height: (source.north - source.south) * vertical,
-    };
+    return { image, ...window.DriveGeography.rasterBounds(geoGrid, source) };
   }
 
   function buildRelief() {
