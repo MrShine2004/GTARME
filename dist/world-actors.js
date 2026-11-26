@@ -8,6 +8,7 @@
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
+    jetski: { name: 'Гидроцикл', icon: 'Гц', color: '#70cbdf', speed: 15.5, accel: 4.7, turn: 1.85, controls: 'W вперёд · S задний ход · A/D руль · пробел тормоз' },
     guide: { name: 'Экскурсовод', icon: 'i', color: '#d5a7f1' },
     vendor: { name: 'Продавец', icon: 'i', color: '#f0be91' },
   };
@@ -86,6 +87,14 @@
       line(ctx, -0.97, 0.34, 1.11, 0.34, 0.21, '#dbeaf4');
       line(ctx, -0.59, -0.51, 0.27, -0.67, 0.095, '#75a9cb');
       line(ctx, -0.59, 0.51, 0.27, 0.67, 0.095, '#75a9cb');
+    } else if (type === 'jetski') {
+      polygon(ctx, [[1.65, 0], [0.94, -0.46], [-0.95, -0.58], [-1.42, -0.4], [-1.42, 0.4], [-0.95, 0.58], [0.94, 0.46]], '#e4f0ed');
+      polygon(ctx, [[1.45, 0], [0.75, -0.34], [-0.15, -0.32], [-0.15, 0.32], [0.75, 0.34]], color);
+      oval(ctx, -0.63, 0, 0.47, 0.25, '#19323b');
+      if (Math.abs(state.speed || 0) > 1.5) {
+        line(ctx, -1.45, -0.16, -2.9, -0.52, 0.12, '#c2eef8a9');
+        line(ctx, -1.45, 0.16, -2.9, 0.52, 0.12, '#c2eef8a9');
+      }
     } else if (type === 'gyrocycle') {
       oval(ctx, 0, 0, 0.49, 0.27, '#202a30');
       line(ctx, -0.18, -0.43, -0.18, 0.43, 0.23, color);
@@ -129,14 +138,14 @@
     ctx.restore();
   }
 
-  function create({ district, action, blocked, onNotice, surfaceAt, weather, canInteract = () => true, onClaim, drawSharedCar }) {
+  function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, weather, canInteract = () => true, onClaim, drawSharedCar }) {
     const spawn = district.spawn;
     const fallback = {
       id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
       x: spawn.x - Math.sin(spawn.angle) * 10 + Math.cos(spawn.angle) * 15,
       y: spawn.y + Math.cos(spawn.angle) * 10 + Math.sin(spawn.angle) * 15,
     };
-    const sites = [fallback, ...(window.WorldActorSites || [])].map((site) => ({
+    const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || [])].map((site) => ({
       angle: 0, speed: 0, altitude: 0, ...site,
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
@@ -183,6 +192,10 @@
     function prepareSite(site) {
       if (site.checked) return;
       site.checked = true;
+      if (site.type === 'jetski') {
+        site.available = isWater(site.x, site.y);
+        return;
+      }
       const radius = airborne(site.type) ? 3 : 0;
       if (clearGround(site.x, site.y, radius)) return;
       for (const offset of [2, 4, 7, 12, 22, 37]) {
@@ -207,7 +220,7 @@
         if (!site.shared) prepareSite(site);
         if (!site.available) continue;
         const span = distance(site, pedestrian);
-        const range = airborne(site.type) ? 10 : 5.5;
+        const range = airborne(site.type) ? 10 : site.type === 'jetski' ? 8 : 5.5;
         if (span > range || span >= best) continue;
         result = site;
         best = span;
@@ -248,7 +261,7 @@
       const line = document.createElement('p');
       line.textContent = actor.type === 'vendor' ? 'Ищешь транспорт? Могу показать, где взять велосипед или гироцикл.' : 'Могу отметить ближайший транспорт на карте.';
       dialogue.replaceChildren(name, line);
-      const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['car', 'bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter'];
+      const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['car', 'bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter', 'jetski'];
       for (const type of options) {
         if (!nearestSite(type, actor)) continue;
         addButton(types[type].name, () => {
@@ -412,6 +425,26 @@
         return;
       }
       const drive = types[vehicle.type];
+      if (vehicle.type === 'jetski') {
+        const target = brake ? 0 : up ? drive.speed * (shift ? 1.12 : 1) : down ? -3.1 : 0;
+        vehicle.speed = approach(vehicle.speed, target, (brake ? 8 : up || down ? drive.accel : 2.2) * dt);
+        vehicle.angle += turn * drive.turn * clamp(Math.abs(vehicle.speed) / 3, 0.35, 1) * (vehicle.speed < 0 ? -1 : 1) * dt;
+        const dx = Math.cos(vehicle.angle) * vehicle.speed * dt;
+        const dy = Math.sin(vehicle.angle) * vehicle.speed * dt;
+        const clearWater = (x, y) => x >= 2 && y >= 2 && x <= district.width - 2 && y <= district.height - 2 &&
+          isWater(x, y) && isWater(x + 0.62, y) && isWater(x - 0.62, y) &&
+          isWater(x, y + 0.62) && isWater(x, y - 0.62);
+        if (clearWater(vehicle.x + dx, vehicle.y + dy)) {
+          vehicle.x += dx;
+          vehicle.y += dy;
+        } else {
+          if (clearWater(vehicle.x + dx, vehicle.y)) vehicle.x += dx;
+          if (clearWater(vehicle.x, vehicle.y + dy)) vehicle.y += dy;
+          vehicle.speed = approach(vehicle.speed, 0, 11 * dt);
+        }
+        lastGround = { x: vehicle.x, y: vehicle.y, angle: vehicle.angle };
+        return;
+      }
       if (vehicle.type === 'plane') {
         const target = down || brake ? 0 : up ? (shift ? 65 : 53) : vehicle.altitude > 0 ? 25 : 0;
         vehicle.speed = approach(vehicle.speed, target, (up ? 7.5 : down || brake ? 11 : 3.3) * dt);
@@ -456,12 +489,20 @@
         onNotice('Сначала остановитесь.');
         return false;
       }
-      const step = airborne(active.type) ? 5.5 : 2.2;
-      const offsets = [Math.PI / 2, -Math.PI / 2, Math.PI];
-      for (const offset of offsets) {
-        const x = active.x + Math.cos(active.angle + offset) * step;
-        const y = active.y + Math.sin(active.angle + offset) * step;
-        if (!clearGround(x, y)) continue;
+      const watercraft = active.type === 'jetski';
+      const exits = [];
+      if (watercraft && Math.hypot(active.shoreX - active.x, active.shoreY - active.y) <= 8) {
+        exits.push({ x: active.shoreX, y: active.shoreY });
+      }
+      const offsets = watercraft ? Array.from({ length: 16 }, (_, index) => index * Math.PI / 8) : [Math.PI / 2, -Math.PI / 2, Math.PI];
+      for (const step of watercraft ? [2, 4, 6, 7.5] : [airborne(active.type) ? 5.5 : 2.2]) {
+        for (const offset of offsets) {
+          exits.push({ x: active.x + Math.cos(active.angle + offset) * step,
+            y: active.y + Math.sin(active.angle + offset) * step });
+        }
+      }
+      for (const { x, y } of exits) {
+        if (!clearGround(x, y, watercraft ? 0.35 : 0)) continue;
         const dismount = () => {
           Object.assign(pedestrian, { x, y, angle: active.angle });
           active.speed = 0;
@@ -472,7 +513,7 @@
         else dismount();
         return true;
       }
-      onNotice('Рядом нет свободного места для выхода.');
+      onNotice(watercraft ? 'Подойдите к берегу и остановитесь перед высадкой.' : 'Рядом нет свободного места для выхода.');
       return false;
     }
 

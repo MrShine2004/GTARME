@@ -2,7 +2,8 @@
 
 const { randomUUID } = require('node:crypto');
 const defaults = require('./fleet-sites.json');
-const caps = { car: 24, bicycle: 16, gyrocycle: 10, skis: 14, plane: 6, helicopter: 8 };
+const allSites = [...defaults.sites, ...require('./dist/water-transport.js')];
+const caps = { car: 24, bicycle: 16, gyrocycle: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';
@@ -11,7 +12,7 @@ const pose = ({ x, y, angle }) => ({ x, y, angle });
 const cellSize = 8000;
 
 class Fleet {
-  constructor({ sites = defaults.sites, width = defaults.width, height = defaults.height, idleMs = 180000 } = {}) {
+  constructor({ sites = allSites, width = defaults.width, height = defaults.height, idleMs = 180000 } = {}) {
     Object.assign(this, { sites, width, height, idleMs });
     this.siteById = new Map(sites.map((site) => [site.id, site]));
     this.vehicles = new Map();
@@ -33,6 +34,7 @@ class Fleet {
       driver: null, parkedAt: now, drivenAt: 0,
     };
     if (site.type === 'car') Object.assign(vehicle, { model: carModels[index % carModels.length], color: colors[index % colors.length] });
+    if (site.type === 'jetski') Object.assign(vehicle, { shoreX: site.shoreX, shoreY: site.shoreY });
     this.vehicles.set(vehicle.id, vehicle);
   }
 
@@ -117,7 +119,8 @@ class Fleet {
       const target = this.vehicles.get(command.vehicleId);
       let status = 'unavailable';
       if (command.action === 'claim' && target && !target.driver && !old && previous?.mode === 'foot' &&
-          player.mode === 'foot' && player.health > 0 && this.inWorld(player) && distance(player, target) <= (airborne(target.type) ? 10 : 5.5)) {
+          player.mode === 'foot' && player.health > 0 && this.inWorld(player) && distance(player, target) <=
+          (airborne(target.type) ? 10 : target.type === 'jetski' ? 8 : 5.5)) {
         target.driver = id;
         target.drivenAt = now;
         this.byDriver.set(id, target);
@@ -126,7 +129,7 @@ class Fleet {
         this.release(id, now);
         status = 'released';
       } else if (old && old === target && command.action === 'return' && !lockReturn) {
-        this.release(id, now, old.altitude > 0.15);
+        this.release(id, now, old.altitude > 0.15 || old.type === 'jetski');
         status = 'released';
       }
       this.replies.set(id, { id: command.id, status });

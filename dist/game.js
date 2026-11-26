@@ -930,7 +930,7 @@
   let personalCar = null;
   let sharedFleetOnline = false;
   const worldActors = window.WorldActors.create({
-    district, action, blocked: pedestrianBlocked, onNotice: showActivityNotice, surfaceAt,
+    district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y), onNotice: showActivityNotice, surfaceAt,
     weather: () => weather.current,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => requestVehicle('claim', site.id, (vehicle) => mountSharedVehicle(vehicle)),
@@ -2230,7 +2230,8 @@
     mapZoomOut.disabled = false;
     mapZoomIn.disabled = overviewView.zoom >= 128;
     panMap(site.x, site.y);
-    if (!teleportLocked()) selectedSpawn = travelPosition(site, [60, 150, 350]);
+    const approach = site.type === 'jetski' && Number.isFinite(site.shoreX) ? { x: site.shoreX, y: site.shoreY } : site;
+    if (!teleportLocked()) selectedSpawn = travelPosition(approach, [60, 150, 350]);
     spawnButton.disabled = !selectedSpawn;
     updateTransportStatus();
   }
