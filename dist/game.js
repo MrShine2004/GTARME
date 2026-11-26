@@ -929,6 +929,13 @@
   let sharedVehicleId = null;
   let personalCar = null;
   let sharedFleetOnline = false;
+  let fleetById = new Map();
+  let ownedVehicle = null;
+  let passenger = null;
+  const seatRules = window.VehicleSeats;
+  const seatButton = byId('seatButton');
+  const seatMenu = byId('seatMenu');
+  let seatMenuSignature = '';
   const worldActors = window.WorldActors.create({
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y), onNotice: showActivityNotice, surfaceAt,
     weather: () => weather.current,
@@ -937,15 +944,21 @@
     drawSharedCar: (site) => paintVehicle(site, { model: site.model, color: site.color }),
   });
 
-  function requestVehicle(action, vehicleId, complete) {
+  function requestVehicle(action, vehicleId, complete = () => {}, options = {}) {
     if (vehicleCommand) return;
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    vehicleCommand = { request: { action, id, vehicleId }, complete, started: performance.now() };
-    showActivityNotice(action === 'claim' ? 'Проверяем доступность транспорта…' : 'Оставляем транспорт…');
+    vehicleCommand = { request: { action, id, vehicleId, ...options }, complete, started: performance.now() };
+    showActivityNotice('Проверяем действие с транспортом…');
   }
 
   function mountSharedVehicle(vehicle) {
     if (!vehicle) return;
+    passenger = null;
+    if (vehicle.owner === multiplayerId) {
+      Object.assign(car, stoppedCar, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle });
+      playerMode = 'car';
+      return;
+    }
     sharedVehicleId = vehicle.id;
     if (vehicle.type !== 'car') {
       if (worldActors.mountShared(vehicle.id)) playerMode = 'transport';
@@ -990,14 +1003,39 @@
       playerMode = 'foot';
     }
     sharedFleetOnline = true;
+    fleetById = new Map(data.vehicles.map((vehicle) => [vehicle.id, vehicle]));
+    ownedVehicle = data.vehicles.find((vehicle) => vehicle.owner === multiplayerId) || null;
     worldActors.setFleet(data.vehicles);
     if (vehicleCommand && data.vehicleAck?.id === vehicleCommand.request.id) {
       const { request, complete } = vehicleCommand;
       vehicleCommand = null;
-      if (data.vehicleAck.status === 'claimed') {
-        complete(data.vehicles.find((vehicle) => vehicle.id === request.vehicleId && vehicle.driver === multiplayerId));
-      } else if (data.vehicleAck.status === 'released') complete();
-      else showActivityNotice('Транспорт недоступен. Проверьте расстояние или выберите другой.');
+      const status = data.vehicleAck.status;
+      if (status === 'claimed') complete(fleetById.get(request.vehicleId));
+      else if (['released', 'boarded', 'updated', 'transferred'].includes(status)) {
+        complete(fleetById.get(request.vehicleId));
+        closeSeatMenu();
+      } else showActivityNotice('Действие недоступно. Проверьте расстояние, скорость и свободные места.');
+    }
+    const current = data.vehicles.find((vehicle) => vehicle.seats?.includes(multiplayerId));
+    if (current && current.driver !== multiplayerId) {
+      if (!passenger) {
+        clearSharedVehicle();
+        worldActors.travel();
+        passenger = { id: current.id, x: current.x, y: current.y, angle: current.angle, type: current.type };
+        playerMode = 'passenger';
+        showActivityNotice('Вы едете пассажиром.');
+      }
+      Object.assign(passenger, { target: current, altitude: current.altitude, speed: current.speed,
+        seat: current.seats.indexOf(multiplayerId), name: vehicleName(current) });
+    } else if (passenger && current?.driver === multiplayerId) {
+      mountSharedVehicle(current);
+      closeSeatMenu();
+      showActivityNotice('Теперь вы за рулём.');
+    } else if (passenger && !current) {
+      const exit = passenger.target && safeVehicleExit(passenger.target);
+      Object.assign(pedestrian, exit || passenger);
+      passenger = null;
+      playerMode = 'foot';
     }
     if (sharedVehicleId && !data.vehicles.some((vehicle) => vehicle.id === sharedVehicleId && vehicle.driver === multiplayerId)) {
       clearSharedVehicle();
@@ -1005,11 +1043,100 @@
       playerMode = 'car';
       showActivityNotice('Управление общим транспортом завершилось. Вы вернулись к своей машине.');
     }
+    if (ownedVehicle && (playerMode !== 'car' || sharedVehicleId)) {
+      const parked = personalCar?.pose || car;
+      Object.assign(parked, { x: ownedVehicle.x, y: ownedVehicle.y, angle: ownedVehicle.angle });
+    }
+    carModelInput.disabled = colorInput.disabled = Boolean(
+      personalCar || ownedVehicle?.seats.some((id, seat) => seat > 0 && id) ||
+      ownedVehicle?.driver && ownedVehicle.driver !== multiplayerId,
+    );
   }
 
   function activeActor() {
+    if (playerMode === 'passenger') return passenger;
     if (playerMode === 'transport') return worldActors.active;
     return playerMode === 'foot' ? pedestrian : car;
+  }
+
+  function vehicleName(vehicle) {
+    return vehicle.type === 'car' ? carModels[normalizeId(vehicle.model)].name : window.WorldActors.types[vehicle.type]?.name;
+  }
+
+  function controlledVehicle() {
+    return fleetById.get(sharedVehicleId) || (ownedVehicle?.driver === multiplayerId ? ownedVehicle : null);
+  }
+
+  function safeVehicleExit(vehicle) {
+    return seatRules.exitPositions(vehicle).find(({ x, y }) => x >= 2 && y >= 2 && x <= width - 2 && y <= height - 2 &&
+      !pedestrianBlocked(x, y));
+  }
+
+  function menuVehicle() {
+    if (mapOpen || settingsOpen || crossing || races.isDialogOpen()) return null;
+    if (passenger) return passenger.target;
+    if (playerMode !== 'foot') return controlledVehicle();
+    return [...fleetById.values()].filter((vehicle) => vehicle.seats.length > 1 &&
+      distance(vehicle.x, vehicle.y, pedestrian.x, pedestrian.y) <= seatRules.boardingRange(vehicle))
+      .sort((a, b) => Number(Boolean(b.driver)) - Number(Boolean(a.driver)) ||
+        distance(a.x, a.y, pedestrian.x, pedestrian.y) - distance(b.x, b.y, pedestrian.x, pedestrian.y))[0];
+  }
+
+  function closeSeatMenu() {
+    seatMenu.hidden = true;
+    seatButton.setAttribute('aria-expanded', 'false');
+  }
+
+  function updateSeatMenu() {
+    const vehicle = menuVehicle();
+    seatButton.hidden = !vehicle;
+    if (!vehicle) {
+      closeSeatMenu();
+      return;
+    }
+    if (seatMenu.hidden) return;
+    const driving = vehicle.driver === multiplayerId;
+    const ownSeat = vehicle.seats.indexOf(multiplayerId);
+    const stationary = vehicle.speed <= 1 && vehicle.altitude <= 0.15;
+    const signature = JSON.stringify([vehicle.id, vehicle.seats, vehicle.locked, stationary, ownSeat, vehicle.orphaned]);
+    if (signature === seatMenuSignature) return;
+    seatMenuSignature = signature;
+    const header = document.createElement('strong');
+    header.textContent = vehicleName(vehicle);
+    const status = document.createElement('p');
+    status.textContent = vehicle.locked ? 'Посадка закрыта' :
+      vehicle.speed > 1.75 && ownSeat < 0 ? 'Дождитесь остановки' : 'Выберите место';
+    seatMenu.replaceChildren(header, status);
+    function button(label, action, seat, disabled = false) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = label;
+      item.disabled = disabled;
+      item.addEventListener('click', () => requestVehicle(action, vehicle.id, undefined, { seat }));
+      seatMenu.append(item);
+    }
+    if (driving) button(vehicle.locked ? 'Открыть посадку' : 'Закрыть посадку', 'access');
+    if (ownSeat > 0 && !vehicle.driver && (!vehicle.owner || vehicle.owner === multiplayerId)) {
+      button('Пересесть за руль', 'take-wheel', 0);
+    }
+    for (let seat = 1; seat < vehicle.seats.length; seat++) {
+      const id = vehicle.seats[seat];
+      if (driving && id) button(`Передать руль · место ${seat}`, 'handoff', seat, !stationary);
+      else if (!driving) button(id === multiplayerId ? `Ваше место ${seat}` : id ? `Место ${seat} занято` : `Место ${seat}`,
+        'board', seat, Boolean(id) || ownSeat < 0 && vehicle.locked);
+    }
+  }
+
+  function toggleSeatMenu() {
+    if (!seatMenu.hidden) {
+      closeSeatMenu();
+      return;
+    }
+    if (!menuVehicle()) return;
+    seatMenuSignature = '';
+    seatMenu.hidden = false;
+    seatButton.setAttribute('aria-expanded', 'true');
+    updateSeatMenu();
   }
 
   function reset(position = selectedStart) {
@@ -1031,6 +1158,10 @@
   function teleportLocked() {
     if (vehicleCommand) {
       showActivityNotice('Дождитесь ответа сервера о транспорте.');
+      return true;
+    }
+    if (passenger || controlledVehicle()?.seats.some((id, seat) => seat > 0 && id)) {
+      showActivityNotice('Переезд доступен после высадки пассажиров.');
       return true;
     }
     if (!races.teleportLocked()) return false;
@@ -1084,6 +1215,21 @@
 
   function toggleVehicleMode() {
     if (playerHealth <= 0 || vehicleCommand) return;
+    closeSeatMenu();
+    if (passenger) {
+      const vehicle = passenger.target;
+      const exit = safeVehicleExit(vehicle);
+      if (vehicle.speed > 1.1 || vehicle.altitude > 0.15 || !exit) {
+        showActivityNotice('Для выхода нужна остановка и свободное место рядом.');
+        return;
+      }
+      requestVehicle('release', vehicle.id, () => {
+        Object.assign(pedestrian, exit);
+        passenger = null;
+        playerMode = 'foot';
+      }, { exit });
+      return;
+    }
     if (playerMode === 'transport') {
       if (sharedVehicleId) {
         worldActors.exit(pedestrian, (dismount) => requestVehicle('release', sharedVehicleId, () => {
@@ -1107,6 +1253,17 @@
         return;
       }
       const exit = clearExit || candidates[0];
+      if (!sharedVehicleId && ownedVehicle?.seats.some((id, seat) => seat > 0 && id)) {
+        if (!clearExit) {
+          showActivityNotice('Нет свободного места для выхода из машины.');
+          return;
+        }
+        requestVehicle('release', ownedVehicle.id, () => {
+          Object.assign(pedestrian, exit, { angle: car.angle });
+          playerMode = 'foot';
+        });
+        return;
+      }
       if (sharedVehicleId) {
         const angle = car.angle;
         requestVehicle('release', sharedVehicleId, () => {
@@ -1128,6 +1285,10 @@
     }
     if (distance(pedestrian.x, pedestrian.y, car.x, car.y) > 7) {
       showActivityNotice('Подойдите ближе к своей машине, чтобы сесть.');
+      return;
+    }
+    if (ownedVehicle?.driver && ownedVehicle.driver !== multiplayerId) {
+      toggleSeatMenu();
       return;
     }
     playerMode = 'car';
@@ -1462,10 +1623,12 @@
       player.drawAngle = (player.drawAngle ?? player.angle) + angleDelta * blend;
       if (player.health === 0) continue;
       const drivingPersonal = player.mode === 'car' && (!player.personalVehicleId || player.personalVehicleId === player.vehicleId);
-      if (!drivingPersonal && player.carX >= left - 5 && player.carX <= endX + 5 && player.carY >= top - 5 && player.carY <= endY + 5) {
+      if (!drivingPersonal && !fleetById.get(player.personalVehicleId)?.driver &&
+          player.carX >= left - 5 && player.carX <= endX + 5 && player.carY >= top - 5 && player.carY <= endY + 5) {
         paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.personalColor || player.color, model: player.personalModel || player.model });
       }
-      if (player.drawX < left - 18 || player.drawX > endX + 18 || player.drawY < top - 18 || player.drawY > endY + 18) continue;
+      if (player.mode === 'passenger' || player.drawX < left - 18 || player.drawX > endX + 18 ||
+          player.drawY < top - 18 || player.drawY > endY + 18) continue;
       if (player.mode === 'transport') {
         worldActors.drawRemote(view, { ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle });
       } else if (player.mode === 'foot') {
@@ -1476,8 +1639,10 @@
       });
     }
     if (crossing) paintFerry();
-    if (personalCar) paintVehicle(personalCar.pose, { color: personalCar.color, model: personalCar.model });
-    else if (playerMode !== 'car') paintVehicle(car, { color: carColor, model: selectedCar });
+    if (!ownedVehicle?.driver || ownedVehicle.driver === multiplayerId) {
+      if (personalCar) paintVehicle(personalCar.pose, { color: personalCar.color, model: personalCar.model });
+      else if (playerMode !== 'car') paintVehicle(car, { color: carColor, model: selectedCar });
+    }
     if (playerHealth > 0) {
       if (playerMode === 'foot') paintPedestrian(pedestrian, carColor);
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
@@ -2512,7 +2677,7 @@
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           id: multiplayerId, sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, shots: shotBatch,
-          vehicleId: sharedVehicleId, vehicleCommand: vehicleCommand?.request,
+          vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
           nitroActive: canDrive() && nitroActive,
           raceCommand: races.pendingCommand(),
           ...(playerMode === 'transport' ? { transport: actor.type, transportId: actor.id, altitude: actor.altitude } : {}),
@@ -2608,10 +2773,10 @@
     const gear = car.speed < -0.45 ? 'R' : speed > 1 ? Math.min(gearCount, 1 + Math.floor(speed / topSpeedKph * gearCount * 1.3)) : 'N';
     speedValue.textContent = String(speed).padStart(2, '0');
     const utility = mounted && window.WorldActors.types[actor.type]?.axle;
-    gearValue.textContent = flying ? `${Math.round(actor.altitude || 0)} м` :
+    gearValue.textContent = passenger ? '—' : flying ? `${Math.round(actor.altitude || 0)} м` :
       utility ? (actor.speed < -0.25 ? 'R' : actor.speed > 0.25 ? 'D' : 'N') : mounted ? '—' : gear;
     gearValue.setAttribute('aria-label', flying ? 'Высота' : 'Передача');
-    byId('gearLabel').textContent = flying ? 'Высота' : mounted && !utility ? '' : 'Передача';
+    byId('gearLabel').textContent = flying ? 'Высота' : passenger || mounted && !utility ? '' : 'Передача';
     speedDial.style.setProperty('--speed-progress', `${clamp(speed / topSpeedKph, 0, 1) * 100}%`);
     const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок', mud: 'грязь' };
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
@@ -2622,7 +2787,8 @@
     nitroPercent.textContent = `${Math.round(nitroCharge)}%`;
     nitroReadout.classList.toggle('is-active', nitroActive);
     nitroReadout.classList.toggle('is-empty', nitroCharge < 1);
-    document.querySelector('.car-name').textContent = mounted ? actor.name : playerMode === 'foot' ? 'Пешком' : carModels[selectedCar].name;
+    document.querySelector('.car-name').textContent = passenger ? `${passenger.name} · пассажир` :
+      mounted ? actor.name : playerMode === 'foot' ? 'Пешком' : carModels[selectedCar].name;
     nitroReadout.hidden = playerMode !== 'car' || Boolean(crossing);
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot');
     const touchNitro = byId('touchNitro');
@@ -2632,7 +2798,7 @@
     const boostLabel = mounted ? touchBoost[actor.type] || 'Быстрее' : playerMode === 'foot' ? 'Бег' : 'N₂O';
     touchNitro.textContent = boostLabel;
     touchNitro.setAttribute('aria-label', boostLabel === 'N₂O' ? 'Закись азота' : boostLabel);
-    const hint = mounted
+    const hint = passenger ? `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
       ? `${actor.controls} · E — выйти`
       : playerMode === 'foot'
       ? `Пешком · WASD/стрелки — движение · мышь — направление · Shift — бежать · E — взаимодействовать · ♥ ${playerHealth}`
@@ -2646,6 +2812,7 @@
     vehicleToggle.setAttribute('aria-label', interactionLabel);
     vehicleToggle.title = `${interactionLabel} (E)`;
     worldActors.updateProximity(playerMode === 'foot' ? pedestrian : null);
+    updateSeatMenu();
     const road = roadUnder(actor.x, actor.y);
     const street = crossing ? 'Паром · Волга' : closestStreet(actor.x, actor.y)?.name || road?.ref || closestPlace(actor.x, actor.y)?.name || 'Марий Эл';
     if (street !== lastStreet) {
@@ -2689,6 +2856,14 @@
     lastFrame = now;
     const destination = pendingDeparture;
     if (destination && detailAround(destination)) depart(destination);
+    if (passenger) {
+      const target = passenger.target;
+      const blend = 1 - Math.exp(-dt * 24);
+      passenger.x += (target.x - passenger.x) * blend;
+      passenger.y += (target.y - passenger.y) * blend;
+      const difference = target.angle - passenger.angle;
+      passenger.angle += Math.atan2(Math.sin(difference), Math.cos(difference)) * blend;
+    }
     const focus = activeActor();
     weather.update(now, focus.x, focus.y);
     const loading = !pendingDeparture && !detailAround(focus);
@@ -2704,8 +2879,10 @@
         traffic.update(dt, focus.altitude ? car : focus, weather.current, playerMode === 'car' ? carModels[selectedCar] : null);
         if (playerMode === 'transport') worldActors.update(dt);
         else if (playerMode === 'foot') updatePedestrian(dt);
-        else if (races.waitingForStart()) Object.assign(car, stoppedCar);
-        else updateCar(dt);
+        else if (playerMode === 'car') {
+          if (races.waitingForStart()) Object.assign(car, stoppedCar);
+          else updateCar(dt);
+        }
       }
     }
     paintScene(dt);
@@ -2731,6 +2908,12 @@
       return;
     }
     if (mapOpen) return;
+    if (event.code === 'KeyQ' && !event.repeat) {
+      event.preventDefault();
+      toggleSeatMenu();
+      return;
+    }
+    if (event.code === 'Escape' && !seatMenu.hidden) closeSeatMenu();
     if (event.code === 'KeyE' && !event.repeat) {
       event.preventDefault();
       toggleVehicleMode();
@@ -2853,6 +3036,7 @@
   });
   byId('resetButton').addEventListener('click', () => { resetToStart(); canvas.focus(); });
   byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
+  seatButton.addEventListener('click', toggleSeatMenu);
   byId('rescueButton').addEventListener('click', rescueToRoad);
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
   settingsButton.addEventListener('click', () => setSettings(true));

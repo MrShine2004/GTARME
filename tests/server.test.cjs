@@ -146,4 +146,54 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   assert.equal(afterDisconnect.vehicles.find((v) => v.id === shared.id).driver, null);
   assert.equal(afterDisconnect.vehicles.find((v) => v.id === shared.id).x, moving.x);
   assert(!afterDisconnect.players.some((p) => p.id === observer.id));
+
+  const pilot = { ...player(550), y: 520 };
+  const riderA = { ...player(552), y: 520, mode: 'foot' };
+  const riderB = { ...player(553), y: 520, mode: 'foot' };
+  const personal = (await snapshot(pilot)).vehicles.find((vehicle) => vehicle.owner === pilot.id);
+  const send = (actor, action, options = {}) => snapshot({ ...actor,
+    vehicleCommand: { id: randomUUID(), action, vehicleId: personal.id, ...options },
+  });
+  await Promise.all([snapshot(riderA), snapshot(riderB)]);
+  assert.equal((await send(riderA, 'claim')).vehicleAck.status, 'unavailable');
+  assert.equal((await send(pilot, 'access')).vehicleAck.status, 'updated');
+  assert.equal((await send(riderA, 'board', { seat: 1 })).vehicleAck.status, 'unavailable');
+  await send(pilot, 'access');
+  const results = await Promise.all([send(riderA, 'board', { seat: 1 }), send(riderB, 'board', { seat: 1 })]);
+  assert.deepEqual(results.map((result) => result.vehicleAck.status).sort(), ['boarded', 'unavailable']);
+  const front = results[0].vehicleAck.status === 'boarded' ? riderA : riderB;
+  const rear = front === riderA ? riderB : riderA;
+  assert.equal((await send(rear, 'board', { seat: 2 })).vehicleAck.status, 'boarded');
+  pilot.x += 14;
+  const drivingTogether = await snapshot(pilot);
+  assert.deepEqual(drivingTogether.vehicles.find((v) => v.id === personal.id).seats.slice(0, 3), [pilot.id, front.id, rear.id]);
+  for (const rider of [front, rear]) {
+    const observed = drivingTogether.players.find((p) => p.id === rider.id);
+    assert.equal(observed.mode, 'passenger');
+    assert.equal(observed.x, pilot.x);
+  }
+  const forged = await snapshot({ ...front, mode: 'car', x: 800, vehicleId: personal.id });
+  assert.equal(forged.players.find((v) => v.id === front.id).x, pilot.x);
+  assert.equal(forged.vehicles.find((v) => v.id === personal.id).driver, pilot.id);
+  await snapshot(pilot);
+  const transfer = await send(pilot, 'handoff', { seat: 1 });
+  assert.equal(transfer.vehicleAck.status, 'transferred');
+  assert.deepEqual(transfer.vehicles.find((v) => v.id === personal.id).seats.slice(0, 3), [front.id, pilot.id, rear.id]);
+  const stopped = { ...front, x: pilot.x, y: pilot.y, mode: 'car', vehicleId: personal.id };
+  await snapshot(stopped);
+  const exit = { x: pilot.x, y: pilot.y + 3.2, angle: 0 };
+  const exited = await send({ ...rear, mode: 'passenger', vehicleId: personal.id }, 'release', { exit });
+  assert.equal(exited.vehicleAck.status, 'released');
+  assert.equal(exited.players.find((v) => v.id === rear.id).y, exit.y);
+  assert.equal(exited.vehicles.find((v) => v.id === personal.id).seats[2], null);
+  const stillRiding = { ...pilot, mode: 'passenger', vehicleId: personal.id };
+  for (let i = 0; i < 3; i++) {
+    await delay(1750);
+    await snapshot(stillRiding);
+  }
+  const afterDriverTimeout = await snapshot(stillRiding);
+  const owned = afterDriverTimeout.vehicles.find((v) => v.id === personal.id);
+  assert.equal(owned.driver, null);
+  assert.equal(owned.seats[1], pilot.id);
+  assert.equal((await send(stillRiding, 'take-wheel')).vehicleAck.status, 'claimed');
 });

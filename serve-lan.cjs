@@ -10,6 +10,7 @@ const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
+const { isWater } = require('./world-geography.cjs');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const hosted = !hostArgument && Boolean(process.env.PORT);
@@ -33,7 +34,7 @@ const root = path.join(__dirname, 'dist');
 
 const players = new Map();
 const races = new RaceRooms();
-const fleet = new Fleet();
+const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
 const worldShots = new Map();
 const processedShots = new Map();
 const mime = new Map([
@@ -70,7 +71,7 @@ function prunePlayers(now) {
 
 function activePlayers(now) {
   prunePlayers(now);
-  return [...players].map(([id, { updated, respawnAt, sessionToken, ...player }]) => ({ id, ...player }));
+  return [...players].map(([id, { updated, respawnAt, sessionToken, ...player }]) => ({ id, ...fleet.present(id, player) }));
 }
 
 function acceptShots(data, now) {
@@ -176,7 +177,8 @@ const server = http.createServer((request, response) => {
           const color = typeof data.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : '#d98455';
           const model = carModels.has(data.model) ? data.model : 'vaz';
           const transport = transportTypes.has(data.transport) ? data.transport : null;
-          const mode = data.mode === 'foot' ? 'foot' : data.mode === 'transport' && transport ? 'transport' : 'car';
+          const mode = data.mode === 'foot' || data.mode === 'passenger' ? data.mode :
+            data.mode === 'transport' && transport ? 'transport' : 'car';
           const transportId = typeof data.transportId === 'string' && /^[a-z0-9:_-]{1,80}$/i.test(data.transportId) ? data.transportId : '';
           const altitude = Number.isFinite(data.altitude) ? Math.max(0, Math.min(data.altitude, 2_000)) : 0;
           const health = previous?.health === 0 && now >= previous.respawnAt ? 3 : previous?.health ?? 3;

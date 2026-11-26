@@ -21,6 +21,7 @@
   <script src="elevation-data.js" defer></script>
   <script src="advanced-data.js" defer></script>
   <script src="car-models.js" defer></script>
+  <script src="vehicle-seats.js" defer></script>
   <script src="art.js" defer></script>
   <script src="traffic.js" defer></script>
   <script src="weather.js" defer></script>
@@ -96,6 +97,8 @@
       <button id="vehicleToggle" class="tool-button panel" type="button" title="Выйти или сесть в машину (E)" aria-label="Выйти или сесть в машину">
         <span aria-hidden="true">⇥</span>
       </button>
+      <button id="seatButton" class="tool-button panel" type="button" title="Места и доступ (Q)" aria-label="Места и доступ"
+        aria-expanded="false" aria-controls="seatMenu" aria-keyshortcuts="Q" hidden>♟</button>
       <button id="rescueButton" class="tool-button panel" type="button" title="Воскреситься на ближайшей дороге (T)" aria-label="Воскреситься на ближайшей дороге" aria-keyshortcuts="T">
         <span class="rescue-icon" aria-hidden="true">↗</span>
       </button>
@@ -273,6 +276,7 @@
         </fieldset>
       </div>
     </dialog>
+    <aside id="seatMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Места в транспорте" hidden></aside>
   </main>
 </body>
 </html>

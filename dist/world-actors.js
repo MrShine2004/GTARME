@@ -638,7 +638,7 @@
 
     function setFleet(vehicles) {
       if (!Array.isArray(vehicles)) return;
-      fleet = new Map(vehicles.filter(({ type }) => types[type] && !isNpc(type)).map((v) => [v.id, {
+      fleet = new Map(vehicles.filter(({ type, owner }) => types[type] && !isNpc(type) && !owner).map((v) => [v.id, {
         ...v, shared: true, available: true, speed: 0, name: types[v.type].name,
         siteName: v.siteName || mappedById.get(v.siteId)?.siteName, controls: types[v.type].controls,
       }]));

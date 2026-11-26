@@ -53,6 +53,14 @@
   outline-offset: 2px;
 }
 
+.seat-menu {
+  z-index: 6;
+}
+
+#seatButton[hidden] {
+  display: none;
+}
+
 @media (pointer: coarse) {
   .world-actors-panel { bottom: clamp(155px, 25vh, 220px); }
 }

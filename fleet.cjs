@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { capacity, boardingRange, exitPositions } = require('./dist/vehicle-seats.js');
 const defaults = require('./fleet-sites.json');
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
   ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js')];
@@ -16,13 +17,15 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pose = ({ x, y, angle }) => ({ x, y, angle });
 
 class Fleet {
-  constructor({ sites = allSites, width = defaults.width, height = defaults.height, idleMs = 180000 } = {}) {
-    Object.assign(this, { sites, width, height, idleMs });
+  constructor({ sites = allSites, width = defaults.width, height = defaults.height, idleMs = 180000, exitClear = () => true } = {}) {
+    Object.assign(this, { sites, width, height, idleMs, exitClear });
     this.siteById = new Map(sites.map((site) => [site.id, site]));
     this.sitesByType = new Map(Object.keys(caps).map((type) => [type, sites.filter((site) => site.type === type)]));
     this.vehicles = new Map();
     this.byDriver = new Map();
+    this.byPassenger = new Map();
     this.personal = new Map();
+    this.personalById = new Map();
     this.replies = new Map();
     this.cooldown = new Map();
     this.nextRestock = 0;
@@ -36,7 +39,7 @@ class Fleet {
     const index = this.sites.indexOf(site);
     const vehicle = {
       id: randomUUID(), siteId: site.id, siteName: site.name, type: site.type, ...pose(site), altitude: 0,
-      driver: null, parkedAt: now, drivenAt: 0,
+      driver: null, passengers: {}, locked: false, speed: 0, parkedAt: now, drivenAt: 0,
     };
     if (site.type === 'car') Object.assign(vehicle, { model: carModels[index % carModels.length], color: colors[index % colors.length] });
     if (watercraft(site)) Object.assign(vehicle, { shoreX: site.shoreX, shoreY: site.shoreY });
@@ -44,26 +47,134 @@ class Fleet {
   }
 
   retire(vehicle, now) {
-    if (vehicle.driver) return;
+    if (vehicle.driver || Object.keys(vehicle.passengers).length) return;
     this.vehicles.delete(vehicle.id);
     this.cooldown.set(vehicle.siteId, now + 2500);
   }
 
   release(id, now, returnHome = false) {
-    const vehicle = this.byDriver.get(id);
+    const vehicle = this.drivenBy(id);
     if (!vehicle) return;
     this.byDriver.delete(id);
     vehicle.driver = null;
+    vehicle.speed = 0;
     vehicle.parkedAt = now;
-    if (returnHome || vehicle.altitude > 0.15) this.retire(vehicle, now);
+    if (!vehicle.owner && (returnHome || vehicle.altitude > 0.15)) this.retire(vehicle, now);
   }
 
   disconnect(id, now) {
-    const vehicle = this.byDriver.get(id);
+    this.leavePassenger(id);
+    const vehicle = this.drivenBy(id);
     const offshore = vehicle && watercraft(vehicle) && distance(vehicle, { x: vehicle.shoreX, y: vehicle.shoreY }) > 8;
     this.release(id, now, offshore);
-    this.personal.delete(id);
+    const personal = this.personal.get(id);
+    if (personal) personal.orphaned = true;
     this.replies.delete(id);
+  }
+
+  drivenBy(id) {
+    const personal = this.personal.get(id);
+    return this.byDriver.get(id) || (personal?.driver === id ? personal : null);
+  }
+
+  leavePassenger(id) {
+    const ride = this.byPassenger.get(id);
+    if (!ride) return;
+    delete ride.vehicle.passengers[ride.seat];
+    this.byPassenger.delete(id);
+  }
+
+  putPassenger(id, vehicle, seat) {
+    vehicle.passengers[seat] = id;
+    this.byPassenger.set(id, { vehicle, seat });
+  }
+
+  updatePose(vehicle, player, now) {
+    const elapsed = Math.max(0.025, (now - vehicle.drivenAt) / 1000);
+    const speed = vehicle.drivenAt ? distance(vehicle, player) / elapsed : 0;
+    Object.assign(vehicle, pose(player), { speed, drivenAt: now, altitude: airborne(vehicle.type) ? Math.min(180, player.altitude) : 0 });
+  }
+
+  present(id, player) {
+    const riding = this.byPassenger.get(id);
+    if (riding) {
+      const { vehicle, seat } = riding;
+      return { ...player, ...pose(vehicle), mode: 'passenger', vehicleId: vehicle.id, vehicleSpeed: vehicle.speed,
+        transport: vehicle.type, altitude: vehicle.altitude, seat, nitroActive: false };
+    }
+    const vehicle = this.drivenBy(id);
+    if (!vehicle) return player;
+    return { ...player, ...pose(vehicle), mode: vehicle.type === 'car' ? 'car' : 'transport',
+      model: vehicle.model || player.model, color: vehicle.color || player.color, vehicleId: vehicle.id,
+      transport: vehicle.type === 'car' ? null : vehicle.type, transportId: vehicle.type === 'car' ? '' : vehicle.id,
+      altitude: vehicle.altitude, seat: 0, nitroActive: vehicle.type === 'car' && player.nitroActive };
+  }
+
+  command(id, player, data, previous, now, lockReturn) {
+    const { action, vehicleId, seat, exit } = data.vehicleCommand;
+    const target = this.vehicles.get(vehicleId) || this.personalById.get(vehicleId);
+    const driving = this.drivenBy(id);
+    const riding = this.byPassenger.get(id);
+    if (!target || player.health <= 0) return 'unavailable';
+    if (action === 'access' && driving === target) {
+      target.locked = !target.locked;
+      return 'updated';
+    }
+    if (action === 'handoff' && driving === target && !lockReturn && target.speed <= 1 && target.altitude <= 0.15) {
+      const next = target.passengers[seat];
+      if (next && this.byPassenger.get(next)?.vehicle === target) {
+        this.leavePassenger(next);
+        this.release(id, now);
+        target.driver = next;
+        target.drivenAt = now;
+        this.byDriver.set(next, target);
+        this.putPassenger(id, target, seat);
+        return 'transferred';
+      }
+    }
+    if (riding?.vehicle === target) {
+      if (action === 'take-wheel' && !target.driver && (!target.owner || target.owner === id || target.orphaned) && !lockReturn) {
+        this.leavePassenger(id);
+        target.driver = id;
+        target.drivenAt = now;
+        if (target.owner !== id) this.byDriver.set(id, target);
+        return 'claimed';
+      }
+      if (action === 'board' && Number.isInteger(seat) && seat > 0 && seat < capacity(target) && !target.passengers[seat]) {
+        this.leavePassenger(id);
+        this.putPassenger(id, target, seat);
+        return 'boarded';
+      }
+      if (action === 'release' && target.speed <= 1.1 && target.altitude <= 0.15 && this.inWorld(exit) &&
+          exitPositions(target).some((point) => distance(point, exit) < 0.85) && this.exitClear(exit)) {
+        this.leavePassenger(id);
+        Object.assign(player, pose(exit), { mode: 'foot' });
+        return 'released';
+      }
+    }
+    const canBoard = !lockReturn && !driving && !riding && previous?.mode === 'foot' && player.mode === 'foot' &&
+      this.inWorld(player) && target.altitude <= 0.15 && target.speed <= 1.75 &&
+      distance(player, target) <= boardingRange(target);
+    if (canBoard && action === 'board' && !target.locked && Number.isInteger(seat) &&
+        seat > 0 && seat < capacity(target) && !target.passengers[seat]) {
+      this.putPassenger(id, target, seat);
+      return 'boarded';
+    }
+    if (canBoard && action === 'claim' && !target.driver && (!target.owner || target.owner === id)) {
+      target.driver = id;
+      target.drivenAt = now;
+      if (!target.owner || target.owner !== id) this.byDriver.set(id, target);
+      return 'claimed';
+    }
+    if (driving === target && action === 'release' && target.altitude <= 0.15) {
+      this.release(id, now);
+      return 'released';
+    }
+    if (driving === target && action === 'return' && !lockReturn && !Object.keys(target.passengers).length) {
+      this.release(id, now, target.altitude > 0.15 || watercraft(target));
+      return 'released';
+    }
+    return 'unavailable';
   }
 
   tick(players, now) {
@@ -71,8 +182,13 @@ class Fleet {
     this.nextRestock = now + 1000;
     const everyone = [...players.values()].filter((player) => this.inWorld(player));
     for (const [site, until] of this.cooldown) if (until <= now) this.cooldown.delete(site);
+    for (const [owner, vehicle] of this.personal) {
+      if (!vehicle.orphaned || vehicle.driver || Object.keys(vehicle.passengers).length) continue;
+      this.personal.delete(owner);
+      this.personalById.delete(vehicle.id);
+    }
     for (const vehicle of this.vehicles.values()) {
-      if (vehicle.driver || now - vehicle.parkedAt < this.idleMs) continue;
+      if (vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < this.idleMs) continue;
       const near = everyone.some((player) => distance(vehicle, player) <
         (airborne(vehicle.type) ? 16000 : localRanges[vehicle.type] || 8000));
       const displaced = distance(vehicle, this.siteById.get(vehicle.siteId)) > 35;
@@ -95,7 +211,7 @@ class Fleet {
     for (const { type, cap, range, region } of demand) {
       const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
       const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
-      const stock = live.filter((vehicle) => !vehicle.driver && nearby(vehicle) <= range).length;
+      const stock = live.filter((vehicle) => !vehicle.driver && !Object.keys(vehicle.passengers).length && nearby(vehicle) <= range).length;
       const target = Math.min(airborne(type) ? 2 : 4, 1 + Math.floor(region.length / (airborne(type) ? 5 : 2)));
       let deficit = Math.min(target - stock, cap - live.length, 72 - this.vehicles.size);
       if (deficit <= 0) continue;
@@ -115,81 +231,70 @@ class Fleet {
   }
 
   sync(id, player, data, previous, now, lockReturn) {
-    let old = this.byDriver.get(id);
-    if (old && data.vehicleId === old.id && player.health > 0 && this.inWorld(player) &&
-        (old.type === 'car' ? player.mode === 'car' : player.mode === 'transport')) {
-      Object.assign(old, pose(player), { altitude: airborne(old.type) ? Math.min(180, player.altitude) : 0 });
-      old.drivenAt = now;
-    } else if (old && !data.vehicleCommand && now - old.drivenAt > 6000) {
-      this.release(id, now);
-      old = null;
+    let personal = this.personal.get(id);
+    if (!personal) {
+      personal = { id: randomUUID(), owner: id, type: 'car', ...pose(player), driver: null, passengers: {},
+        locked: false, speed: 0, altitude: 0, drivenAt: 0, model: player.model, color: player.color };
+      this.personal.set(id, personal);
+      this.personalById.set(personal.id, personal);
     }
+    personal.orphaned = false;
+    const old = this.drivenBy(id);
+    const ride = this.byPassenger.get(id);
+    const ownCarPacket = !ride && !this.byDriver.has(id) && !data.vehicleId;
+    if (ownCarPacket && (!personal.driver || personal.driver === id)) {
+      if (!Object.keys(personal.passengers).length) {
+        Object.assign(personal, { model: player.model, color: player.color });
+      }
+      if (player.mode === 'car' && player.health > 0 && this.inWorld(player)) {
+        this.updatePose(personal, player, now);
+        personal.driver = id;
+      } else if (personal.driver === id && !data.vehicleCommand) this.release(id, now);
+      if (personal.driver !== id && !Object.keys(personal.passengers).length) {
+        const parked = { x: player.carX, y: player.carY, angle: player.carAngle };
+        if (this.inWorld(parked)) Object.assign(personal, parked);
+      }
+    } else if (old && data.vehicleId === old.id && player.health > 0 && this.inWorld(player) &&
+        (old.type === 'car' ? player.mode === 'car' : player.mode === 'transport')) {
+      this.updatePose(old, player, now);
+    } else if (old && !data.vehicleCommand && now - old.drivenAt > 6000) this.release(id, now);
+
     const command = data.vehicleCommand;
     if (command && typeof command.id === 'string' && command.id.length <= 64 && this.replies.get(id)?.id !== command.id) {
-      const target = this.vehicles.get(command.vehicleId);
-      let status = 'unavailable';
-      if (command.action === 'claim' && target && !target.driver && !old && previous?.mode === 'foot' &&
-          player.mode === 'foot' && player.health > 0 && this.inWorld(player) && distance(player, target) <=
-          (airborne(target.type) ? 10 : watercraft(target) ? 8 : 5.5)) {
-        target.driver = id;
-        target.drivenAt = now;
-        this.byDriver.set(id, target);
-        status = 'claimed';
-      } else if (old && old === target && command.action === 'release' && old.altitude <= 0.15) {
-        this.release(id, now);
-        status = 'released';
-      } else if (old && old === target && command.action === 'return' && !lockReturn) {
-        this.release(id, now, old.altitude > 0.15 || watercraft(old));
-        status = 'released';
-      }
+      const status = this.command(id, player, data, previous, now, lockReturn);
       this.replies.set(id, { id: command.id, status });
     }
-    if (player.health <= 0) this.release(id, now);
-    const driven = this.byDriver.get(id);
-    if (driven && data.vehicleId === driven.id) {
-      player.vehicleId = driven.id;
-      Object.assign(player, pose(driven));
-      player.mode = driven.type === 'car' ? 'car' : 'transport';
-      if (driven.type === 'car') {
-        player.model = driven.model;
-        player.color = driven.color;
-      } else {
-        player.transport = driven.type;
-        player.transportId = driven.id;
-        player.altitude = driven.altitude;
-        player.nitroActive = false;
-      }
-    } else if (player.mode === 'transport' || data.vehicleId) {
+    if (player.health <= 0) {
+      this.leavePassenger(id);
+      this.release(id, now);
+    }
+    if (!this.drivenBy(id) && !this.byPassenger.has(id) &&
+        (player.mode !== 'foot' || data.vehicleId || data.mode === 'passenger')) {
       player.mode = 'foot';
       player.transport = null;
       player.transportId = '';
       player.altitude = 0;
       player.nitroActive = false;
     }
-    let personal = this.personal.get(id);
-    if (!personal) {
-      personal = { id: randomUUID() };
-      this.personal.set(id, personal);
-    }
-    Object.assign(personal, {
-      x: player.carX, y: player.carY, angle: player.carAngle,
-      model: driven?.type === 'car' && previous ? previous.personalModel : player.model,
-      color: driven?.type === 'car' && previous ? previous.personalColor : player.color,
-      driver: player.mode === 'car' && !player.vehicleId ? id : null,
-    });
+    Object.assign(player, this.present(id, player));
+    player.carX = personal.x;
+    player.carY = personal.y;
+    player.carAngle = personal.angle;
     player.personalVehicleId = personal.id;
     player.personalModel = personal.model;
     player.personalColor = personal.color;
-    if (player.mode === 'car' && !player.vehicleId) player.vehicleId = personal.id;
   }
 
   snapshot(id, player) {
     const vehicles = [];
-    for (const { drivenAt, parkedAt, ...vehicle } of this.vehicles.values()) {
-      if (!player || vehicle.driver === id || distance(vehicle, player) < 24000) vehicles.push(vehicle);
+    for (const { drivenAt, parkedAt, orphaned, passengers, ...vehicle } of [...this.vehicles.values(), ...(id ? this.personal.values() : [])]) {
+      const seats = Array.from({ length: capacity(vehicle) }, (_, seat) => seat ? passengers[seat] || null : vehicle.driver);
+      if (!player || vehicle.owner === id || seats.includes(id) || distance(vehicle, player) < 24000) {
+        vehicles.push({ ...vehicle, seats });
+      }
     }
     const ack = this.replies.get(id);
-    return { vehicles, vehicleAck: ack ? { ...ack, vehicle: this.byDriver.get(id)?.id || null } : null };
+    return { vehicles, vehicleAck: ack ? { ...ack, vehicle: this.drivenBy(id)?.id || this.byPassenger.get(id)?.vehicle.id || null } : null };
   }
 }
 
