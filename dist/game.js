@@ -1550,6 +1550,7 @@
   const ferryDestinations = byId('ferryDestinations');
   const travelButton = byId('travelButton');
   const travelStatus = byId('travelStatus');
+  const transportSearch = byId('transportSearch');
   const mapZoomIn = byId('mapZoomIn');
   const mapZoomOut = byId('mapZoomOut');
   const mapFit = byId('mapFit');
@@ -1565,6 +1566,7 @@
   let queuedMapDraw = false;
   let mapDrag = null;
   let selectedSpawn = null;
+  let checkingTransport = false;
 
   function placePriority(place) {
     if (place.kind === 'city' || place.kind === 'town') return 0;
@@ -1790,6 +1792,7 @@
       } else if (googleType()) googleOverview.update(googleType(), imageryCamera);
     }
     const google = full && googleOverview.active;
+    if (full && checkingTransport) updateTransportStatus();
     const online = google || (full && mapSatellite.active);
     const metersPerPixel = metersPerUnit / (scale * ratio);
     const imageryView = { box, overview: full, detail: !full || metersPerPixel <= 50, metersPerPixel, network: full && !online };
@@ -2115,6 +2118,7 @@
       return;
     }
     if (teleportLocked()) return;
+    checkingTransport = false;
     if (place) choosePlace(place.place);
     selectedSpawn = valid ? travelPosition(clicked, [radius]) : null;
     spawnButton.disabled = !selectedSpawn;
@@ -2207,6 +2211,43 @@
       return;
     }
     depart(position);
+  }
+
+  function showTransportOnMap() {
+    if (races.isPicking()) return;
+    const actor = activeActor();
+    const match = worldActors.markTransport(transportSearch.value, actor);
+    checkingTransport = Boolean(match);
+    selectedSpawn = null;
+    spawnButton.disabled = true;
+    if (!match) {
+      spawnStatus.textContent = 'Точек для этого транспорта пока нет.';
+      redrawOverview();
+      return;
+    }
+    const { site } = match;
+    overviewView.zoom = Math.max(32, overviewView.zoom);
+    mapZoomOut.disabled = false;
+    mapZoomIn.disabled = overviewView.zoom >= 128;
+    panMap(site.x, site.y);
+    if (!teleportLocked()) selectedSpawn = travelPosition(site, [60, 150, 350]);
+    spawnButton.disabled = !selectedSpawn;
+    updateTransportStatus();
+  }
+
+  function updateTransportStatus() {
+    const marked = worldActors.markedTransport;
+    if (!marked) return;
+    const { site, available } = marked;
+    const actor = activeActor();
+    const span = distance(actor.x, actor.y, site.x, site.y);
+    const distanceLabel = span < 1000 ? `${Math.round(span)} м` : `${(span / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} км`;
+    let status = `${available ? 'Свободный транспорт' : 'Точка появления'} · ${site.siteName} · ${distanceLabel}`;
+    if (selectedSpawn) {
+      const walk = Math.round(distance(selectedSpawn.x, selectedSpawn.y, site.x, site.y));
+      status += `. От старта ${walk} м.`;
+    }
+    if (spawnStatus.textContent !== status) spawnStatus.textContent = status;
   }
 
   function setMap(nextOpen) {
@@ -2747,6 +2788,7 @@
     redrawOverview();
   });
   travelButton.addEventListener('click', travelToPlace);
+  byId('transportFind').addEventListener('click', showTransportOnMap);
   spawnButton.addEventListener('click', () => {
     if (selectedSpawn) depart(selectedSpawn);
   });

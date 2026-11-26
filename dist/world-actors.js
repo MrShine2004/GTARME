@@ -216,9 +216,18 @@
     }
 
     function nearestSite(type, origin) {
-      const available = fleet && [...fleet.values()].filter((site) => site.type === type && !site.driver);
-      return (available?.length ? available : sites).filter((site) => site.type === type && site.available)
+      const closest = (candidates) => candidates.filter((site) => site.type === type && site.available && !site.driver)
         .reduce((best, site) => !best || distance(site, origin) < distance(best, origin) ? site : best, null);
+      const vehicle = fleet ? closest([...fleet.values()]) : null;
+      if (vehicle) return { site: vehicle, available: true };
+      const site = closest(sites);
+      return site ? { site, available: !fleet } : null;
+    }
+
+    function markTransport(type, origin) {
+      const match = nearestSite(type, origin);
+      guideDestination = match?.site || null;
+      return match;
     }
 
     function addButton(text, handler) {
@@ -241,13 +250,14 @@
       dialogue.replaceChildren(name, line);
       const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['car', 'bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter'];
       for (const type of options) {
-        const destination = nearestSite(type, actor);
-        if (!destination) continue;
+        if (!nearestSite(type, actor)) continue;
         addButton(types[type].name, () => {
-          guideDestination = destination;
-          const km = (distance(actor, destination) / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
-          line.textContent = `${types[type].name} · ${destination.siteName} · ${km} км. Точка отмечена на карте.`;
-          onNotice(`На карте отмечено: ${destination.siteName}`);
+          const match = markTransport(type, actor);
+          if (!match) return;
+          const km = (distance(actor, match.site) / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+          const status = match.available ? 'Свободен' : 'Точка появления';
+          line.textContent = `${types[type].name} · ${match.site.siteName} · ${km} км. ${status}.`;
+          onNotice(`На карте отмечено: ${match.site.siteName}`);
         });
       }
       addButton('Закрыть', () => {
@@ -487,7 +497,14 @@
         ...v, shared: true, available: true, speed: 0, name: types[v.type].name,
         siteName: v.siteName || mappedById.get(v.siteId)?.siteName, controls: types[v.type].controls,
       }]));
-      if (guideDestination?.shared) guideDestination = fleet.get(guideDestination.id) || mappedById.get(guideDestination.siteId);
+      if (guideDestination?.shared) {
+        const current = fleet.get(guideDestination.id);
+        guideDestination = current && !current.driver ? current : mappedById.get(guideDestination.siteId) || null;
+      }
+      if (guideDestination && !guideDestination.shared) {
+        const stocked = [...fleet.values()].find((vehicle) => vehicle.siteId === guideDestination.id && !vehicle.driver);
+        if (stocked) guideDestination = stocked;
+      }
     }
 
     function mountShared(id) {
@@ -553,7 +570,10 @@
     }
 
     return {
-      get active() { return active; }, interact, exit, update, updateProximity, travel, recoverSkis,
+      get active() { return active; }, interact, exit, update, updateProximity, travel, recoverSkis, markTransport,
+      get markedTransport() {
+        return guideDestination ? { site: guideDestination, available: !fleet || Boolean(guideDestination.shared) } : null;
+      },
       draw, drawMap, setFleet, mountShared,
       drawRemote,
     };

@@ -73,3 +73,18 @@ test('skis glide faster on snow than on bare asphalt', () => {
   asphalt.step(140, 'up');
   assert(snow.skier.speed > asphalt.skier.speed * 2);
 });
+
+test('a tracked ski site follows server availability when stocked and occupied', () => {
+  const { actors } = skiSession();
+  actors.travel();
+  actors.setFleet([]);
+  const origin = { x: 49, y: 49 };
+  assert.equal(actors.markTransport('skis', origin).available, false);
+  const free = { id: 'network-skis', siteId: 'test-skis', type: 'skis', x: 50, y: 51, angle: 0, driver: null };
+  actors.setFleet([free]);
+  assert.equal(actors.markedTransport.site.id, free.id);
+  assert.equal(actors.markedTransport.available, true);
+  actors.setFleet([{ ...free, driver: 'friend' }]);
+  assert.equal(actors.markedTransport.site.id, 'test-skis');
+  assert.equal(actors.markedTransport.available, false);
+});

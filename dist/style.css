@@ -632,6 +632,7 @@ kbd {
 }
 
 .travel-controls { flex: 1 1 400px; min-width: 0; }
+.transport-row { margin-top: 6px; }
 
 .travel-row {
   display: grid;
@@ -664,7 +665,7 @@ kbd {
   content: "";
 }
 
-#destinationSelect {
+#destinationSelect, #transportSearch {
   appearance: none;
   width: 100%;
   min-height: 42px;
@@ -891,7 +892,7 @@ kbd {
   .map-dialog { height: min(calc(100dvh - var(--edge-top) - var(--edge-bottom)), calc(87vw + 160px)); }
   .travel-row { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 7px; }
   .travel-row label { grid-column: 1 / -1; font-size: .79rem; }
-  #destinationSelect { padding-left: 7px; font-size: .86rem; }
+  #destinationSelect, #transportSearch { padding-left: 7px; font-size: .86rem; }
   .action-button { padding-inline: 8px; font-size: .8rem; }
   .spawn-controls { flex-basis: 100%; justify-content: space-between; margin-left: 0; }
   #spawnStatus { font-size: .79rem; }
@@ -908,7 +909,7 @@ kbd {
 }
 
 @media (pointer: coarse) {
-  .map-view-tools button, #destinationSelect, .action-button { min-height: 44px; }
+  .map-view-tools button, #destinationSelect, #transportSearch, .action-button { min-height: 44px; }
   .map-zoom { min-width: 44px; }
   .game { --touch-size: clamp(44px, 9vw, 62px); --touch-gap: 5px; }
   .touch-controls {
