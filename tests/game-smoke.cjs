@@ -85,6 +85,8 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
     car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
+    survivalPace, updateSurvivalPace, receiveSurvival,
+    setSurvivalForControls(self) { survivalWorld = { self }; },
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
   }; })();`);
   vm.runInContext(code,sandbox,{filename:script});
@@ -308,4 +310,34 @@ const pedal=controls.find((el)=>el.id==='down');
 pedal.dispatch('pointerdown',{pointerId:1});run(32);pedal.dispatch('pointerup',{pointerId:1});
 assert(car.speed<0,'touch reverse works');
 assert(namedDraws>200);
+elements.survivalMenu.hidden = elements.survivalInventory.hidden = true;
+const survivor = { gait: 'walk' };
+game.setSurvivalForControls(survivor);
+assert.equal(game.survivalPace(), 'walk', 'walking is the default pace');
+down('KeyX');
+assert.equal(game.survivalPace(), 'slow', 'holding X requests a quiet step');
+up('KeyX');
+assert.equal(game.survivalPace(), 'walk', 'releasing X returns to a walk');
+down('ShiftLeft');
+assert.equal(game.survivalPace(), 'sprint', 'Shift requests sprinting');
+down('KeyC');
+assert.equal(game.survivalPace(), 'crouch', 'crouching takes priority over sprint');
+assert.equal(game.survivalPace(false), 'crouch', 'crouching is retained when a menu pauses movement');
+up('ShiftLeft');
+survivor.gait = 'crouch';
+game.updateSurvivalPace();
+assert.equal(elements.survivalPaceName.textContent, 'Крадётесь', 'the HUD reflects the server stance');
+down('KeyC');
+assert.equal(game.survivalPace(), 'walk', 'C also stands up');
+elements.touchSurvivalPace.dispatch('click');
+assert.equal(game.survivalPace(), 'slow', 'the touch control cycles to quiet walking');
+elements.touchSurvivalPace.dispatch('click');
+assert.equal(game.survivalPace(), 'crouch', 'the touch control cycles to crouching');
+survivor.vehicle = 'test-vehicle';
+game.updateSurvivalPace();
+assert(elements.touchSurvivalPace.hidden && !elements.touchBrake.hidden, 'seats restore the handbrake button');
+assert.equal(game.survivalPace(), 'walk', 'seats ignore the on-foot stance');
+game.receiveSurvival(null);
+game.setSurvivalForControls({ gait: 'walk' });
+assert.equal(game.survivalPace(), 'walk', 'leaving survival clears toggled crouch');
 console.log(`Game smoke OK: driving, controls, settings, map, ferry and touch (${Math.round(ready + firstFrames)} ms startup)`);

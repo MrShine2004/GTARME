@@ -1,0 +1,302 @@
+'use strict';
+
+const Fleet = require('./fleet.cjs');
+const { district } = require('./world-geography.cjs');
+const { models } = require('./dist/car-models.js');
+const physics = require('./dist/driving-physics.js');
+const { containsBuilding } = require('./dist/geography.js');
+const { boardingRange, capacity, exitPositions } = require('./dist/vehicle-seats.js');
+const parking = [...require('./dist/neighborhood-transport.js'), ...require('./dist/utility-transport.js')]
+  .filter(({ type }) => type === 'car' || type === 'van');
+
+const meters = district.metersPerUnit || 1;
+const neutral = { wet: 0, snow: 0, ice: 0 };
+const van = { massKg: 2020, lengthM: 5.4, widthM: 2.0, wheelbaseM: 3.2, trackM: 1.67, drive: 'rwd',
+  powerKw: 77, torqueNm: 230, topSpeedKph: 110, zeroTo100Seconds: 24, groundClearanceM: 0.18 };
+const localCars = {
+  kozmo: ['granta', 'vaz2107', 'logan', 'vaz', 'niva', 'duster', 'focus'],
+  yoshkar: ['rio', 'solaris', 'vesta', 'polo', 'logan', 'octavia', 'duster', 'focus'],
+  yelasy: ['niva', 'vaz2107', 'vaz2109', 'granta', 'logan', 'duster'],
+};
+const utilityCars = new Set(['niva', 'duster']);
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const modelOf = (vehicle) => vehicle.type === 'van' ? van : models[vehicle.model];
+const stopped = () => ({ speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0 });
+const geometry = (area, pose, model) => {
+  const cos = Math.cos(pose.angle), sin = Math.sin(pose.angle);
+  for (const along of [-0.47, 0, 0.47]) for (const cross of [-0.47, 0, 0.47]) {
+    const dx = along * model.lengthM / meters, dy = cross * model.widthM / meters;
+    const x = pose.x + cos * dx - sin * dy, y = pose.y + sin * dx + cos * dy;
+    if (area.dry(x, y)) continue;
+    const building = area.shapes.find(({ bounds: b, rings }) => x >= b.left && x <= b.right &&
+      y >= b.top && y <= b.bottom && containsBuilding(rings, x, y));
+    if (building) {
+      const normal = physics.polygonNormal(building.rings, x, y);
+      if (normal) return normal;
+    }
+    const { left, right, top, bottom } = area.box;
+    if (x <= left || x >= right) return { nx: x <= left ? 1 : -1, ny: 0, depth: Math.max(left - x, x - right, 0.02) };
+    if (y <= top || y >= bottom) return { nx: 0, ny: y <= top ? 1 : -1, depth: Math.max(top - y, y - bottom, 0.02) };
+    const longitudinal = -Math.sign(along) || 0;
+    const lateral = -Math.sign(cross) || 0;
+    const length = Math.hypot(longitudinal, lateral);
+    return { nx: length ? (longitudinal * cos - lateral * sin) / length : -cos,
+      ny: length ? (longitudinal * sin + lateral * cos) / length : -sin, depth: 0.2 };
+  }
+  return null;
+};
+
+function clearApproach(area, from, to) {
+  const range = distance(from, to);
+  if (range < 0.01) return true;
+  if (area.wall(from.x, from.y, Math.atan2(to.y - from.y, to.x - from.x), range) !== null) return false;
+  const samples = Math.ceil(range / 2);
+  for (let i = 1; i <= samples; i++) {
+    if (!area.dry(from.x + (to.x - from.x) * i / samples, from.y + (to.y - from.y) * i / samples)) return false;
+  }
+  return true;
+}
+
+function viableSite(area, site, model) {
+  if (geometry(area, site, model) || area.buildings.some(({ door }) => distance(door, site) < model.lengthM / meters + 1.2)) return false;
+  const cos = Math.cos(site.angle), sin = Math.sin(site.angle);
+  const manoeuvre = [-1, 1].some((sign) => [2, 4].every((m) =>
+    !geometry(area, { ...site, x: site.x + sign * cos * m, y: site.y + sign * sin * m }, model)));
+  return manoeuvre && exitPositions(site).some((point) => clearApproach(area, site, point));
+}
+
+function roadsideCandidates(area) {
+  const candidates = [];
+  for (const route of area.corridors) {
+    for (let i = 1; i < route.length - 1; i += 2) {
+      const point = route[i], next = route[i + 1];
+      const angle = Math.atan2(next.y - point.y, next.x - point.x);
+      for (const side of [-1, 1]) {
+        const off = side * (route.width / 2 + 1.55);
+        candidates.push({ x: point.x - Math.sin(angle) * off, y: point.y + Math.cos(angle) * off,
+          angle: side > 0 ? angle : angle + Math.PI, name: `${area.label} · у дороги`, context: 'roadside' });
+      }
+    }
+  }
+  return candidates;
+}
+
+function choose(random, values) {
+  return values[Math.floor(random() * values.length)];
+}
+
+function readySites(area, random) {
+  const roadside = roadsideCandidates(area);
+  const available = [...(localCars[area.id] || localCars.kozmo)];
+  const sites = [];
+  // Nearer cars are ordinary street traffic. More useful finds are spread across the district.
+  const spots = [
+    { type: 'car', min: 5, max: 70, preferred: 14 },
+    { type: 'car', min: 28, max: 140, preferred: 66 },
+    { type: 'car', min: 62, max: 190, preferred: 124 },
+    { type: 'van', min: 65, max: 256, preferred: 158 },
+    { type: 'car', min: 95, max: 290, preferred: 204, utility: true },
+    ...(area.id === 'yoshkar' ? [{ type: 'car', min: 110, max: 298, preferred: 244 }] : []),
+  ];
+  for (const [index, spot] of spots.entries()) {
+    const pool = available.filter((id) => spot.utility === true ? utilityCars.has(id) : !utilityCars.has(id));
+    const model = spot.type === 'car' ? choose(random, pool.length ? pool : available) : undefined;
+    const spec = spot.type === 'van' ? van : models[model];
+    const candidates = [...parking.filter((site) => site.type === spot.type), ...roadside].map((site) => {
+      const away = distance(site, area.origin);
+      const workshop = spot.type === 'van' && area.buildings.some((building) =>
+        building.name === 'Мастерская' && distance(site, building.door) < 24);
+      const score = Math.abs(spot.preferred - away) - (site.source ? 28 : 0) - (workshop ? 14 : 0);
+      return { site: { ...site, type: spot.type, model }, away, score };
+    }).filter(({ site, away }) => away >= spot.min && away <= spot.max && sites.every((other) => distance(site, other) >= 24));
+    candidates.sort((a, b) => a.score - b.score);
+    const candidate = candidates.find(({ site }) => viableSite(area, site, spec) &&
+      (index !== 0 || clearApproach(area, area.origin, site)));
+    if (!candidate) continue;
+    const { site } = candidate;
+    sites.push({ ...site, id: `survival:${area.id}:${index}`, findIndex: index });
+    if (model) available.splice(available.indexOf(model), 1);
+  }
+  return sites;
+}
+
+function createTransport(area, now, { random = Math.random } = {}) {
+  const sites = readySites(area, random);
+  const fleet = new Fleet({ sites, width: district.width, height: district.height, exitClear: (p) => area.dry(p.x, p.y) });
+  for (const site of sites) fleet.spawn(site, now);
+  const candidates = sites.filter(({ type, model, findIndex }) => findIndex >= 3 && (type === 'van' || utilityCars.has(model)));
+  const equipped = candidates.length && random() < 0.78 ? choose(random, candidates) : null;
+  const equipment = equipped ? random() : 1;
+  for (const vehicle of fleet.vehicles.values()) {
+    const site = fleet.siteById.get(vehicle.siteId);
+    const ramp = site === equipped && (equipment < 0.45 || equipment >= 0.84);
+    const cage = site === equipped && equipment >= 0.45;
+    Object.assign(vehicle, { model: site.model, context: site.context, ramp, cage,
+      condition: site.findIndex === 0 ? 82 + Math.round(random() * 12) : 55 + Math.round(random() * 38),
+      fuel: site.findIndex === 0 ? 40 + Math.round(random() * 17) : 17 + Math.round(random() * 37),
+      color: vehicle.color || '#a9c6c3', motion: stopped() });
+  }
+  return fleet;
+}
+
+function riding(fleet, id) {
+  return fleet.drivenBy(id) || fleet.byPassenger.get(id)?.vehicle;
+}
+
+function exitFor(area, fleet, vehicle) {
+  return exitPositions(vehicle).find((point) => clearApproach(area, vehicle, point) &&
+    [...fleet.vehicles.values()].every((other) => {
+      const model = modelOf(other);
+      return !physics.boxContact(point.x, point.y, other, model.lengthM / (2 * meters) + 0.5, model.widthM / (2 * meters) + 0.5);
+    }));
+}
+
+function interactVehicle(room, member, action, vehicleId, seat, now) {
+  const { area, fleet } = room;
+  const ride = riding(fleet, member.id);
+  if (member.inside || member.health <= 0) return '';
+  const nearest = [...fleet.vehicles.values()].filter((v) => distance(v, member) <= boardingRange(v) && clearApproach(area, member, v))
+    .sort((a, b) => distance(a, member) - distance(b, member))[0];
+  const target = vehicleId ? fleet.vehicles.get(vehicleId) : ride || nearest;
+  if (!target || distance(target, member) > boardingRange(target)) return '';
+  if (target !== ride && !clearApproach(area, member, target)) return '';
+  if (target.speed > 1.05 && action !== 'access') return 'Сначала остановите машину.';
+  if (action === 'repair' || action === 'refuel') {
+    if (target.driver && target.driver !== member.id) return 'Работы может выполнять только водитель или игрок у свободной машины.';
+    if (action === 'refuel') {
+      if (!member.fuel || target.fuel >= 92) return 'Нужна канистра и место в баке.';
+      member.fuel--;
+      target.fuel = Math.min(100, target.fuel + 28);
+      return 'Топливо добавлено.';
+    }
+    if (!member.gear?.hammer?.condition) return 'Нужен исправный молоток.';
+    if (!member.scrap) return 'Нужен металлолом.';
+    if (target.condition >= 99) return 'Машина исправна.';
+    member.scrap--;
+    member.gear.hammer.condition = Math.max(0, member.gear.hammer.condition - 4);
+    target.condition = Math.min(100, target.condition + 30);
+    return 'Машина отремонтирована.';
+  }
+  if (action === 'quick') {
+    if (ride) action = 'release';
+    else if (!target.driver) action = 'claim';
+    else {
+      action = 'board';
+      seat = Array.from({ length: capacity(target) - 1 }, (_, index) => index + 1)
+        .find((place) => !target.passengers[place]);
+    }
+  }
+  if (!['claim', 'board', 'release', 'access', 'take-wheel', 'handoff'].includes(action)) return '';
+  const exit = action === 'release' && exitFor(area, fleet, target);
+  if (action === 'release' && (!exit || ride !== target)) return 'Рядом нет безопасного места для выхода.';
+  const player = { ...member, mode: ride ? 'car' : 'foot' };
+  const result = fleet.command(member.id, player, { vehicleCommand: { action, vehicleId: target.id, exit, seat } }, player, now, false);
+  if (result === 'released') {
+    Object.assign(member, exit);
+    member.seatBrake = true;
+    if (!target.driver) target.motion = stopped();
+    return 'Вы вышли из транспорта.';
+  }
+  if (['claimed', 'transferred', 'boarded'].includes(result)) {
+    Object.assign(member, { x: target.x, y: target.y, angle: target.angle, inside: null, seatBrake: true });
+    const driver = result === 'transferred' && room.members.get(target.driver);
+    if (driver) driver.seatBrake = true;
+    return result === 'boarded' ? 'Вы сели пассажиром.' : result === 'transferred' ? 'Управление передано.' : 'Вы за рулём.';
+  }
+  if (result === 'updated') return target.locked ? 'Посадка закрыта.' : 'Посадка открыта.';
+  return 'Место недоступно.';
+}
+
+function surfaceAt(area, x, y) {
+  for (const route of area.corridors) {
+    const halfWidth = route.width / 2 + 0.5;
+    for (let n = 1; n < route.length; n++) {
+      const a = route[n - 1], b = route[n];
+      if (x < Math.min(a.x, b.x) - halfWidth || x > Math.max(a.x, b.x) + halfWidth ||
+          y < Math.min(a.y, b.y) - halfWidth || y > Math.max(a.y, b.y) + halfWidth) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const u = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx ** 2 + dy ** 2)));
+      if (Math.hypot(x - a.x - u * dx, y - a.y - u * dy) < halfWidth) return route.material;
+    }
+  }
+  return 'grass';
+}
+
+function runOver(room, vehicle, model, from, to, now) {
+  const speed = Math.hypot(to.speed, to.drift) * meters;
+  if (speed < 2.5 || distance(from, to) < 0.015) return;
+  const heading = Math.atan2(to.y - from.y, to.x - from.x);
+  for (const infected of room.zombies) {
+    if (infected.inside || infected.health <= 0 || infected.impactAt > now) continue;
+    const length = model.lengthM * 0.5 / meters + 0.43;
+    const width = model.widthM * 0.5 / meters + 0.33;
+    if (!physics.boxContact(infected.x, infected.y, to, length, width)) continue;
+    const approach = Math.atan2(infected.y - from.y, infected.x - from.x);
+    const strength = Math.max(0.23, Math.cos(approach - heading));
+    const frontal = Math.cos(approach - to.angle) > 0.55;
+    const bumper = vehicle.ramp && frontal;
+    const damage = speed * (model.massKg / 11500) * strength * (bumper ? 1.32 : 1);
+    if (damage < 0.12) continue;
+    infected.health = Math.max(0, infected.health - damage);
+    infected.impactAt = now + 650;
+    vehicle.condition = Math.max(0, vehicle.condition - damage * (bumper ? 0.75 : 2.2));
+    to.speed *= 1 - Math.min(0.22, damage / 18);
+  }
+}
+
+function tickTransport(room, conditions, now, dt) {
+  if (!dt) return;
+  const { area, fleet, members } = room;
+  const weather = conditions ? { ...neutral, ...conditions } : neutral;
+  for (const v of fleet.vehicles.values()) {
+    const driver = members.get(v.driver);
+    if (!driver) continue;
+    const base = modelOf(v);
+    const model = { ...base, massKg: base.massKg + (v.ramp ? 95 : 0) + (v.cage ? 64 : 0),
+      powerKw: base.powerKw * (0.58 + v.condition * 0.0042) };
+    const current = { ...v.motion, x: v.x, y: v.y, angle: v.angle };
+    const live = driver.health > 0 && now - driver.last <= 550;
+    const { x, y, brake } = live ? driver.move : { x: 0, y: 0, brake: true };
+    if (!x && !y) driver.seatBrake = false;
+    const throttle = v.fuel > 0 && v.condition > 0 && !brake && !driver.seatBrake ? -Math.sign(y) : 0;
+    const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0, turn: x * (v.ramp ? 0.87 : 1), metersPerUnit: meters };
+    const count = Math.ceil(dt / 0.02), step = dt / count;
+    let pose = current;
+    let collision;
+    const contact = (p) => {
+      const obstacle = geometry(area, p, model);
+      if (obstacle) {
+        collision ||= obstacle;
+        return obstacle;
+      }
+      for (const other of fleet.vehicles.values()) {
+        if (other === v) continue;
+        const overlap = physics.vehicleContact(p, model, other, modelOf(other), meters);
+        if (overlap) {
+          collision ||= overlap;
+          return overlap;
+        }
+      }
+      return null;
+    };
+    for (let i = 0; i < count; i++) {
+      const next = physics.step(pose, model, step, (a, b) => surfaceAt(area, a, b), weather, input);
+      collision = null;
+      const result = physics.resolveMotion(pose, next, model, step, meters, contact);
+      if (result.impact > 2) {
+        const frontal = collision && next.speed > 0 && Math.cos(pose.angle) * collision.nx + Math.sin(pose.angle) * collision.ny < -0.55;
+        v.condition = Math.max(0, v.condition - (result.impact - 2) * (v.ramp && frontal ? 0.6 : 1));
+      }
+      runOver(room, v, model, pose, result.pose, now);
+      pose = { ...result.pose, steering: pose.steering };
+    }
+    if (throttle) v.fuel = Math.max(0, v.fuel - dt * (0.026 + Math.abs(pose.speed) * 0.004) * model.massKg / 1200);
+    Object.assign(v, { x: pose.x, y: pose.y, angle: pose.angle, speed: Math.hypot(pose.speed, pose.drift), motion: pose });
+    for (const id of [v.driver, ...Object.values(v.passengers)]) {
+      const actor = members.get(id);
+      if (actor) Object.assign(actor, { x: v.x, y: v.y, angle: v.angle, inside: null });
+    }
+  }
+}
+
+module.exports = { createTransport, interactVehicle, riding, tickTransport, exitFor, stopped };

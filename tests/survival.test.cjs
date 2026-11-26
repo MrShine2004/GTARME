@@ -240,3 +240,48 @@ test('cleared residents stay cleared, while outside groups use only verified roa
   assert(Math.hypot(lead.x - start.x, lead.y - start.y) > 2);
   assert.equal(service.sync('b', {}, now, true).population.residents, 0);
 });
+
+test('survival drivers and passengers share only their own room fleet and server motion', () => {
+  const service = new Survival();
+  let now = Date.UTC(2026, 5, 20, 10);
+  let serial = 0;
+  const run = (id, action, options = {}, move = {}) => service.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options }, survivalMove: move,
+  }, now, true);
+  const initial = run('driver', 'create');
+  run('passenger', 'join', { code: initial.code });
+  run('contender', 'join', { code: initial.code });
+  run('other-room', 'create');
+  const room = service.membership.get('driver');
+  room.zombies = [];
+  const car = [...room.fleet.vehicles.values()].find(({ type }) => type === 'car');
+  assert(car);
+  assert(!service.membership.get('other-room').fleet.vehicles.has(car.id));
+  for (const id of ['driver', 'passenger', 'contender']) {
+    Object.assign(room.members.get(id), { x: car.x, y: car.y, inside: null });
+  }
+  const sendRide = (id, item, seat) => run(id, 'ride', { item, seat, vehicleId: car.id });
+  assert.equal(sendRide('driver', 'claim', 0).self.seat, 0);
+  assert.equal(sendRide('passenger', 'board', 1).self.seat, 1);
+  assert.equal(sendRide('contender', 'board', 1).self.seat, undefined);
+  assert.equal(sendRide('contender', 'claim', 0).self.vehicle, undefined);
+  const start = { x: car.x, y: car.y };
+  const fuel = car.fuel;
+  for (let tick = 0; tick < 28; tick++) {
+    now += 80;
+    service.sync('driver', { survivalMove: { y: tick ? -1 : 0 } }, now, true);
+    service.sync('passenger', { x: start.x - 500, y: start.y - 500, survivalMove: { y: 1, x: 1 } }, now, true);
+    service.tick(now);
+  }
+  assert(Math.hypot(car.x - start.x, car.y - start.y) > 0.6);
+  assert(car.fuel < fuel);
+  const view = service.sync('passenger', {}, now, true);
+  assert.deepEqual([view.self.x, view.self.y], [car.x, car.y]);
+  assert.equal(view.vehicles.find(({ id }) => id === car.id).driver, 'driver');
+  assert.equal(sendRide('passenger', 'release', 1).self.vehicle, car.id, 'cannot exit a moving car');
+  service.leave('driver');
+  assert.equal(car.driver, null);
+  assert.equal(sendRide('passenger', 'take-wheel', 0).self.seat, 0);
+  service.leave('passenger');
+  assert(!car.driver && !Object.keys(car.passengers).length);
+});

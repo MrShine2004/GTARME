@@ -9,8 +9,49 @@ const coordinates = (area, actor) => {
   return building ? toWorld(building, actor.x, actor.y) : actor;
 };
 
+function drySegment(area, from, to) {
+  const length = distance(from, to);
+  if (area.wall(from.x, from.y, Math.atan2(to.y - from.y, to.x - from.x), length) !== null) return false;
+  const steps = Math.max(1, Math.ceil(length / 2.5));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (!area.dry(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)) return false;
+  }
+  return true;
+}
+
+function detour(area, route) {
+  for (let start = 3; start + 9 < route.length; start += 6) {
+    const end = Math.min(route.length - 3, start + 10);
+    const a = route[start], b = route[end];
+    const span = distance(a, b);
+    if (span < 28) continue;
+    const nx = (a.y - b.y) / span, ny = (b.x - a.x) / span;
+    for (const offset of [27, -27, 16, -16]) {
+      const first = { x: a.x + (b.x - a.x) * 0.2 + nx * offset, y: a.y + (b.y - a.y) * 0.2 + ny * offset };
+      const second = { x: a.x + (b.x - a.x) * 0.72 + nx * offset, y: a.y + (b.y - a.y) * 0.72 + ny * offset };
+      if (!drySegment(area, a, first) || !drySegment(area, first, second) || !drySegment(area, second, b)) continue;
+      return [...route.slice(0, start + 1), first, second, ...route.slice(end)];
+    }
+  }
+  return null;
+}
+
+const migrationRoutes = new WeakMap();
+function hordeRoutes(area) {
+  let routes = migrationRoutes.get(area);
+  if (!routes) {
+    const roads = area.corridors.filter((route) => route.length >= 16 &&
+      route.every((point, i) => !i || drySegment(area, route[i - 1], point)));
+    routes = { roads, crossCountry: roads.map((route) => detour(area, route)).filter(Boolean) };
+    migrationRoutes.set(area, routes);
+  }
+  return routes;
+}
+
 function seedPopulation(room) {
   const { area, level } = room;
+  hordeRoutes(area);
   const count = Math.ceil((4 + area.population ** 0.28 * 2) * difficulty[level].density);
   const rooms = area.buildings.filter(({ door }) => distance(area.origin, door) > 33);
   const roads = area.corridors.flatMap((route) => route.filter((_, i) => i % 4 === 0));
@@ -35,7 +76,7 @@ function seedPopulation(room) {
     const position = coordinates(area, point);
     if (used.some((other) => distance(position, other) < 3.5)) continue;
     used.push(position);
-    room.zombies.push({ ...point, id: ++room.serial, angle: (room.serial * 2.4) % (Math.PI * 2),
+    room.zombies.push({ ...point, home: point, id: ++room.serial, angle: (room.serial * 2.4) % (Math.PI * 2),
       health: room.serial % 3 ? 1 : 2, attack: 0, resident: true });
     if (used.length >= count) break;
   }
@@ -50,10 +91,13 @@ function migrations(room, living, now) {
     if (now < room[time]) continue;
     room[time] = now + 16000;
     if (room.zombies.some((z) => z.migration === kind)) continue;
-    const routes = area.corridors.filter((route) => route.length >= (kind === 'horde' ? 16 : 9))
-      .filter((route) => positions.every((point) => distance(point, route[0]) > 88));
-    const route = routes[(room.seed + room.serial) % routes.length];
-    if (!route) continue;
+    const away = (at) => positions.every((point) => distance(point, at) > 88);
+    const { roads, crossCountry } = kind === 'horde' ? hordeRoutes(area) : { roads: area.corridors, crossCountry: [] };
+    const offRoad = crossCountry.filter((route) => away(route[0]));
+    const eligible = offRoad.length && (room.migrationIndex || 0) % 3 !== 2 ? offRoad :
+      roads.filter((route) => away(route[0]));
+    if (!eligible.length) continue;
+    const route = eligible[(room.seed + room.serial) % eligible.length];
     const intensity = difficulty[level].alert;
     const count = kind === 'horde' ? Math.round(5 * intensity) : 1;
     for (let i = 0; i < count; i++) {
@@ -63,12 +107,20 @@ function migrations(room, living, now) {
       const across = (i % 3 - 1) * 1.7;
       const x = start.x - Math.sin(heading) * across;
       const y = start.y + Math.cos(heading) * across;
-      if (!area.dry(x, y)) continue;
-      room.zombies.push({ id: ++room.serial, x, y, angle: heading, inside: null, health: kind === 'horde' ? 2 : 1,
-        attack: 0, migration: kind, route, waypoint: index + 1, expires: now + 480000 });
+      let site = { x, y };
+      if (kind === 'wanderer') {
+        const clearings = [-11, 11, -7, 7].map((offset) => ({
+          x: start.x - Math.sin(heading) * offset, y: start.y + Math.cos(heading) * offset,
+        }));
+        site = clearings.find((p) => away(p) && drySegment(area, start, p)) || site;
+      }
+      if (!area.dry(site.x, site.y) || !away(site)) continue;
+      room.zombies.push({ ...site, home: site, id: ++room.serial, angle: heading, inside: null, health: kind === 'horde' ? 2 : 1,
+        attack: 0, migration: kind, ...(kind === 'horde' ? { route, waypoint: index + 1 } : {}), expires: now + 480000 });
     }
+    if (kind === 'horde') room.migrationIndex = (room.migrationIndex || 0) + 1;
     room[time] = now + (kind === 'horde' ? 345000 : 165000) / intensity;
   }
 }
 
-module.exports = { seedPopulation, migrations, coordinates };
+module.exports = { seedPopulation, migrations, coordinates, drySegment };

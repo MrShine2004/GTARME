@@ -224,5 +224,7 @@
       accel: impact > 4 ? 0 : next.accel, yawRate: next.yawRate * (impact > 4 ? 0.4 : 0.8) }, impact };
   }
 
-  window.DrivePhysics = { step, resolveMotion, boxContact, polygonNormal, vehicleContact };
+  const api = { step, resolveMotion, boxContact, polygonNormal, vehicleContact };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else window.DrivePhysics = api;
 })();

@@ -22,6 +22,7 @@
         angle: actor.angle + (localAngle ? window.RoomGeometry.rotation(room) : 0) };
     };
     for (const actor of world.team) {
+      if (actor.vehicle) continue;
       if (actor.health > 0) paintPedestrian(project(actor), actor.id === world.self.id ? '#52add1' : '#b4cf78');
       else marker(ctx, project(actor), 'Нужна помощь', '#ffd092');
     }
@@ -44,7 +45,7 @@
     }
   }
 
-  function exterior(ctx, world, paintPedestrian) {
+  function exterior(ctx, world, paintPedestrian, paintVehicle) {
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
     const { left, right, top, bottom } = world.bounds;
@@ -58,7 +59,28 @@
       const point = building ? window.RoomGeometry.toWorld(building, item.x, item.y) : item;
       marker(ctx, point, `${window.SurvivalItems[item.item].label} ×${item.count}`, '#f3cc88');
     }
+    for (const vehicle of world.vehicles) paintVehicle(vehicle);
     actors(ctx, world, paintPedestrian);
+  }
+
+  function paintModifications(ctx, pose) {
+    if (!pose.ramp && !pose.cage) return;
+    const model = window.DriveCars.models[pose.model];
+    const length = (model?.lengthM || 5.4) / 2;
+    const width = (model?.widthM || 2) / 2;
+    ctx.save();
+    ctx.translate(pose.x, pose.y);
+    ctx.rotate(pose.angle);
+    ctx.fillStyle = '#6a7c7d';
+    if (pose.ramp) ctx.fillRect(length - 0.14, -width, 0.27, width * 2);
+    if (pose.cage) {
+      for (const side of [-1, 1]) {
+        const y = side * width * 0.75;
+        ctx.fillRect(-0.23, y - 0.04, 1.04, 0.08);
+        for (let x = -0.15; x < 0.8; x += 0.24) ctx.fillRect(x, y - 0.19, 0.08, 0.38);
+      }
+    }
+    ctx.restore();
   }
 
   function interior(ctx, world, building) {
@@ -98,5 +120,5 @@
     ctx.restore();
   }
 
-  window.SurvivalView = { exterior };
+  window.SurvivalView = { exterior, paintModifications };
 })();

@@ -84,6 +84,12 @@
 
 #inventoryButton { width: 100%; margin-top: 0.25rem; }
 #inventoryButton[hidden] { display: none; }
+.survival-pace {
+  padding: 0.35rem 0.2rem 0;
+  color: var(--ink);
+  font-size: .77rem;
+}
+#touchSurvivalPace[hidden], #touchBrake[hidden] { display: none; }
 #survivalInventory { width: min(20rem, calc(100vw - 2rem)); max-height: 55vh; overflow: auto; }
 #survivalInventory dl { margin: 0 0 0.5rem; }
 #survivalInventory dl div { display: flex; justify-content: space-between; gap: 1.25rem; padding-block: 0.18rem; }
@@ -101,4 +107,5 @@
 
 @media (pointer: coarse) {
   .world-actors-panel { bottom: clamp(155px, 25vh, 220px); }
+  .survival-pace-keys { display: none; }
 }

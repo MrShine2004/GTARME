@@ -14,4 +14,6 @@
   jacket: { label: 'Зимняя куртка', kg: 1.1, use: 'Надеть' },
   hammer: { label: 'Молоток', kg: 0.75, use: 'Экипировать', weapon: { range: 1.65, delay: 610, damage: 1.15, wear: 3, spread: 0.28, noise: 5 } },
   knife: { label: 'Кухонный нож', kg: 0.24, use: 'Экипировать', weapon: { range: 1.12, delay: 370, damage: 0.75, wear: 6, spread: 0.35, noise: 3 } },
+  scrap: { label: 'Металлолом', kg: 0.65 },
+  fuel: { label: 'Канистра топлива', kg: 2.1 },
 }));

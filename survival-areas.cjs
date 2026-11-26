@@ -5,6 +5,7 @@ const { buildingsIn } = require('./building-geometry.cjs');
 const geo = require('./dist/geography.js');
 const { toWorld } = require('./dist/room-geometry.js');
 const { locations } = require('./dist/survival-scenarios.js');
+const { pavement } = require('./dist/traffic.js');
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 // OpenStreetMap place nodes from outputs/region-mari-el.pbf, snapshot 2026-11-18.
@@ -14,7 +15,7 @@ const grid = geo.world(district);
 const templates = [
   { name: 'Укрытие', width: 10, height: 8, stores: [{ x: 2, y: 2, label: 'Шкаф', ammo: 17, kits: 1, jacket: 1 }, { x: 7, y: 2, label: 'Кухонный шкаф', boards: 2, food: 2, water: 1, knife: 1 }] },
   { name: 'Охотничий склад', width: 12, height: 9, stores: [{ x: 2, y: 2, label: 'Оружейный ящик', ammo: 26, shells: 6, shotgun: 1 }, { x: 9, y: 3, label: 'Аптечка и припасы', kits: 3, food: 2, water: 2 }] },
-  { name: 'Мастерская', width: 11, height: 8, stores: [{ x: 2, y: 3, label: 'Верстак', ammo: 24, boards: 3, hammer: 1 }, { x: 8, y: 2, label: 'Ящик', ammo: 16, kits: 1 }] },
+  { name: 'Мастерская', width: 11, height: 8, stores: [{ x: 2, y: 3, label: 'Верстак', hammer: 1, scrap: 3, boards: 2 }, { x: 8, y: 2, label: 'Стеллаж', fuel: 1, scrap: 2 }] },
 ];
 
 function createArea(location, place) {
@@ -87,7 +88,11 @@ function corridors(box, dry) {
     if (road.kind.endsWith('_link') || road.kind === 'motorway') continue;
     let route = [];
     function finish() {
-      if (route.length >= 9) routes.push(route);
+      if (route.length >= 9) {
+        route.material = pavement(road);
+        route.width = road.width || 4;
+        routes.push(route);
+      }
       route = [];
     }
     for (let i = 1; i < road.points.length; i++) {

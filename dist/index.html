@@ -81,6 +81,7 @@
       <button id="raceButton" class="tool-button panel" type="button" title="Гонки с игроками">Гонки</button>
       <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
       <button id="inventoryButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalInventory" aria-keyshortcuts="I" hidden>Инвентарь</button>
+      <span id="survivalPace" class="survival-pace" hidden><span id="survivalPaceName"></span><span class="survival-pace-keys"> · Shift бег · X тише · C присесть</span></span>
       <div class="navigation-footer">
         <time id="worldTime" title="Местное время Марий Эл"></time>
         <a id="weatherStatus" class="map-attribution" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" title="Погода от Open-Meteo">Погода: загрузка</a>
@@ -146,7 +147,8 @@
         <button type="button" class="touch-button panel" data-action="left" aria-label="Влево">◀</button>
         <button type="button" class="touch-button panel" data-action="right" aria-label="Вправо">▶</button>
       </div>
-      <button type="button" class="touch-button touch-brake panel" data-action="brake" aria-label="Ручник">Ручник</button>
+      <button id="touchBrake" type="button" class="touch-button touch-brake panel" data-action="brake" aria-label="Ручник">Ручник</button>
+      <button id="touchSurvivalPace" type="button" class="touch-button touch-brake panel" hidden></button>
       <div class="touch-group touch-pedals">
         <button type="button" class="touch-button touch-reverse panel" data-action="down" aria-label="Назад">▼</button>
         <button type="button" class="touch-button touch-gas panel" data-action="up" aria-label="Газ">▲</button>
