@@ -85,6 +85,34 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
     assert.equal((await sync(second)).find(({ id }) => id === first.id)?.nitroActive, false);
   }
 
+  for (const type of ['scooter', 'motorcycle']) {
+    const mapped = require('../dist/neighborhood-transport.js').find((site) => site.type === type);
+    const pose = { mode: 'foot', x: mapped.x + 3, y: mapped.y, angle: mapped.angle };
+    const rider = { ...first, ...pose };
+    const witness = { ...second, ...pose };
+    await snapshot(rider);
+    let shared;
+    for (let retry = 0; retry < 10 && !shared; retry++) {
+      shared = (await snapshot(witness)).vehicles.find((v) => v.siteId === mapped.id);
+      if (!shared) await delay(220);
+    }
+    assert(shared, type);
+    const command = (action) => ({ action, id: randomUUID(), vehicleId: shared.id });
+    const claim = (player) => snapshot({ ...player, vehicleCommand: command('claim') });
+    const responses = await Promise.all([claim(rider), claim(witness)]);
+    assert.deepEqual(responses.map((s) => s.vehicleAck.status).sort(), ['claimed', 'unavailable']);
+    const driver = responses[0].vehicleAck.status === 'claimed' ? rider : witness;
+    const observer = driver === rider ? witness : rider;
+    const moving = { ...driver, x: mapped.x + 15, mode: 'transport', transport: type, vehicleId: shared.id };
+    await snapshot(moving);
+    const view = await snapshot(observer);
+    assert.equal(view.players.find((v) => v.id === driver.id).transport, type);
+    assert.equal(view.vehicles.find((v) => v.id === shared.id).x, moving.x);
+    const released = await snapshot({ ...driver, vehicleCommand: command('release') });
+    assert.equal(released.vehicleAck.status, 'released');
+    assert.equal((await snapshot(observer)).vehicles.find((v) => v.id === shared.id).driver, null);
+  }
+
   const site = sites.find(({ type }) => type === 'bicycle');
   const onFoot = { mode: 'foot', x: site.x + 4, y: site.y, angle: 0 };
   Object.assign(first, onFoot);

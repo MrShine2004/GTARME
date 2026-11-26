@@ -48,7 +48,7 @@ const carModels = new Set([
   'granta', 'priora', 'vesta', 'vaz2109', 'vaz2110', 'camry', 'octavia', 'duster', 'nexia', 'sandero',
   'sport', 'suv', 'taxi',
 ]);
-const transportTypes = new Set(['bicycle', 'mountainbike', 'plane', 'helicopter', 'skis', 'jetski']);
+const transportTypes = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'plane', 'helicopter', 'skis', 'jetski']);
 
 function ipv4Bits(address) {
   return address.split('.').reduce((bits, octet) => (bits << 8) | Number(octet), 0);

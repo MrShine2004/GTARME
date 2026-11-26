@@ -2,19 +2,20 @@
 
 const { randomUUID } = require('node:crypto');
 const defaults = require('./fleet-sites.json');
-const allSites = [...defaults.sites, ...require('./dist/water-transport.js')];
-const caps = { car: 24, bicycle: 16, mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
+const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js')];
+const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
+const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pose = ({ x, y, angle }) => ({ x, y, angle });
-const cellSize = 8000;
 
 class Fleet {
   constructor({ sites = allSites, width = defaults.width, height = defaults.height, idleMs = 180000 } = {}) {
     Object.assign(this, { sites, width, height, idleMs });
     this.siteById = new Map(sites.map((site) => [site.id, site]));
+    this.sitesByType = new Map(Object.keys(caps).map((type) => [type, sites.filter((site) => site.type === type)]));
     this.vehicles = new Map();
     this.byDriver = new Map();
     this.personal = new Map();
@@ -62,43 +63,46 @@ class Fleet {
   tick(players, now) {
     if (now < this.nextRestock) return;
     this.nextRestock = now + 1000;
-    const regions = new Map();
-    for (const player of players.values()) {
-      if (!this.inWorld(player)) continue;
-      const key = `${Math.floor(player.x / cellSize)}:${Math.floor(player.y / cellSize)}`;
-      if (!regions.has(key)) regions.set(key, []);
-      regions.get(key).push(player);
-    }
-    const everyone = [...regions.values()].flat();
+    const everyone = [...players.values()].filter((player) => this.inWorld(player));
+    for (const [site, until] of this.cooldown) if (until <= now) this.cooldown.delete(site);
     for (const vehicle of this.vehicles.values()) {
       if (vehicle.driver || now - vehicle.parkedAt < this.idleMs) continue;
-      const near = everyone.some((player) => distance(vehicle, player) < (airborne(vehicle.type) ? 16000 : 8000));
+      const near = everyone.some((player) => distance(vehicle, player) <
+        (airborne(vehicle.type) ? 16000 : localRanges[vehicle.type] || 8000));
       const displaced = distance(vehicle, this.siteById.get(vehicle.siteId)) > 35;
       if (!near || displaced) this.retire(vehicle, now);
     }
+    const demand = [];
+    for (const [type, cap] of Object.entries(caps)) {
+      const range = localRanges[type] || (airborne(type) ? 22000 : 8000);
+      const cellSize = localRanges[type] || 8000;
+      const regions = new Map();
+      for (const player of everyone) {
+        const key = `${Math.floor(player.x / cellSize)}:${Math.floor(player.y / cellSize)}`;
+        if (!regions.has(key)) regions.set(key, []);
+        regions.get(key).push(player);
+      }
+      for (const region of regions.values()) demand.push({ type, cap, range, region });
+    }
     // Give small groups a chance to get a vehicle before stocking larger groups.
-    const ordered = [...regions.values()].sort((a, b) => a.length - b.length);
-    for (const region of ordered) {
-      for (const [type, cap] of Object.entries(caps)) {
-        const range = airborne(type) ? 22000 : 8000;
-        const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
-        const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
-        const stock = live.filter((vehicle) => !vehicle.driver && nearby(vehicle) <= range).length;
-        const target = Math.min(airborne(type) ? 2 : 4, 1 + Math.floor(region.length / (airborne(type) ? 5 : 2)));
-        let deficit = Math.min(target - stock, cap - live.length, 72 - this.vehicles.size);
-        if (deficit <= 0) continue;
-        const used = new Set(live.map(({ siteId }) => siteId));
-        // A vehicle driven away can be replenished once the site itself is clear.
-        const candidates = this.sites.filter((site) => site.type === type && (this.cooldown.get(site.id) || 0) <= now)
-          .map((site) => ({ site, distance: nearby(site) })).filter((entry) => entry.distance <= range)
-          .sort((a, b) => a.distance - b.distance);
-        for (const { site } of candidates) {
-          if (![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < (airborne(type) ? 75 : 10)) &&
-              !everyone.some((player) => distance(player, site) < 2) &&
-              (!used.has(site.id) || live.filter((vehicle) => vehicle.siteId === site.id).length < 2)) {
-            this.spawn(site, now);
-            if (!--deficit) break;
-          }
+    demand.sort((a, b) => a.region.length - b.region.length);
+    for (const { type, cap, range, region } of demand) {
+      const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
+      const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
+      const stock = live.filter((vehicle) => !vehicle.driver && nearby(vehicle) <= range).length;
+      const target = Math.min(airborne(type) ? 2 : 4, 1 + Math.floor(region.length / (airborne(type) ? 5 : 2)));
+      let deficit = Math.min(target - stock, cap - live.length, 72 - this.vehicles.size);
+      if (deficit <= 0) continue;
+      // A vehicle driven away can be replenished once the site itself is clear.
+      const candidates = this.sitesByType.get(type).filter((site) => !this.cooldown.has(site.id))
+        .map((site) => ({ site, distance: nearby(site) })).filter((entry) => entry.distance <= range)
+        .sort((a, b) => a.distance - b.distance);
+      for (const { site } of candidates) {
+        if (![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < (airborne(type) ? 75 : 10)) &&
+            !everyone.some((player) => distance(player, site) < 2) &&
+            live.filter((vehicle) => vehicle.siteId === site.id).length < 2) {
+          this.spawn(site, now);
+          if (!--deficit) break;
         }
       }
     }

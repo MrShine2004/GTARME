@@ -5,6 +5,10 @@
     car: { name: 'Общий автомобиль', icon: 'А', color: '#f2bd78' },
     bicycle: { name: 'Велосипед', icon: 'В', color: '#94dc88', speed: 10, accel: 3.4, turn: 2.55, controls: 'W газ · S тормоз · A/D руль' },
     mountainbike: { name: 'Горный велосипед', icon: 'МТ', color: '#8bdcbe', speed: 9.2, accel: 3.2, turn: 2.8, controls: 'W педали · S тормоз · A/D руль' },
+    scooter: { name: 'Городской скутер', icon: 'Ск', color: '#ffcb7c', speed: 13.9, accel: 2.9, turn: 2.25,
+      radius: 0.58, paving: [1, 1, 0.63, 0.67], controls: 'W газ · S или пробел тормоз · A/D руль' },
+    motorcycle: { name: 'Мотоцикл эндуро', icon: 'Эн', color: '#f28f71', speed: 25, accel: 4.5, turn: 1.85,
+      radius: 0.68, paving: [1, 0.95, 0.8, 0.9], controls: 'W газ · S или пробел тормоз · A/D руль' },
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
@@ -95,6 +99,22 @@
         line(ctx, -1.45, -0.16, -2.9, -0.52, 0.12, '#c2eef8a9');
         line(ctx, -1.45, 0.16, -2.9, 0.52, 0.12, '#c2eef8a9');
       }
+    } else if (type === 'scooter' || type === 'motorcycle') {
+      const scooter = type === 'scooter';
+      oval(ctx, -0.84, 0, 0.39, scooter ? 0.16 : 0.23, '#13242b');
+      oval(ctx, 0.85, 0, 0.36, scooter ? 0.15 : 0.21, '#13242b');
+      if (scooter) {
+        oval(ctx, -0.53, 0, 0.54, 0.34, color);
+        polygon(ctx, [[-0.38, -0.24], [0.59, -0.32], [0.85, 0], [0.59, 0.32], [-0.38, 0.24]], color);
+        oval(ctx, 0.63, 0, 0.14, 0.21, '#f3efe2');
+      } else {
+        line(ctx, -0.87, 0, 0.98, 0, 0.16, '#b7c2c3');
+        polygon(ctx, [[-1, 0], [-0.77, -0.13], [0.56, -0.27], [0.83, 0], [0.56, 0.27], [-0.77, 0.13]], color);
+        line(ctx, -0.79, 0.27, -0.24, 0.27, 0.13, '#aab6b4');
+      }
+      line(ctx, 0.44, -0.34, 0.44, 0.34, 0.13, '#233942');
+      oval(ctx, -0.38, 0, 0.34, 0.18, '#273942');
+      oval(ctx, -0.93, 0, 0.07, 0.11, '#ed5140');
     } else {
       const mountain = type === 'mountainbike';
       const tire = mountain ? 0.18 : 0.12;
@@ -143,13 +163,17 @@
       x: spawn.x - Math.sin(spawn.angle) * 10 + Math.cos(spawn.angle) * 15,
       y: spawn.y + Math.cos(spawn.angle) * 10 + Math.sin(spawn.angle) * 15,
     };
-    const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || [])].map((site) => ({
+    const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || []),
+      ...(window.NeighborhoodTransportSites || [])].map((site) => ({
       angle: 0, speed: 0, altitude: 0, ...site,
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
     }));
     let active = null;
     const mappedById = new Map(sites.map((site) => [site.id, site]));
+    const npcs = sites.filter((site) => isNpc(site.type));
+    const runways = sites.filter((site) => site.runway);
+    const offlineSites = sites.filter((site) => site.type !== 'car');
     let fleet = null;
     let openedNpc = null;
     let nearby = null;
@@ -194,7 +218,7 @@
         site.available = isWater(site.x, site.y);
         return;
       }
-      const radius = airborne(site.type) ? 3 : 0;
+      const radius = airborne(site.type) ? 3 : types[site.type].radius || 0;
       if (clearGround(site.x, site.y, radius)) return;
       for (const offset of [2, 4, 7, 12, 22, 37]) {
         for (let index = 0; index < 12; index++) {
@@ -231,7 +255,7 @@
         .reduce((best, site) => !best || distance(site, origin) < distance(best, origin) ? site : best, null);
       const vehicle = fleet ? closest([...fleet.values()]) : null;
       if (vehicle) return { site: vehicle, available: true };
-      const site = closest(sites);
+      const site = closest(fleet ? sites : offlineSites);
       return site ? { site, available: !fleet } : null;
     }
 
@@ -259,7 +283,7 @@
       const line = document.createElement('p');
       line.textContent = actor.type === 'vendor' ? 'Могу отметить ближайшие велосипеды на карте.' : 'Могу отметить ближайший транспорт на карте.';
       dialogue.replaceChildren(name, line);
-      const options = actor.type === 'vendor' ? ['bicycle', 'mountainbike'] : ['car', 'bicycle', 'mountainbike', 'skis', 'plane', 'helicopter', 'jetski'];
+      const options = actor.type === 'vendor' ? ['bicycle', 'mountainbike'] : Object.keys(types).filter((type) => !isNpc(type));
       for (const type of options) {
         if (!nearestSite(type, actor)) continue;
         addButton(types[type].name, () => {
@@ -349,6 +373,12 @@
       if (vehicle.type === 'skis') return snow > 0.15 ? [1.25, 0.95] : paved ? [0.29, 0.47] : [0.48, 0.66];
       if (vehicle.type === 'mountainbike') {
         return paved ? [0.94, wet ? 0.76 : 0.96] : [snow > 0.15 ? 0.65 : 0.91, snow > 0.15 ? 0.67 : 0.92];
+      }
+      const profile = types[vehicle.type].paving;
+      if (profile) {
+        const [roadSpeed, roadGrip, dirtSpeed, dirtGrip] = profile;
+        const [speed, grip] = paved ? [roadSpeed, roadGrip] : [dirtSpeed, dirtGrip];
+        return [speed * (snow > 0.15 ? 0.65 : 1), grip * (snow > 0.15 ? 0.55 : wet ? 0.78 : 1)];
       }
       return paved ? [1, wet ? 0.78 : 1] : [0.74, snow > 0.15 ? 0.55 : 0.82];
     }
@@ -459,16 +489,19 @@
         vehicle.altitude = clamp(vehicle.altitude + (Number(shift) * 12 - Number(brake) * 9) * dt, 0, 180);
       } else {
         const [speedFactor, grip] = groundMultipliers(vehicle);
-        const target = brake || down ? 0 : up ? drive.speed * speedFactor * (shift ? 1.12 : 1) : 0;
+        const boost = shift && !drive.paving ? 1.12 : 1;
+        const target = brake || down ? 0 : up ? drive.speed * speedFactor * boost : 0;
         vehicle.speed = approach(vehicle.speed, target, (brake || down ? 7 * grip : up ? drive.accel : 1.5) * dt);
-        vehicle.angle += turn * drive.turn * grip * clamp(vehicle.speed / 1.4, 0, 1) * dt;
+        const steering = drive.paving ? clamp(Math.abs(vehicle.speed) / 1.4, 0, 1) / (1 + vehicle.speed ** 2 / 370) :
+          clamp(vehicle.speed / 1.4, 0, 1);
+        vehicle.angle += turn * drive.turn * grip * steering * dt;
       }
       const wind = vehicle.altitude > 1 ? weather?.() : null;
       const driftX = (wind?.windX || 0) * 0.28;
       const driftY = (wind?.windY || 0) * 0.28;
       const x = clamp(vehicle.x + (Math.cos(vehicle.angle) * vehicle.speed + driftX) * dt, 4, district.width - 4);
       const y = clamp(vehicle.y + (Math.sin(vehicle.angle) * vehicle.speed + driftY) * dt, 4, district.height - 4);
-      const radius = airborne(vehicle.type) ? 3 : 0;
+      const radius = airborne(vehicle.type) ? 3 : drive.radius || 0;
       if (vehicle.altitude > 1 || clearGround(x, y, radius)) {
         vehicle.x = x;
         vehicle.y = y;
@@ -529,8 +562,8 @@
     }
 
     function interactiveSites() {
-      if (!fleet) return sites;
-      return [...sites.filter((site) => isNpc(site.type)), ...[...fleet.values()].filter((vehicle) => !vehicle.driver)];
+      if (!fleet) return offlineSites;
+      return [...npcs, ...[...fleet.values()].filter((vehicle) => !vehicle.driver)];
     }
 
     function setFleet(vehicles) {
@@ -568,7 +601,7 @@
     }
 
     function draw(ctx, view) {
-      for (const site of sites) drawRunway(ctx, site, view);
+      for (const site of runways) drawRunway(ctx, site, view);
       for (const site of interactiveSites()) {
         if (active?.id === site.id || !within(site, view, 45)) continue;
         if (!site.shared) prepareSite(site);
