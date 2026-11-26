@@ -2607,13 +2607,15 @@
     const speed = Math.round(Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit * 3.6);
     const gear = car.speed < -0.45 ? 'R' : speed > 1 ? Math.min(gearCount, 1 + Math.floor(speed / topSpeedKph * gearCount * 1.3)) : 'N';
     speedValue.textContent = String(speed).padStart(2, '0');
-    gearValue.textContent = flying ? `${Math.round(actor.altitude || 0)} м` : mounted ? '—' : gear;
+    const utility = mounted && window.WorldActors.types[actor.type]?.axle;
+    gearValue.textContent = flying ? `${Math.round(actor.altitude || 0)} м` :
+      utility ? (actor.speed < -0.25 ? 'R' : actor.speed > 0.25 ? 'D' : 'N') : mounted ? '—' : gear;
     gearValue.setAttribute('aria-label', flying ? 'Высота' : 'Передача');
-    byId('gearLabel').textContent = flying ? 'Высота' : mounted ? '' : 'Передача';
+    byId('gearLabel').textContent = flying ? 'Высота' : mounted && !utility ? '' : 'Передача';
     speedDial.style.setProperty('--speed-progress', `${clamp(speed / topSpeedKph, 0, 1) * 100}%`);
     const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок', mud: 'грязь' };
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
-    byId('surfaceStatus').textContent = playerMode === 'car' ? surfaces.join(' / ') : '';
+    byId('surfaceStatus').textContent = playerMode === 'car' ? surfaces.join(' / ') : utility ? surfaceNames[surfaceAt(actor.x, actor.y)] || '' : '';
     driftStatus.hidden = !driftToggle.checked || playerMode !== 'car';
     if (!driftStatus.hidden) driftStatus.textContent = `Дрифт · ${Math.floor(driftChain)} · рекорд ${driftBest}`;
     nitroFill.style.width = `${nitroCharge}%`;
@@ -2624,6 +2626,7 @@
     nitroReadout.hidden = playerMode !== 'car' || Boolean(crossing);
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot');
     const touchNitro = byId('touchNitro');
+    touchNitro.disabled = mounted && Boolean(window.WorldActors.types[actor.type]?.paving);
     const touchBoost = { helicopter: 'Взлёт', plane: 'Тяга' };
     const boostLabel = mounted ? touchBoost[actor.type] || 'Быстрее' : playerMode === 'foot' ? 'Бег' : 'N₂O';
     touchNitro.textContent = boostLabel;

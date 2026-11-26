@@ -85,8 +85,9 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
     assert.equal((await sync(second)).find(({ id }) => id === first.id)?.nitroActive, false);
   }
 
-  for (const type of ['scooter', 'motorcycle']) {
-    const mapped = require('../dist/neighborhood-transport.js').find((site) => site.type === type);
+  const mappedTransport = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js')];
+  for (const type of ['scooter', 'motorcycle', 'tractor', 'van']) {
+    const mapped = mappedTransport.find((site) => site.type === type);
     const pose = { mode: 'foot', x: mapped.x + 3, y: mapped.y, angle: mapped.angle };
     const rider = { ...first, ...pose };
     const witness = { ...second, ...pose };

@@ -9,6 +9,12 @@
       radius: 0.58, paving: [1, 1, 0.63, 0.67], controls: 'W газ · S или пробел тормоз · A/D руль' },
     motorcycle: { name: 'Мотоцикл эндуро', icon: 'Эн', color: '#f28f71', speed: 25, accel: 4.5, turn: 1.85,
       radius: 0.68, paving: [1, 0.95, 0.8, 0.9], controls: 'W газ · S или пробел тормоз · A/D руль' },
+    van: { name: 'Грузовой фургон', icon: 'Ф', color: '#90bce7', speed: 30, reverse: 4.2, accel: 2.25, turn: 1.18,
+      axle: 1.47, radius: 1.04, braking: 6.3, paving: [1, 0.93, 0.51, 0.65],
+      controls: 'W газ · S тормоз/задний ход · A/D руль · пробел тормоз' },
+    tractor: { name: 'Колёсный трактор', icon: 'Тр', color: '#f0ab62', speed: 9.2, reverse: 3, accel: 1.55, turn: 1.35,
+      axle: 1.29, radius: 1.14, braking: 4.6, paving: [1, 0.9, 0.89, 1.08],
+      controls: 'W газ · S тормоз/задний ход · A/D руль · пробел тормоз' },
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
@@ -59,7 +65,9 @@
     ctx.save();
     ctx.translate(state.x, state.y);
     const shadow = 0.18 + Math.min(altitude / 8, 15);
-    oval(ctx, shadow * 0.7, shadow, airborne(type) ? 3.7 : 1.05, airborne(type) ? 1.5 : 0.36, '#18272878');
+    const utility = Boolean(types[type].axle);
+    oval(ctx, shadow * 0.7, shadow, airborne(type) ? 3.7 : utility ? 2.85 : 1.05,
+      airborne(type) ? 1.5 : utility ? 1.18 : 0.36, '#18272878');
     ctx.translate(0, -Math.min(altitude / 23, 6));
     ctx.rotate(angle);
     ctx.lineJoin = 'round';
@@ -99,6 +107,28 @@
         line(ctx, -1.45, -0.16, -2.9, -0.52, 0.12, '#c2eef8a9');
         line(ctx, -1.45, 0.16, -2.9, 0.52, 0.12, '#c2eef8a9');
       }
+    } else if (type === 'van') {
+      polygon(ctx, [[2.61, -0.63], [2.27, -0.99], [-2.64, -0.99], [-2.7, 0.99], [2.27, 0.99], [2.61, 0.63]], color);
+      polygon(ctx, [[0.54, -0.89], [0.54, 0.89], [-2.48, 0.89], [-2.48, -0.89]], '#dce5e4');
+      polygon(ctx, [[1.66, -0.75], [1.93, -0.59], [1.93, 0.59], [1.66, 0.75], [1.52, 0.72], [1.52, -0.72]], '#365d72');
+      line(ctx, -2.54, 0, -2.69, 0, 0.12, '#365d72');
+      for (const side of [-1, 1]) {
+        line(ctx, 1.48, 0.94 * side, 1.35, 1.19 * side, 0.16, '#263942');
+        line(ctx, -2.68, 0.69 * side, -2.68, 0.87 * side, 0.15, '#bb4e43');
+        line(ctx, 2.52, 0.53 * side, 2.4, 0.74 * side, 0.16, '#fff0bf');
+      }
+    } else if (type === 'tractor') {
+      for (const side of [-1, 1]) {
+        line(ctx, -1.74, 0.86 * side, -0.63, 0.86 * side, 0.57, '#1f3032');
+        line(ctx, 0.98, 0.75 * side, 1.75, 0.75 * side, 0.37, '#263939');
+        for (const x of [-1.48, -1.14, -0.8]) line(ctx, x, 0.67 * side, x - 0.15, 1.05 * side, 0.085, '#556261');
+      }
+      polygon(ctx, [[2.1, -0.41], [2.1, 0.41], [-1.74, 0.46], [-1.74, -0.46]], color);
+      polygon(ctx, [[-1.61, -0.67], [-0.22, -0.67], [-0.22, 0.67], [-1.61, 0.67]], '#c9d5d1');
+      line(ctx, -0.25, -0.53, -0.25, 0.53, 0.19, '#396272');
+      line(ctx, 2.09, -0.28, 2.09, 0.28, 0.17, '#354548');
+      oval(ctx, 0.71, -0.34, 0.13, 0.12, '#333f40');
+      line(ctx, -2.18, -0.19, -2.18, 0.19, 0.15, '#2a4549');
     } else if (type === 'scooter' || type === 'motorcycle') {
       const scooter = type === 'scooter';
       oval(ctx, -0.84, 0, 0.39, scooter ? 0.16 : 0.23, '#13242b');
@@ -124,7 +154,7 @@
       line(ctx, 0.37, -0.32, 0.37, 0.32, 0.13, mountain ? '#4f9f88' : '#7b9d82');
       oval(ctx, -0.3, 0, 0.22, 0.12, '#263b42');
     }
-    if (ridden && !airborne(type)) {
+    if (ridden && !airborne(type) && !utility) {
       oval(ctx, -0.12, 0, 0.29, 0.28, '#162c37');
       oval(ctx, 0.15, 0, 0.18, 0.16, '#e4c39f');
     }
@@ -164,7 +194,7 @@
       y: spawn.y + Math.cos(spawn.angle) * 10 + Math.sin(spawn.angle) * 15,
     };
     const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || []),
-      ...(window.NeighborhoodTransportSites || [])].map((site) => ({
+      ...(window.NeighborhoodTransportSites || []), ...(window.UtilityTransportSites || [])].map((site) => ({
       angle: 0, speed: 0, altitude: 0, ...site,
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
@@ -456,6 +486,7 @@
         return;
       }
       const drive = types[vehicle.type];
+      const previousAngle = vehicle.angle;
       if (vehicle.type === 'jetski') {
         const target = brake ? 0 : up ? drive.speed * (shift ? 1.12 : 1) : down ? -3.1 : 0;
         vehicle.speed = approach(vehicle.speed, target, (brake ? 8 : up || down ? drive.accel : 2.2) * dt);
@@ -490,11 +521,12 @@
       } else {
         const [speedFactor, grip] = groundMultipliers(vehicle);
         const boost = shift && !drive.paving ? 1.12 : 1;
-        const target = brake || down ? 0 : up ? drive.speed * speedFactor * boost : 0;
-        vehicle.speed = approach(vehicle.speed, target, (brake || down ? 7 * grip : up ? drive.accel : 1.5) * dt);
+        const target = brake || (up && down) ? 0 : down ? -(drive.reverse || 0) * speedFactor : up ? drive.speed * speedFactor * boost : 0;
+        const stopping = brake || (down && (!drive.reverse || vehicle.speed > 0)) || (up && vehicle.speed < 0);
+        vehicle.speed = approach(vehicle.speed, target, (stopping ? (drive.braking || 7) * grip : up || down ? drive.accel : 1.5) * dt);
         const steering = drive.paving ? clamp(Math.abs(vehicle.speed) / 1.4, 0, 1) / (1 + vehicle.speed ** 2 / 370) :
           clamp(vehicle.speed / 1.4, 0, 1);
-        vehicle.angle += turn * drive.turn * grip * steering * dt;
+        vehicle.angle += turn * drive.turn * grip * steering * Math.sign(vehicle.speed) * dt;
       }
       const wind = vehicle.altitude > 1 ? weather?.() : null;
       const driftX = (wind?.windX || 0) * 0.28;
@@ -502,11 +534,15 @@
       const x = clamp(vehicle.x + (Math.cos(vehicle.angle) * vehicle.speed + driftX) * dt, 4, district.width - 4);
       const y = clamp(vehicle.y + (Math.sin(vehicle.angle) * vehicle.speed + driftY) * dt, 4, district.height - 4);
       const radius = airborne(vehicle.type) ? 3 : drive.radius || 0;
-      if (vehicle.altitude > 1 || clearGround(x, y, radius)) {
+      const extentX = Math.cos(vehicle.angle) * (drive.axle || 0);
+      const extentY = Math.sin(vehicle.angle) * (drive.axle || 0);
+      if (vehicle.altitude > 1 || (clearGround(x, y, radius) && (!drive.axle ||
+          (clearGround(x + extentX, y + extentY, radius) && clearGround(x - extentX, y - extentY, radius))))) {
         vehicle.x = x;
         vehicle.y = y;
       } else {
         vehicle.speed = 0;
+        if (drive.axle) vehicle.angle = previousAngle;
         // Keep the aircraft aloft if the ground below it is occupied.
         if (airborne(vehicle.type) && !clearGround(vehicle.x, vehicle.y, radius)) vehicle.altitude = 1.05;
       }

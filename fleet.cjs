@@ -2,9 +2,11 @@
 
 const { randomUUID } = require('node:crypto');
 const defaults = require('./fleet-sites.json');
-const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js')];
-const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
-const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000 };
+const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
+  ...require('./dist/utility-transport.js')];
+const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
+  mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
+const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';

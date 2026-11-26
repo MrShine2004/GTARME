@@ -7,30 +7,37 @@ const vm = require('node:vm');
 const Fleet = require('../fleet.cjs');
 const { shotBlocked } = require('../building-geometry.cjs');
 const sites = require('../dist/neighborhood-transport.js');
+const utilitySites = require('../dist/utility-transport.js');
 
-function ride(type, surface, conditions = {}) {
+function mount(type, surface, conditions = {}, blocked = () => false) {
   const site = { type, id: 'shared', name: 'Test', x: 200, y: 200, angle: 0 };
   const element = () => ({ append() {}, addEventListener() {}, setAttribute() {} });
   const window = {};
   vm.runInNewContext(fs.readFileSync(require.resolve('../dist/world-actors.js'), 'utf8'), {
     window, document: { createElement: element, querySelector: element },
   });
-  let keys = ['up'];
+  let keys = [];
   const actors = window.WorldActors.create({
     district: { width: 1000, height: 1000, spawn: { x: 12, y: 12, angle: 0 } },
-    blocked: () => false, onNotice() {}, action: (name) => keys.includes(name), surfaceAt: () => surface,
+    blocked, onNotice() {}, action: (name) => keys.includes(name), surfaceAt: () => surface,
     weather: () => conditions,
   });
   actors.setFleet([site]);
   assert(actors.mountShared(site.id));
-  for (let i = 0; i < 540; i++) actors.update(1 / 60);
+  return { actors, drive(seconds, ...pressed) {
+    keys = pressed;
+    for (let i = 0; i < seconds * 60; i++) actors.update(1 / 60);
+  } };
+}
+
+function ride(type, surface, conditions) {
+  const { actors, drive } = mount(type, surface, conditions);
+  drive(9, 'up');
   const speed = actors.active.speed;
   const initialY = actors.active.y;
-  keys = ['up', 'right'];
-  for (let i = 0; i < 30; i++) actors.update(1 / 60);
+  drive(0.5, 'up', 'right');
   assert(actors.active.y > initialY);
-  keys = ['brake'];
-  for (let i = 0; i < 720; i++) actors.update(1 / 60);
+  drive(12, 'brake');
   assert.equal(actors.active.speed, 0);
   const pedestrian = {};
   assert(actors.exit(pedestrian));
@@ -47,6 +54,25 @@ test('motorcycles steer, brake, and dismount, with distinct road and dirt speeds
   assert(ride('scooter', 'asphalt', { snow: 1 }) < scooter);
 });
 
+test('utility vehicles have terrain-specific handling and can back away from a wall', () => {
+  const roadVan = ride('van', 'asphalt');
+  const roadTractor = ride('tractor', 'asphalt');
+  assert(roadVan > roadTractor);
+  assert(ride('tractor', 'dirt') / roadTractor > ride('van', 'dirt') / roadVan);
+  for (const type of ['van', 'tractor']) {
+    const { actors, drive } = mount(type, 'gravel', {}, (x) => x >= 215);
+    drive(10, 'up');
+    assert.equal(actors.active.speed, 0);
+    assert(actors.active.x < 213);
+    const stop = actors.active.x;
+    drive(2, 'down');
+    assert(actors.active.speed < 0);
+    assert(actors.active.x < stop - 1);
+    drive(3, 'brake');
+    assert(actors.exit({}));
+  }
+});
+
 test('natural sites cover cities and villages and share unique, unobstructed positions', () => {
   const fleet = new Fleet();
   assert.equal(new Set(fleet.sites.map(({ id }) => id)).size, fleet.sites.length);
@@ -54,7 +80,10 @@ test('natural sites cover cities and villages and share unique, unobstructed pos
   assert(sites.some(({ type, name }) => type === 'scooter' && name.startsWith('Козьмодемьянск')));
   assert(sites.some(({ type, context }) => type === 'car' && context === 'parking'));
   assert(sites.some(({ type, context }) => type === 'bicycle' && context === 'village'));
-  for (const site of sites) {
+  assert(utilitySites.some(({ type, context }) => type === 'van' && context === 'industrial'));
+  assert(utilitySites.some(({ type, context }) => type === 'tractor' && context === 'farmyard'));
+  assert(utilitySites.some(({ type, context }) => type === 'tractor' && context === 'farmland'));
+  for (const site of [...sites, ...utilitySites]) {
     assert(fleet.inWorld(site));
     assert.equal(shotBlocked(site.x, site.y, 0, 0), null, site.id);
   }
