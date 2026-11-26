@@ -4,46 +4,12 @@ const { randomUUID } = require('node:crypto');
 const RoadTraffic = require('./dist/traffic.js');
 const cars = require('./dist/car-models.js');
 const { boardingRange, exitPositions } = require('./dist/vehicle-seats.js');
-const { district } = require('./world-geography.cjs');
+const { isWater } = require('./world-geography.cjs');
+const { createRoadRoutes, distance } = require('./road-routes.cjs');
+const { advance, trip, reverse } = require('./route-motion.cjs');
 
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const specialty = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'tractor', 'van', 'jetski', 'motorboat', 'kayak']);
-const cellSize = 300;
-
-function createRoadTraffic(fleet, attach, detach, canKeep) {
-  const segments = [];
-  const cells = new Map();
-  for (const source of district.roads) {
-    const road = { ...source, width: source.width || (source.name ? 7 : 4.5), paving: RoadTraffic.pavement(source) };
-    for (let i = 1; i < road.points.length; i++) {
-      const [x, y] = road.points[i - 1];
-      const [endX, endY] = road.points[i];
-      const length = Math.hypot(endX - x, endY - y);
-      if (length < 0.02) continue;
-      const segment = { x, y, endX, endY, dx: endX - x, dy: endY - y, length, road };
-      segments.push(segment);
-      for (let cx = Math.floor(Math.min(x, endX) / cellSize); cx <= Math.floor(Math.max(x, endX) / cellSize); cx++) {
-        for (let cy = Math.floor(Math.min(y, endY) / cellSize); cy <= Math.floor(Math.max(y, endY) / cellSize); cy++) {
-          const key = `${cx}:${cy}`;
-          if (!cells.has(key)) cells.set(key, []);
-          cells.get(key).push(segment);
-        }
-      }
-    }
-  }
-  function nearby({ left, top, right, bottom }) {
-    const result = new Set();
-    for (let x = Math.floor(left / cellSize); x <= Math.floor(right / cellSize); x++) {
-      for (let y = Math.floor(top / cellSize); y <= Math.floor(bottom / cellSize); y++) {
-        for (const segment of cells.get(`${x}:${y}`) || []) result.add(segment);
-      }
-    }
-    return result;
-  }
-  return RoadTraffic.create(segments, nearby, (x, y) => fleet.exitClear({ x, y }), {
-    cars, spawnMin: 30, spawnMax: 195, onSpawn: attach, onRemove: detach, preserve: canKeep,
-  });
-}
+const cruise = { bicycle: 4, mountainbike: 4.2, scooter: 6, motorcycle: 7, van: 8, tractor: 4.5, jetski: 6, motorboat: 6, kayak: 2.2 };
 
 class NpcTransport {
   constructor(fleet) {
@@ -53,9 +19,13 @@ class NpcTransport {
     this.previous = 0;
     this.cursor = 0;
     this.nextSpecialty = 0;
-    this.road = createRoadTraffic(fleet, (vehicle) => this.addTraffic(vehicle), (vehicle) => {
-      if (vehicle.npcDriver) fleet.vehicles.delete(vehicle.id);
-    }, (vehicle) => this.attempts.has(vehicle.id) || Object.keys(vehicle.passengers).length > 0);
+    this.routes = createRoadRoutes(fleet.exitClear);
+    this.outings = new Map();
+    this.road = RoadTraffic.create(this.routes.segments, this.routes.nearby, (x, y) => fleet.exitClear({ x, y }), {
+      cars, spawnMin: 30, spawnMax: 195, onSpawn: (vehicle) => this.addTraffic(vehicle),
+      onRemove: (vehicle) => { if (vehicle.npcDriver) fleet.vehicles.delete(vehicle.id); },
+      preserve: (vehicle) => this.attempts.has(vehicle.id) || Object.keys(vehicle.passengers).length > 0,
+    });
   }
 
   attach(vehicle) {
@@ -72,6 +42,68 @@ class NpcTransport {
     this.attach(vehicle);
     this.fleet.vehicles.set(vehicle.id, vehicle);
     return true;
+  }
+
+  outing(vehicle, now) {
+    const start = { x: vehicle.x, y: vehicle.y };
+    const water = Number.isFinite(vehicle.shoreX);
+    let points;
+    if (water) {
+      const cos = Math.cos(vehicle.angle), sin = Math.sin(vehicle.angle);
+      const halfHull = vehicle.type === 'motorboat' ? 2.7 : 2;
+      const clearWater = (x, y, dx, dy, margin) => [0, -margin, margin].every((side) => isWater(x - dy * side, y + dx * side));
+      if (vehicle.type === 'motorboat') {
+        const launches = this.fleet.sitesByType.get(vehicle.type).filter((site) => {
+          const length = distance(start, site);
+          return length >= 120 && length <= 1600;
+        }).sort((a, b) => distance(start, a) - distance(start, b));
+        for (const launch of launches.slice(0, 5)) {
+          const length = distance(start, launch);
+          const dx = (launch.x - start.x) / length, dy = (launch.y - start.y) / length;
+          if (dx * cos + dy * sin < 0 || !clearWater(launch.x, launch.y, dx, dy, 1.3)) continue;
+          let along = 0;
+          for (; along < length; along += 2) {
+            const x = start.x + along * dx, y = start.y + along * dy;
+            if (!clearWater(x, y, dx, dy, 1.3) ||
+                !isWater(x + dx * halfHull, y + dy * halfHull) || !isWater(x - dx * halfHull, y - dy * halfHull)) break;
+          }
+          if (along >= length) {
+            points = [start, { x: launch.x, y: launch.y }];
+            break;
+          }
+        }
+      }
+      let end = 0;
+      for (let i = 0; !points && i <= 110; i += 2) {
+        const x = start.x + (i + halfHull) * cos, y = start.y + (i + halfHull) * sin;
+        if (!clearWater(x, y, cos, sin, halfHull)) break;
+        end = i;
+      }
+      if (end >= 28) points = [start, { x: start.x + end * cos, y: start.y + end * sin }];
+    } else {
+      const { type } = vehicle;
+      const distanceLimit = type === 'tractor' ? 1200 : 2400;
+      const sites = this.fleet.sitesByType.get(type).filter((site) => distance(start, site) >= 85 && distance(start, site) <= distanceLimit)
+        .sort((a, b) => distance(start, a) - distance(start, b));
+      for (const target of sites.slice(0, 4)) {
+        points = this.routes.path(start, target, { type, maxDistance: distanceLimit * 1.6 });
+        if (points?.length > 1) break;
+      }
+      if (!points || points.length < 2) {
+        const reach = type === 'tractor' ? 140 : 245;
+        for (const offset of [0, Math.PI, Math.PI / 2, -Math.PI / 2]) {
+          const heading = vehicle.angle + offset;
+          const finish = { x: start.x + Math.cos(heading) * reach, y: start.y + Math.sin(heading) * reach };
+          points = this.routes.path(start, finish, { type, goalOnRoad: true, maxDistance: reach * 2.8 });
+          if (points?.length > 1 && distance(start, points.at(-1)) >= reach / 2) break;
+          points = null;
+        }
+      }
+    }
+    if (!points || points.length < 2) return;
+    this.outings.set(vehicle.id, trip(points, { speed: cruise[vehicle.type], dwell: 10000, waitUntil: now + 10000, water }));
+    vehicle.activity = water ? 'Рейс от причала' : vehicle.type === 'tractor' ? 'Выезд к полям' :
+      vehicle.type === 'van' ? 'Рейс по подъездным дорогам' : 'Поездка по окрестностям';
   }
 
   stage(vehicle, id, commandId, player, now) {
@@ -115,6 +147,8 @@ class NpcTransport {
         reports, started: now, offender: job.id });
       delete vehicle.npcDriver;
       delete vehicle.npcResistance;
+      this.outings.delete(vehicle.id);
+      delete vehicle.activity;
       vehicle.traffic = false;
       this.road.remove(vehicle);
       for (const key of ['segment', 'forward', 'progress', 'style']) delete vehicle[key];
@@ -151,6 +185,15 @@ class NpcTransport {
     const obstacles = [...viewers.filter((player) => player.mode !== 'passenger'), ...this.fleet.vehicles.values()]
       .filter((vehicle) => !vehicle.traffic);
     this.road.update(dt, viewers[this.cursor++ % viewers.length], null, null, viewers, obstacles);
+    for (const [id, run] of this.outings) {
+      const vehicle = this.fleet.vehicles.get(id);
+      if (!vehicle?.npcDriver) {
+        this.outings.delete(id);
+        continue;
+      }
+      advance(vehicle, run, now, dt, [...obstacles, ...this.road.vehicles]);
+      if (run.done && !this.attempts.has(id)) reverse(run, now);
+    }
     this.resolve(now, players);
     this.react(now, dt);
     if (now < this.nextSpecialty) return;
@@ -160,6 +203,9 @@ class NpcTransport {
       if (!this.attempts.has(vehicle.id) && !viewers.some((player) => distance(player, vehicle) < 480)) {
         vehicle.npcDriver = null;
         delete vehicle.npcResistance;
+        this.outings.delete(vehicle.id);
+        delete vehicle.activity;
+        vehicle.speed = 0;
         vehicle.driver = null;
         vehicle.locked = false;
       }
@@ -169,7 +215,10 @@ class NpcTransport {
       specialty.has(vehicle.type) && now - vehicle.parkedAt > 4500 && !Object.keys(vehicle.passengers).length &&
       viewers.some((player) => distance(player, vehicle) < 175) &&
       !attendants.some((npc) => npc.type === vehicle.type && distance(npc, vehicle) < 400));
-    if (candidate) this.attach(candidate);
+    if (candidate) {
+      this.attach(candidate);
+      this.outing(candidate, now);
+    }
   }
 
   snapshot(player) {

@@ -5,6 +5,8 @@ const test = require('node:test');
 const Fleet = require('../fleet.cjs');
 const NpcTransport = require('../npc-transport.cjs');
 const { isWater } = require('../world-geography.cjs');
+const { shotBlocked } = require('../building-geometry.cjs');
+const { advance } = require('../route-motion.cjs');
 
 test('NPC interaction reuses mapped specialty vehicles and checks range, timing and competing requests', () => {
   const mapped = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js'),
@@ -57,6 +59,32 @@ test('NPC interaction reuses mapped specialty vehicles and checks range, timing 
     }
     fleet.disconnect('a', now + 12000);
     fleet.vehicles.delete(vehicle.id);
+  }
+});
+
+test('working vehicles follow checked road or water routes and publish the same motion to both observers', () => {
+  const clear = (p) => !isWater(p.x, p.y) && shotBlocked(p.x, p.y, 0, 0) === null;
+  const fleet = new Fleet({ exitClear: clear });
+  const npc = new NpcTransport(fleet);
+  for (const type of ['van', 'tractor', 'motorboat', 'kayak']) {
+    let route, vehicle, origin;
+    for (const site of fleet.sitesByType.get(type).slice(0, 15)) {
+      fleet.spawn(site, 1);
+      vehicle = [...fleet.vehicles.values()].at(-1);
+      npc.attach(vehicle);
+      npc.outing(vehicle, 1);
+      route = npc.outings.get(vehicle.id);
+      if (route) { origin = site; break; }
+    }
+    assert(route, type);
+    const water = type === 'motorboat' || type === 'kayak';
+    for (let time = 11000; time <= 26000; time += 100) {
+      advance(vehicle, route, time, 0.1, []);
+      assert(water ? isWater(vehicle.x, vehicle.y) : clear(vehicle), type);
+    }
+    assert(Math.hypot(vehicle.x - origin.x, vehicle.y - origin.y) > 10, type);
+    const visible = (id) => fleet.snapshot(id, origin).vehicles.find((v) => v.id === vehicle.id);
+    assert.deepEqual(visible('a'), visible('b'));
   }
 });
 
