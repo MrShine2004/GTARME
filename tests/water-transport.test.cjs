@@ -7,9 +7,11 @@ const test = require('node:test');
 const vm = require('node:vm');
 const Fleet = require('../fleet.cjs');
 const sites = require('../dist/water-transport.js');
+const riverSites = require('../dist/river-transport.js');
+const { isWater: mappedWater } = require('../scripts/build-water-sites.cjs');
 
-function waterSession() {
-  const window = { WaterTransportSites: [{ id: 'dock', name: 'Dock', type: 'jetski', x: 50, y: 54, angle: Math.PI / 2, shoreX: 50, shoreY: 48.5 }] };
+function waterSession(type = 'jetski') {
+  const window = { WaterTransportSites: [{ id: 'dock', name: 'Dock', type, x: 50, y: 54, angle: Math.PI / 2, shoreX: 50, shoreY: 48.5 }] };
   const element = () => ({ append() {}, addEventListener() {}, setAttribute() {} });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/world-actors.js'), 'utf8'), {
     window, document: { createElement: element, querySelector: element },
@@ -60,4 +62,49 @@ test('a shore-side player can claim a shared jet ski and return it for respawn',
   assert.equal(fleet.snapshot('driver').vehicleAck.status, 'claimed');
   fleet.sync('driver', { ...player }, { vehicleCommand: { id: 'return', action: 'return', vehicleId: craft.id } }, player, 80, false);
   assert(!fleet.snapshot().vehicles.some((vehicle) => vehicle.id === craft.id));
+});
+
+test('motorboats and kayaks stay afloat, run at distinct speeds and require a reachable shore to exit', () => {
+  const speeds = [];
+  for (const type of ['motorboat', 'kayak']) {
+    const { actors, pedestrian, step } = waterSession(type);
+    const craft = actors.active;
+    step(240, 'up');
+    speeds.push(craft.speed);
+    assert(craft.y > 62);
+    step(180, 'brake');
+    assert.equal(actors.exit(pedestrian), false);
+    step(1500, 'down');
+    assert(craft.y >= 51.5 && craft.y < 52);
+    step(90, 'brake');
+    assert(actors.exit(pedestrian));
+    assert(pedestrian.y < 50);
+  }
+  assert(speeds[0] > speeds[1]);
+});
+
+test('mapped river launches are reachable, and boats are replenished after a disconnect offshore', () => {
+  assert(riverSites.some((site) => site.type === 'kayak'));
+  assert(riverSites.some((site) => site.type === 'motorboat'));
+  assert(riverSites.every((site) => site.source && mappedWater(site.x, site.y) &&
+    !mappedWater(site.shoreX, site.shoreY) && Math.hypot(site.x - site.shoreX, site.y - site.shoreY) < 8));
+  for (const type of ['motorboat', 'kayak']) {
+    const site = riverSites.find((site) => site.type === type);
+    const fleet = new Fleet({ sites: [site] });
+    const player = { x: site.shoreX, y: site.shoreY, angle: site.angle, mode: 'foot', health: 3 };
+    const visitors = new Map([['watcher', player]]);
+    fleet.tick(visitors, 0);
+    const [craft] = fleet.snapshot().vehicles;
+    fleet.sync('captain', { ...player }, { vehicleCommand: { id: 'claim', action: 'claim', vehicleId: craft.id } }, player, 50);
+    assert.equal(fleet.snapshot('captain').vehicleAck.status, 'claimed');
+    const underway = { ...player, x: site.x + 20 * Math.cos(site.angle), y: site.y + 20 * Math.sin(site.angle),
+      mode: 'transport', altitude: 0 };
+    fleet.sync('captain', underway, { vehicleId: craft.id }, player, 100);
+    fleet.disconnect('captain', 200);
+    assert.equal(fleet.snapshot().vehicles.length, 0);
+    fleet.tick(visitors, 3000);
+    const [replacement] = fleet.snapshot().vehicles;
+    assert.notEqual(replacement.id, craft.id);
+    assert.equal(replacement.siteId, site.id);
+  }
 });

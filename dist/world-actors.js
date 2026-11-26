@@ -18,7 +18,15 @@
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
-    jetski: { name: 'Гидроцикл', icon: 'Гц', color: '#70cbdf', speed: 15.5, accel: 4.7, turn: 1.85, controls: 'W вперёд · S задний ход · A/D руль · пробел тормоз' },
+    jetski: { name: 'Гидроцикл', icon: 'Гц', color: '#70cbdf', speed: 15.5, accel: 4.7, turn: 1.85,
+      water: { width: 0.62, reverse: 3.1, brake: 8, coast: 2.2, boost: true },
+      controls: 'W вперёд · S задний ход · A/D руль · пробел тормоз' },
+    motorboat: { name: 'Моторная лодка', icon: 'Лд', color: '#7cbde3', speed: 12, accel: 2.7, turn: 1.02,
+      water: { length: 1.55, width: 0.86, reverse: 2.45, brake: 4.8, coast: 1.15 },
+      controls: 'W газ · S задний ход · A/D руль · пробел тормоз' },
+    kayak: { name: 'Байдарка', icon: 'Бд', color: '#ffab63', speed: 4.8, accel: 1.65, turn: 2.05,
+      water: { length: 1.5, width: 0.37, reverse: 1.7, brake: 3.25, coast: 0.95, paddle: true },
+      controls: 'W грести · S грести назад · A/D поворот · пробел тормоз' },
     guide: { name: 'Экскурсовод', icon: 'i', color: '#d5a7f1' },
     vendor: { name: 'Продавец', icon: 'i', color: '#f0be91' },
   };
@@ -66,8 +74,9 @@
     ctx.translate(state.x, state.y);
     const shadow = 0.18 + Math.min(altitude / 8, 15);
     const utility = Boolean(types[type].axle);
-    oval(ctx, shadow * 0.7, shadow, airborne(type) ? 3.7 : utility ? 2.85 : 1.05,
-      airborne(type) ? 1.5 : utility ? 1.18 : 0.36, '#18272878');
+    const hull = types[type].water;
+    oval(ctx, shadow * 0.7, shadow, airborne(type) ? 3.7 : utility ? 2.85 : hull?.length ? hull.length + 0.75 : 1.05,
+      airborne(type) ? 1.5 : utility ? 1.18 : hull?.length ? hull.width : 0.36, '#18272878');
     ctx.translate(0, -Math.min(altitude / 23, 6));
     ctx.rotate(angle);
     ctx.lineJoin = 'round';
@@ -106,6 +115,21 @@
       if (Math.abs(state.speed || 0) > 1.5) {
         line(ctx, -1.45, -0.16, -2.9, -0.52, 0.12, '#c2eef8a9');
         line(ctx, -1.45, 0.16, -2.9, 0.52, 0.12, '#c2eef8a9');
+      }
+    } else if (type === 'motorboat') {
+      polygon(ctx, [[2.48, 0], [1.06, -0.86], [-1.84, -0.88], [-2.08, -0.7], [-2.08, 0.7], [-1.84, 0.88], [1.06, 0.86]], '#e4efed');
+      polygon(ctx, [[2.13, 0], [0.93, -0.62], [-1.63, -0.66], [-1.63, 0.66], [0.93, 0.62]], color);
+      line(ctx, 0.72, -0.58, 0.72, 0.58, 0.2, '#29576c');
+      line(ctx, -0.67, -0.51, -0.67, 0.51, 0.3, '#e6e9df');
+      oval(ctx, -2.21, 0, 0.33, 0.31, '#223a44');
+    } else if (type === 'kayak') {
+      polygon(ctx, [[2.19, 0], [1.1, -0.33], [-0.82, -0.36], [-2.2, 0], [-0.82, 0.36], [1.1, 0.33]], color);
+      oval(ctx, 0, 0, 0.58, 0.29, '#264451');
+      if (ridden) {
+        const stroke = Math.sin(performance.now() / 210) * 0.51;
+        line(ctx, 0.31 + stroke, -0.8, 0.31 - stroke, 0.8, 0.08, '#c3bebb');
+        oval(ctx, 0.31 + stroke, -0.79, 0.18, 0.105, '#ead389');
+        oval(ctx, 0.31 - stroke, 0.79, 0.18, 0.105, '#ead389');
       }
     } else if (type === 'van') {
       polygon(ctx, [[2.61, -0.63], [2.27, -0.99], [-2.64, -0.99], [-2.7, 0.99], [2.27, 0.99], [2.61, 0.63]], color);
@@ -194,7 +218,8 @@
       y: spawn.y + Math.cos(spawn.angle) * 10 + Math.sin(spawn.angle) * 15,
     };
     const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || []),
-      ...(window.NeighborhoodTransportSites || []), ...(window.UtilityTransportSites || [])].map((site) => ({
+      ...(window.NeighborhoodTransportSites || []), ...(window.UtilityTransportSites || []),
+      ...(window.RiverTransportSites || [])].map((site) => ({
       angle: 0, speed: 0, altitude: 0, ...site,
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
@@ -244,7 +269,7 @@
     function prepareSite(site) {
       if (site.checked) return;
       site.checked = true;
-      if (site.type === 'jetski') {
+      if (types[site.type].water) {
         site.available = isWater(site.x, site.y);
         return;
       }
@@ -272,7 +297,7 @@
         if (!site.shared) prepareSite(site);
         if (!site.available) continue;
         const span = distance(site, pedestrian);
-        const range = airborne(site.type) ? 10 : site.type === 'jetski' ? 8 : 5.5;
+        const range = airborne(site.type) ? 10 : types[site.type].water ? 8 : 5.5;
         if (span > range || span >= best) continue;
         result = site;
         best = span;
@@ -487,21 +512,30 @@
       }
       const drive = types[vehicle.type];
       const previousAngle = vehicle.angle;
-      if (vehicle.type === 'jetski') {
-        const target = brake ? 0 : up ? drive.speed * (shift ? 1.12 : 1) : down ? -3.1 : 0;
-        vehicle.speed = approach(vehicle.speed, target, (brake ? 8 : up || down ? drive.accel : 2.2) * dt);
-        vehicle.angle += turn * drive.turn * clamp(Math.abs(vehicle.speed) / 3, 0.35, 1) * (vehicle.speed < 0 ? -1 : 1) * dt;
-        const dx = Math.cos(vehicle.angle) * vehicle.speed * dt;
-        const dy = Math.sin(vehicle.angle) * vehicle.speed * dt;
+      if (drive.water) {
+        const hull = drive.water;
+        const target = brake ? 0 : up ? drive.speed * (shift && hull.boost ? 1.12 : 1) : down ? -hull.reverse : 0;
+        vehicle.speed = approach(vehicle.speed, target, (brake ? hull.brake : up || down ? drive.accel : hull.coast) * dt);
+        vehicle.angle += turn * drive.turn * clamp(Math.abs(vehicle.speed) / 3, hull.paddle ? 0.72 : 0.35, 1) *
+          (vehicle.speed < 0 ? -1 : 1) * dt;
+        const cos = Math.cos(vehicle.angle), sin = Math.sin(vehicle.angle);
+        const dx = cos * vehicle.speed * dt, dy = sin * vehicle.speed * dt;
+        const ends = hull.length ? [-hull.length, 0, hull.length] : [0];
         const clearWater = (x, y) => x >= 2 && y >= 2 && x <= district.width - 2 && y <= district.height - 2 &&
-          isWater(x, y) && isWater(x + 0.62, y) && isWater(x - 0.62, y) &&
-          isWater(x, y + 0.62) && isWater(x, y - 0.62);
+          ends.every((end) => {
+            const cx = x + end * cos, cy = y + end * sin;
+            const { width } = hull;
+            return isWater(cx, cy) && (hull.length
+              ? isWater(cx - width * sin, cy + width * cos) && isWater(cx + width * sin, cy - width * cos)
+              : isWater(x + width, y) && isWater(x - width, y) && isWater(x, y + width) && isWater(x, y - width));
+          });
         if (clearWater(vehicle.x + dx, vehicle.y + dy)) {
           vehicle.x += dx;
           vehicle.y += dy;
         } else {
           if (clearWater(vehicle.x + dx, vehicle.y)) vehicle.x += dx;
           if (clearWater(vehicle.x, vehicle.y + dy)) vehicle.y += dy;
+          if (hull.length && !clearWater(vehicle.x, vehicle.y)) vehicle.angle = previousAngle;
           vehicle.speed = approach(vehicle.speed, 0, 11 * dt);
         }
         lastGround = { x: vehicle.x, y: vehicle.y, angle: vehicle.angle };
@@ -559,7 +593,7 @@
         onNotice('Сначала остановитесь.');
         return false;
       }
-      const watercraft = active.type === 'jetski';
+      const watercraft = Boolean(types[active.type].water);
       const exits = [];
       if (watercraft && Math.hypot(active.shoreX - active.x, active.shoreY - active.y) <= 8) {
         exits.push({ x: active.shoreX, y: active.shoreY });

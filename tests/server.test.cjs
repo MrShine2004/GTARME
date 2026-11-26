@@ -8,7 +8,7 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { sites } = require('../fleet-sites.json');
 
-test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 20000 }, async (t) => {
+test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 25000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
   delete env.GOOGLE_MAPS_PERMITTED;
@@ -85,10 +85,11 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
     assert.equal((await sync(second)).find(({ id }) => id === first.id)?.nitroActive, false);
   }
 
-  const mappedTransport = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js')];
-  for (const type of ['scooter', 'motorcycle', 'tractor', 'van']) {
+  const mappedTransport = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js'),
+    ...require('../dist/river-transport.js')];
+  for (const type of ['scooter', 'motorcycle', 'tractor', 'van', 'motorboat', 'kayak']) {
     const mapped = mappedTransport.find((site) => site.type === type);
-    const pose = { mode: 'foot', x: mapped.x + 3, y: mapped.y, angle: mapped.angle };
+    const pose = { mode: 'foot', x: mapped.shoreX ?? mapped.x + 3, y: mapped.shoreY ?? mapped.y, angle: mapped.angle };
     const rider = { ...first, ...pose };
     const witness = { ...second, ...pose };
     await snapshot(rider);
@@ -104,7 +105,8 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
     assert.deepEqual(responses.map((s) => s.vehicleAck.status).sort(), ['claimed', 'unavailable']);
     const driver = responses[0].vehicleAck.status === 'claimed' ? rider : witness;
     const observer = driver === rider ? witness : rider;
-    const moving = { ...driver, x: mapped.x + 15, mode: 'transport', transport: type, vehicleId: shared.id };
+    const moving = { ...driver, x: mapped.x + 15 * Math.cos(mapped.angle), y: mapped.y + 15 * Math.sin(mapped.angle),
+      mode: 'transport', transport: type, vehicleId: shared.id };
     await snapshot(moving);
     const view = await snapshot(observer);
     assert.equal(view.players.find((v) => v.id === driver.id).transport, type);

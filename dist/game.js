@@ -2230,7 +2230,7 @@
     mapZoomOut.disabled = false;
     mapZoomIn.disabled = overviewView.zoom >= 128;
     panMap(site.x, site.y);
-    const approach = site.type === 'jetski' && Number.isFinite(site.shoreX) ? { x: site.shoreX, y: site.shoreY } : site;
+    const approach = Number.isFinite(site.shoreX) && Number.isFinite(site.shoreY) ? { x: site.shoreX, y: site.shoreY } : site;
     if (!teleportLocked()) selectedSpawn = travelPosition(approach, [60, 150, 350]);
     spawnButton.disabled = !selectedSpawn;
     updateTransportStatus();
@@ -2626,7 +2626,8 @@
     nitroReadout.hidden = playerMode !== 'car' || Boolean(crossing);
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot');
     const touchNitro = byId('touchNitro');
-    touchNitro.disabled = mounted && Boolean(window.WorldActors.types[actor.type]?.paving);
+    const actorType = mounted ? window.WorldActors.types[actor.type] : null;
+    touchNitro.disabled = Boolean(actorType?.paving || actorType?.water && !actorType.water.boost);
     const touchBoost = { helicopter: 'Взлёт', plane: 'Тяга' };
     const boostLabel = mounted ? touchBoost[actor.type] || 'Быстрее' : playerMode === 'foot' ? 'Бег' : 'N₂O';
     touchNitro.textContent = boostLabel;

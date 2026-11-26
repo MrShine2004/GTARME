@@ -3,13 +3,15 @@
 const { randomUUID } = require('node:crypto');
 const defaults = require('./fleet-sites.json');
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
-  ...require('./dist/utility-transport.js')];
+  ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js')];
 const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
-  mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
-const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900 };
+  mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8, motorboat: 6, kayak: 8 };
+const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900,
+  motorboat: 2300, kayak: 1900 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';
+const watercraft = (vehicle) => Number.isFinite(vehicle.shoreX) && Number.isFinite(vehicle.shoreY);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pose = ({ x, y, angle }) => ({ x, y, angle });
 
@@ -37,7 +39,7 @@ class Fleet {
       driver: null, parkedAt: now, drivenAt: 0,
     };
     if (site.type === 'car') Object.assign(vehicle, { model: carModels[index % carModels.length], color: colors[index % colors.length] });
-    if (site.type === 'jetski') Object.assign(vehicle, { shoreX: site.shoreX, shoreY: site.shoreY });
+    if (watercraft(site)) Object.assign(vehicle, { shoreX: site.shoreX, shoreY: site.shoreY });
     this.vehicles.set(vehicle.id, vehicle);
   }
 
@@ -57,7 +59,9 @@ class Fleet {
   }
 
   disconnect(id, now) {
-    this.release(id, now);
+    const vehicle = this.byDriver.get(id);
+    const offshore = vehicle && watercraft(vehicle) && distance(vehicle, { x: vehicle.shoreX, y: vehicle.shoreY }) > 8;
+    this.release(id, now, offshore);
     this.personal.delete(id);
     this.replies.delete(id);
   }
@@ -126,7 +130,7 @@ class Fleet {
       let status = 'unavailable';
       if (command.action === 'claim' && target && !target.driver && !old && previous?.mode === 'foot' &&
           player.mode === 'foot' && player.health > 0 && this.inWorld(player) && distance(player, target) <=
-          (airborne(target.type) ? 10 : target.type === 'jetski' ? 8 : 5.5)) {
+          (airborne(target.type) ? 10 : watercraft(target) ? 8 : 5.5)) {
         target.driver = id;
         target.drivenAt = now;
         this.byDriver.set(id, target);
@@ -135,7 +139,7 @@ class Fleet {
         this.release(id, now);
         status = 'released';
       } else if (old && old === target && command.action === 'return' && !lockReturn) {
-        this.release(id, now, old.altitude > 0.15 || old.type === 'jetski');
+        this.release(id, now, old.altitude > 0.15 || watercraft(old));
         status = 'released';
       }
       this.replies.set(id, { id: command.id, status });
