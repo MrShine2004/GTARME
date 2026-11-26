@@ -6,6 +6,7 @@ const { difficulty } = require('./dist/survival-scenarios.js');
 const { daylight } = require('./dist/weather-view.js');
 const { seedPopulation, migrations, coordinates } = require('./survival-population.cjs');
 const { footstep, updateZombies } = require('./survival-ai.cjs');
+const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -66,16 +67,29 @@ function visible(area, actor, target) {
 function sees(room, a, b) {
   const { area } = room;
   if (a.inside === b.inside) return distance(a, b) <= (a.inside ? 18 : 62 * room.visibility) && visible(area, a, b);
-  const inside = a.inside ? a : b, outside = a.inside ? b : a;
-  if (outside.inside || room.closed.has(inside.inside)) return false;
-  const building = area.byBuilding.get(inside.inside);
-  const approach = toLocal(building, outside.x, outside.y);
-  if (approach.y <= building.height || distance(building.door, outside) > 5) return false;
-  const t = (building.height - inside.y) / (approach.y - inside.y);
-  const x = inside.x + (approach.x - inside.x) * t;
-  if (!inOpening(building, x) || !visible(area, inside, { x, y: building.height - 0.02, inside: inside.inside })) return false;
-  const edge = toWorld(building, x, building.height + 0.03);
-  return visible(area, outside, { ...edge, inside: null });
+  if (a.inside && b.inside) return false;
+  const building = area.byBuilding.get(a.inside || b.inside);
+  return canSeeAcross(building, a, b, { doorOpen: !room.closed.has(building.id), openWindows: room.openWindows },
+    (from, to) => visible(area, from, to));
+}
+
+function nearestWindow(room, actor) {
+  if (actor.vehicle) return null;
+  const { area } = room;
+  const at = coordinates(area, actor);
+  const buildings = actor.inside ? [area.byBuilding.get(actor.inside)] :
+    area.buildings.filter(({ door }) => distance(at, door) <= 9);
+  let best = null, nearest = 1.65;
+  for (const building of buildings) {
+    if (!actor.inside && toLocal(building, at.x, at.y).y < building.height) continue;
+    for (const shutter of building.windows) {
+      const gap = Math.hypot(at.x - shutter.worldX, at.y - shutter.worldY);
+      if (gap >= nearest) continue;
+      best = shutter;
+      nearest = gap;
+    }
+  }
+  return best;
 }
 
 function inView(area, viewer, target) {
@@ -197,7 +211,7 @@ class Survival {
           room = { code, publicRoom, area, level, phase: 'active', visibility: 1,
             seed: randomBytes(2).readUInt16LE(), nextHorde: now + 300000 / difficulty[level].alert,
             nextWanderer: now + 95000 / difficulty[level].alert, members: new Map(), characters: new Map(), zombies: [],
-            searched: new Map(), stock: new Map(), ground: [], boards: new Map(), closed: new Set(),
+            searched: new Map(), stock: new Map(), ground: [], boards: new Map(), closed: new Set(), openWindows: new Set(),
             flashes: [], noises: new Map(), serial: 0, last: now, started: now, fleet: transport.createTransport(area, now) };
           seedPopulation(room);
           this.rooms.set(code, room);
@@ -223,7 +237,7 @@ class Survival {
       member.ack = { id: command.id, message: this.interact(room, member, command, now) };
     }
     this.seatMembers(room);
-    return this.snapshot(room, member, data.survivalLayout !== room.area.id + '-doors-1');
+    return this.snapshot(room, member, data.survivalLayout !== room.area.id + '-facades-2');
   }
 
   seatMembers(room) {
@@ -254,6 +268,13 @@ class Survival {
       return transport.interactVehicle(room, member, command.item || 'quick', command.vehicleId, command.seat, now) || 'Рядом нет подходящего транспорта.';
     }
     if (member.vehicle && !['use-item', 'heal'].includes(command.action)) return 'Сначала выйдите из машины.';
+    if (command.action === 'window') {
+      const shutter = nearestWindow(room, member);
+      if (!shutter) return 'Подойдите ближе к окну.';
+      if (room.openWindows.delete(shutter.id)) return 'Ставни закрыты.';
+      room.openWindows.add(shutter.id);
+      return 'Ставни открыты.';
+    }
     const { area } = room;
     const { byBuilding, buildings } = area;
     const building = byBuilding.get(member.inside);
@@ -545,7 +566,9 @@ class Survival {
     const team = [...room.members.values()].filter(observable);
     const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
     const revealed = self.inside ? [self.inside] : buildings.filter((building) =>
-      observable({ ...doorIn(building), inside: building.id })).map(({ id }) => id);
+      observable({ ...doorIn(building), inside: building.id }) || building.windows.some((shutter) =>
+        room.openWindows.has(shutter.id) && observable({ x: shutter.x, y: building.height - 0.9, inside: building.id })))
+      .map(({ id }) => id);
     for (const actor of [...team, ...zombies]) if (actor.inside && !revealed.includes(actor.inside)) revealed.push(actor.inside);
     return { code: room.publicRoom ? 'public' : room.code, phase: room.phase, started: room.started,
       location: area.label, level: room.level, bounds: area.box,
@@ -561,8 +584,9 @@ class Survival {
         .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage }) =>
           ({ id, x, y, angle, speed, reverse: motion.speed < -0.1, type, model, color, driver, seats, locked,
             condition: Math.round(condition), fuel: Math.round(fuel), ramp, cage })),
-      ...(includeBuildings ? { buildings } : {}), layout: area.id + '-doors-1',
+      ...(includeBuildings ? { buildings } : {}), layout: area.id + '-facades-2',
       searched: [...room.searched.keys()], closed: [...room.closed], fortifications: Object.fromEntries(room.boards), origin,
+      openWindows: [...room.openWindows], nearbyWindow: nearestWindow(room, self)?.id,
       ground: room.ground.filter((p) => p.inside === self.inside && distance(p, self) <= 30 && visible(area, self, p)),
       revealed };
   }

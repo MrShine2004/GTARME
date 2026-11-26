@@ -285,3 +285,31 @@ test('survival drivers and passengers share only their own room fleet and server
   service.leave('passenger');
   assert(!car.driver && !Object.keys(car.passengers).length);
 });
+
+test('opening a shutter reveals the correct actor to both players without opening the door', () => {
+  const service = new Survival();
+  let serial = 0;
+  const now = Date.UTC(2026, 5, 20, 10);
+  const sync = (id, action, code) => service.sync(id,
+    { survivalCommand: { id: String(++serial), action, code } }, now, true);
+  const start = sync('out', 'create');
+  sync('in', 'join', start.code);
+  const room = service.membership.get('out');
+  const outside = room.members.get('out'), inside = room.members.get('in');
+  const building = start.buildings[0], shutter = building.windows[0];
+  room.closed.add(building.id);
+  assert.equal(sync('out', 'window').openWindows.length, 0, 'cannot operate shutters from a distance');
+  Object.assign(outside, toWorld(building, shutter.x, building.height + 1.2));
+  Object.assign(inside, { x: shutter.x, y: building.height - 1.2, inside: building.id });
+  assert.equal(service.snapshot(room, outside).team.some(({ id }) => id === 'in'), false);
+  const opened = sync('out', 'window');
+  assert(opened.openWindows.includes(shutter.id));
+  assert(opened.closed.includes(building.id));
+  assert(opened.revealed.includes(building.id));
+  assert(opened.team.some(({ id }) => id === 'in'));
+  const otherSide = service.snapshot(room, inside);
+  assert(otherSide.team.some(({ id }) => id === 'out'));
+  assert(otherSide.openWindows.includes(shutter.id));
+  assert.equal(sync('in', 'window').openWindows.length, 0);
+  assert.equal(service.snapshot(room, outside).team.some(({ id }) => id === 'in'), false);
+});

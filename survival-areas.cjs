@@ -6,6 +6,7 @@ const geo = require('./dist/geography.js');
 const { toWorld } = require('./dist/room-geometry.js');
 const { locations } = require('./dist/survival-scenarios.js');
 const { pavement } = require('./dist/traffic.js');
+const { addWindows } = require('./survival-apertures.cjs');
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 // OpenStreetMap place nodes from outputs/region-mari-el.pbf, snapshot 2026-11-18.
@@ -68,6 +69,7 @@ function createArea(location, place) {
             const point = toWorld(room, x, y);
             return geo.containsBuilding(shape.rings, point.x, point.y);
           }))) continue;
+        room.windows = addWindows(room, dry);
         buildings.push(room);
         break;
       }

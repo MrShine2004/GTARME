@@ -968,6 +968,7 @@
     }
   }
   const inventoryButton = byId('inventoryButton');
+  const windowButton = byId('survivalWindow');
   const inventoryPanel = byId('survivalInventory');
   const inventorySelect = byId('inventoryItem');
   const paceLabel = byId('survivalPace');
@@ -1092,6 +1093,8 @@
         survivalPoses.clear();
         walkingStance = 'walk';
         gameRoot.classList.remove('is-survival');
+        byId('gameModeLabel').textContent = 'Свободная поездка';
+        document.title = 'Марий Эл · Свободная поездка';
         playerHealth = 3;
         reset();
       }
@@ -1100,6 +1103,8 @@
     }
     if (!survivalWorld) {
       gameRoot.classList.add('is-survival');
+      byId('gameModeLabel').textContent = 'Зомби-выживание';
+      document.title = 'Марий Эл · Зомби-выживание';
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
       setMap(false);
@@ -1975,7 +1980,7 @@
         if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' });
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
-      });
+      }, bounds);
       return;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
@@ -3302,6 +3307,12 @@
     byId('survivalLobby').hidden = Boolean(survivalWorld);
     byId('survivalLeave').hidden = !survivalWorld;
     updateSurvivalPace();
+    const nearbyWindow = survivalWorld?.self.health && survivalWorld.nearbyWindow;
+    windowButton.hidden = !nearbyWindow;
+    if (nearbyWindow) {
+      const label = survivalWorld.openWindows.includes(nearbyWindow) ? 'Закрыть ставни' : 'Открыть ставни';
+      if (windowButton.textContent !== label) windowButton.textContent = label;
+    }
     updateInventory();
     if (survivalWorld && !survivalMenu.hidden) {
       const { code, location, level } = survivalWorld;
@@ -3440,6 +3451,10 @@
     }
     if (survivalWorld && !event.repeat && event.code === 'KeyF' && !mapOpen && !settingsOpen) {
       requestSurvival('door');
+      return;
+    }
+    if (survivalWorld && !event.repeat && event.code === 'KeyG' && !mapOpen && !settingsOpen) {
+      requestSurvival('window');
       return;
     }
     if (survivalWorld && !event.repeat && ['KeyH', 'KeyB'].includes(event.code)) {
@@ -3606,6 +3621,7 @@
   });
   byId('survivalLeave').addEventListener('click', () => requestSurvival('leave'));
   inventoryButton.addEventListener('click', () => setInventory(inventoryPanel.hidden));
+  windowButton.addEventListener('click', () => requestSurvival('window'));
   byId('inventoryClose').addEventListener('click', () => setInventory(false));
   inventorySelect.addEventListener('change', updateInventory);
   byId('inventoryUse').addEventListener('click', () => requestSurvival('use-item', null, inventorySelect.value));

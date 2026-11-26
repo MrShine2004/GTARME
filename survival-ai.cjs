@@ -40,7 +40,9 @@ function noticeNoise(room, z, from, noises, visible) {
     if (cross && z.inside && sound.inside) continue;
     const gap = distance(from, sound.at);
     if (gap >= sound.range) continue;
-    const blocked = cross ? room.closed.has(z.inside || sound.inside) : !visible(room.area, z, sound);
+    const building = cross && room.area.byBuilding.get(z.inside || sound.inside);
+    const blocked = cross ? room.closed.has(building?.id) && !building.windows?.some(({ id }) => room.openWindows?.has(id)) :
+      !visible(room.area, z, sound);
     const range = sound.range * (blocked ? 0.39 : cross ? 0.76 : 1);
     const strength = range - gap;
     if (strength <= signal) continue;

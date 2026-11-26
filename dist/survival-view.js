@@ -45,14 +45,22 @@
     }
   }
 
-  function exterior(ctx, world, paintPedestrian, paintVehicle) {
+  function exterior(ctx, world, paintPedestrian, paintVehicle, bounds) {
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
     const { left, right, top, bottom } = world.bounds;
     ctx.strokeRect(left, top, right - left, bottom - top);
     for (const building of world.buildings) {
+      if (building.door.x < bounds.left - 16 || building.door.x > bounds.right + 16 ||
+          building.door.y < bounds.top - 16 || building.door.y > bounds.bottom + 16) continue;
       if (world.revealed.includes(building.id)) interior(ctx, world, building);
-      else marker(ctx, building.door, building.name, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');
+      else {
+        marker(ctx, building.door, building.name, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');
+        ctx.save();
+        useRoomTransform(ctx, building);
+        paintShutters(ctx, world, building);
+        ctx.restore();
+      }
     }
     for (const item of world.ground) {
       const building = world.buildings.find(({ id }) => id === item.inside);
@@ -61,6 +69,67 @@
     }
     for (const vehicle of world.vehicles) paintVehicle(vehicle);
     actors(ctx, world, paintPedestrian);
+  }
+
+  function useRoomTransform(ctx, building) {
+    const corner = window.RoomGeometry.toWorld(building, 0, 0);
+    ctx.translate(corner.x, corner.y);
+    ctx.rotate(window.RoomGeometry.rotation(building));
+    ctx.scale(building.scale, building.scale);
+  }
+
+  function paintShutters(ctx, world, building) {
+    for (const shutter of building.windows || []) {
+      const open = world.openWindows.includes(shutter.id);
+      const prompt = world.nearbyWindow === shutter.id;
+      ctx.fillStyle = open ? '#abdfed' : '#835a3c';
+      ctx.fillRect(shutter.x - shutter.width / 2, building.height - 0.13, shutter.width, 0.32);
+      if (prompt) {
+        ctx.font = '700 1.35px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fff1c8';
+        ctx.fillText('G', shutter.x, building.height + 1.25);
+      }
+    }
+  }
+
+  function shadeInterior(ctx, world, building) {
+    const { width, height, stores } = building;
+    const self = world.self;
+    if (self.inside !== building.id) {
+      const shade = ctx.createLinearGradient(0, height, 0, 0);
+      shade.addColorStop(0, '#171e2430');
+      shade.addColorStop(0.5, '#171e2480');
+      shade.addColorStop(1, '#171e24d6');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, width, height);
+      return;
+    }
+    const heading = self.angle - window.RoomGeometry.rotation(building);
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    for (let ray = 0; ray < 52; ray++) {
+      const angle = ray * Math.PI / 26;
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      const reach = Math.cos(angle - heading) >= -0.28 ? 18 : 3 / building.scale;
+      let x = self.x, y = self.y;
+      for (let d = 0.2; d <= reach; d += 0.22) {
+        const px = self.x + dx * d, py = self.y + dy * d;
+        if (px < 0 || px > width || py < 0 || py > height) {
+          x = Math.max(0, Math.min(width, px));
+          y = Math.max(0, Math.min(height, py));
+          break;
+        }
+        x = px;
+        y = py;
+        if (stores.some((store) => Math.abs(store.x - px) < 0.85 && Math.abs(store.y - py) < 0.57)) break;
+      }
+      if (ray) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#171e2495';
+    ctx.fill('evenodd');
   }
 
   function paintModifications(ctx, pose) {
@@ -94,10 +163,7 @@
     ctx.fillStyle = '#49483e';
     ctx.fill('evenodd');
     ctx.clip('evenodd');
-    const corner = window.RoomGeometry.toWorld(building, 0, 0);
-    ctx.translate(corner.x, corner.y);
-    ctx.rotate(window.RoomGeometry.rotation(building));
-    ctx.scale(building.scale, building.scale);
+    useRoomTransform(ctx, building);
     ctx.fillStyle = '#6e6656';
     ctx.fillRect(0, 0, building.width, building.height);
     ctx.strokeStyle = '#aa9876';
@@ -115,8 +181,13 @@
       ctx.fillStyle = '#f2e8d0';
       ctx.fillText(item.label + (empty ? ' · пусто' : ' · E'), item.x, item.y - 0.67);
     }
+    shadeInterior(ctx, world, building);
     ctx.fillStyle = barricade || world.closed.includes(building.id) ? '#e1bc7c' : '#8ed1ae';
     ctx.fillRect(building.width / 2 - 0.7, building.height - 0.15, 1.4, 0.24);
+    ctx.restore();
+    ctx.save();
+    useRoomTransform(ctx, building);
+    paintShutters(ctx, world, building);
     ctx.restore();
   }
 

@@ -84,6 +84,8 @@
 
 #inventoryButton { width: 100%; margin-top: 0.25rem; }
 #inventoryButton[hidden] { display: none; }
+#survivalWindow { width: 100%; margin-top: 0.25rem; }
+#survivalWindow[hidden] { display: none; }
 .survival-pace {
   padding: 0.35rem 0.2rem 0;
   color: var(--ink);
@@ -108,4 +110,14 @@
 @media (pointer: coarse) {
   .world-actors-panel { bottom: clamp(155px, 25vh, 220px); }
   .survival-pace-keys { display: none; }
+}
+
+@media (max-width: 630px) {
+  .is-survival .activity-hint {
+    top: calc(var(--edge-top) + 106px);
+    left: var(--edge-left);
+    max-width: calc(100% - var(--edge-left) - var(--edge-right) - 146px);
+    transform: none;
+    text-align: left;
+  }
 }
