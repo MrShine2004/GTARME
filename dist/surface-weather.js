@@ -22,8 +22,8 @@
       (values[i + data.columns] * (1 - t) + values[i + data.columns + 1] * t) * s;
   }
 
-  function create({ ground, clear, sheltered, elevation }) {
-    const patches = new Map(), regions = new Map();
+  function create({ ground, clear, sheltered, elevation, canvas = typeof document === 'undefined' ? null : () => document.createElement('canvas') }) {
+    const patches = new Map(), regions = new Map(), terrainTiles = new Map();
     let current = { wet: 0, snow: 0, ice: 0, melt: 0 };
 
     function update(dt, x, y, weather) {
@@ -85,7 +85,9 @@
 
     function at(x, y) {
       if (current.wet + current.snow + current.ice + current.melt < 0.015) return { wet: 0, snow: 0, ice: 0, slush: 0 };
-      const result = { wet: current.wet * 0.36, snow: 0, ice: current.ice * 0.25, slush: 0 };
+      const material = ground(x, y);
+      const paved = material === 'asphalt' || material === 'stone';
+      const result = { wet: current.wet * 0.36, snow: current.snow * (paved ? 0.15 : 0.37), ice: current.ice * 0.25, slush: 0 };
       const ix = Math.floor(x / step), iy = Math.floor(y / step);
       for (let i = ix - 1; i <= ix + 1; i++) for (let j = iy - 1; j <= iy + 1; j++) {
         const p = get(i, j);
@@ -100,6 +102,43 @@
       return result;
     }
 
+    const tileSize = 96;
+    const pixels = 64;
+    function texture(x, y) {
+      const gx = Math.floor(x / 19), gy = Math.floor(y / 19);
+      const tx = x / 19 - gx, ty = y / 19 - gy;
+      const blend = (a, b, t) => a + (b - a) * t * t * (3 - 2 * t);
+      return blend(blend(random(gx, gy, 31), random(gx + 1, gy, 31), tx),
+        blend(random(gx, gy + 1, 31), random(gx + 1, gy + 1, 31), tx), ty);
+    }
+
+    function terrainTile(i, j) {
+      const key = `${i}:${j}`;
+      if (terrainTiles.has(key)) return terrainTiles.get(key);
+      const snow = canvas(), wet = canvas();
+      snow.width = snow.height = wet.width = wet.height = pixels;
+      const snowCtx = snow.getContext('2d'), wetCtx = wet.getContext('2d');
+      const snowImage = snowCtx.createImageData(pixels, pixels), wetImage = wetCtx.createImageData(pixels, pixels);
+      for (let row = 0; row < pixels; row++) for (let col = 0; col < pixels; col++) {
+        const x = (i + (col + 0.5) / pixels) * tileSize, y = (j + (row + 0.5) / pixels) * tileSize;
+        if (!clear(x, y)) continue;
+        const material = ground(x, y), paved = material === 'asphalt' || material === 'stone';
+        const t = texture(x, y), grain = random(i * pixels + col, j * pixels + row, 32);
+        const pixel = (row * pixels + col) * 4, light = t * 14 + grain * 9;
+        const shelter = sheltered(x, y);
+        snowImage.data.set([212 + light, 224 + light, 231 + light,
+          paved ? 20 + t * 77 + shelter * 18 : 154 + t * 61 + shelter * 12], pixel);
+        wetImage.data.set([36 + light / 3, 53 + light / 3, 54 + light / 2,
+          paved ? 114 + t * 47 : 65 + t * 58], pixel);
+      }
+      snowCtx.putImageData(snowImage, 0, 0);
+      wetCtx.putImageData(wetImage, 0, 0);
+      const tile = { snow, wet };
+      if (terrainTiles.size >= 56) terrainTiles.delete(terrainTiles.keys().next().value);
+      terrainTiles.set(key, tile);
+      return tile;
+    }
+
     function paint(ctx, box) {
       if (current.wet + current.snow + current.ice + current.melt < 0.015) return;
       const shapes = [
@@ -108,12 +147,26 @@
         ['ice', 0.83, '#9dd9eb', 0.67], ['drift', 0.53, '#f1f7fb', 1],
       ];
       ctx.save();
+      if (canvas && (current.snow > 0.025 || current.wet > 0.025)) {
+        ctx.imageSmoothingEnabled = true;
+        for (let i = Math.floor(box.left / tileSize); i <= Math.floor(box.right / tileSize); i++) {
+          for (let j = Math.floor(box.top / tileSize); j <= Math.floor(box.bottom / tileSize); j++) {
+            const tile = terrainTile(i, j);
+            for (const kind of ['wet', 'snow']) {
+              if (current[kind] <= 0.025) continue;
+              ctx.globalAlpha = current[kind] ** (kind === 'snow' ? 0.84 : 1.15);
+              ctx.drawImage(tile[kind], i * tileSize, j * tileSize, tileSize, tileSize);
+            }
+          }
+        }
+      }
       for (let i = Math.floor((box.left - step) / step); i <= Math.floor((box.right + step) / step); i++) {
         for (let j = Math.floor((box.top - step) / step); j <= Math.floor((box.bottom + step) / step); j++) {
           const p = get(i, j);
           if (p.radius <= 0.75) continue;
           const state = layers(p);
           for (const [kind, size, color, strength] of shapes) {
+            if (canvas && (kind === 'damp' || kind === 'cover' || kind === 'drift' && (p.paved || p.r > 0.32))) continue;
             if (state[kind] < 0.055) continue;
             ctx.globalAlpha = cap(state[kind] * strength);
             ctx.fillStyle = color;
@@ -141,7 +194,7 @@
       }
       ctx.restore();
     }
-    return { update, at, paint, invalidate: () => patches.clear() };
+    return { update, at, paint, invalidate() { patches.clear(); terrainTiles.clear(); } };
   }
   return { create, elevationAt };
 });

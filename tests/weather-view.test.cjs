@@ -47,6 +47,31 @@ test('surface cover is anchored to world coordinates and thaws into slush before
   assert.equal(surface.elevationAt(dem, { left: 10, top: 20, width: 2, height: 2 }, 11, 21), 6);
 });
 
+test('snow and dampness use joined terrain tiles with less snow on pavement and no cover inside obstacles', () => {
+  const drawn = [];
+  const canvas = () => {
+    const tile = {};
+    tile.getContext = () => ({
+      createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (image) => { tile.image = image; },
+    });
+    return tile;
+  };
+  const ground = surface.create({ canvas, elevation: () => null, sheltered: () => 0,
+    ground: (x) => x < 30 ? 'asphalt' : 'grass', clear: (x) => x < 80 });
+  ground.update(1, 0, 0, { temperature: -6, wet: 0.3, snow: 1 });
+  const ignore = () => {};
+  ground.paint({ save: ignore, restore: ignore, beginPath: ignore, moveTo: ignore, lineTo: ignore, fill: ignore,
+    stroke: ignore, closePath: ignore, drawImage: (tile, x, y, w, h) => drawn.push({ tile, x, y, w, h }) },
+  { left: 2, top: 3, right: 90, bottom: 90 });
+  assert.equal(drawn.length, 2);
+  const snow = drawn[1];
+  const alpha = (col) => snow.tile.image.data[col * 4 + 3];
+  assert(alpha(12) < alpha(31));
+  assert.equal(alpha(60), 0);
+  assert.deepEqual([snow.x, snow.y, snow.w, snow.h], [0, 0, 96, 96]);
+});
+
 test('falling snow differs from snow cover, and rain, snow and fog reach the renderer', () => {
   const conditions = (code, extra = {}) => decode({
     temperature_2m: 0, weather_code: code, wind_speed_10m: 2, wind_direction_10m: 0, ...extra,
