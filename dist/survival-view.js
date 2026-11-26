@@ -15,22 +15,30 @@
   }
 
   function actors(ctx, world, paintPedestrian) {
-    const scene = world.self.inside;
+    const project = (actor, localAngle) => {
+      if (!actor.inside) return actor;
+      const room = world.buildings.find((building) => building.id === actor.inside);
+      return { ...actor, ...window.RoomGeometry.toWorld(room, actor.x, actor.y),
+        angle: actor.angle + (localAngle ? window.RoomGeometry.rotation(room) : 0) };
+    };
+    const visible = (actor) => world.visible.includes(actor.id);
     for (const actor of world.team) {
-      if (actor.inside !== scene) continue;
-      if (actor.health > 0) paintPedestrian(actor, actor.id === world.self.id ? '#52add1' : '#b4cf78');
-      else marker(ctx, actor, 'Нужна помощь', '#ffd092');
+      if (!visible(actor)) continue;
+      if (actor.health > 0) paintPedestrian(project(actor), actor.id === world.self.id ? '#52add1' : '#b4cf78');
+      else marker(ctx, project(actor), 'Нужна помощь', '#ffd092');
     }
     for (const actor of world.zombies) {
-      if (actor.inside === scene && actor.health > 0) paintPedestrian(actor, '#8d5439');
+      if (visible(actor) && actor.health > 0) paintPedestrian(project(actor, true), '#8d5439');
     }
     ctx.strokeStyle = '#ffdb93';
     ctx.lineWidth = 0.095;
     for (const shot of world.shots) {
-      if (shot.inside !== scene) continue;
+      if (shot.inside !== world.self.inside) continue;
+      const point = project(shot, true);
+      const length = shot.length * (shot.inside ? world.buildings.find(({ id }) => id === shot.inside).scale : 1);
       ctx.beginPath();
-      ctx.moveTo(shot.x, shot.y);
-      ctx.lineTo(shot.x + Math.cos(shot.angle) * shot.length, shot.y + Math.sin(shot.angle) * shot.length);
+      ctx.moveTo(point.x, point.y);
+      ctx.lineTo(point.x + Math.cos(point.angle) * length, point.y + Math.sin(point.angle) * length);
       ctx.stroke();
     }
   }
@@ -39,22 +47,34 @@
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
     ctx.strokeRect(world.origin.x - 230, world.origin.y - 230, 460, 460);
-    for (const building of world.buildings) marker(ctx, building.door, building.name, '#a9dfc1');
+    for (const building of world.buildings) {
+      if (world.revealed.includes(building.id)) interior(ctx, world, building);
+      else marker(ctx, building.door, building.name, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');
+    }
+    const names = { ammo: 'Патроны', kits: 'Аптечка', boards: 'Доски' };
+    for (const item of world.ground) {
+      const building = world.buildings.find(({ id }) => id === item.inside);
+      const point = building ? window.RoomGeometry.toWorld(building, item.x, item.y) : item;
+      marker(ctx, point, `${names[item.item]} ×${item.count}`, '#f3cc88');
+    }
     actors(ctx, world, paintPedestrian);
   }
 
-  function layout(world, width, height) {
-    const building = world.buildings.find((site) => site.id === world.self.inside);
-    const scale = Math.min(width / (building.width + 5), height / (building.height + 5));
-    return { building, scale, left: (width - building.width * scale) / 2, top: (height - building.height * scale) / 2 };
-  }
-
-  function interior(ctx, world, paintPedestrian, width, height, ratio) {
-    const { building, scale, left, top } = layout(world, width, height);
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = '#152322';
-    ctx.fillRect(0, 0, width, height);
-    ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
+  function interior(ctx, world, building) {
+    ctx.save();
+    ctx.beginPath();
+    for (const ring of building.rings) {
+      ctx.moveTo(...ring[0]);
+      for (const point of ring.slice(1)) ctx.lineTo(...point);
+      ctx.closePath();
+    }
+    ctx.fillStyle = '#49483e';
+    ctx.fill('evenodd');
+    ctx.clip('evenodd');
+    const corner = window.RoomGeometry.toWorld(building, 0, 0);
+    ctx.translate(corner.x, corner.y);
+    ctx.rotate(window.RoomGeometry.rotation(building));
+    ctx.scale(building.scale, building.scale);
     ctx.fillStyle = '#6e6656';
     ctx.fillRect(0, 0, building.width, building.height);
     ctx.strokeStyle = '#aa9876';
@@ -63,7 +83,7 @@
     ctx.fillStyle = '#4c5146';
     for (let x = 0.18; x < building.width; x += 0.54) ctx.fillRect(x, 0, 0.028, building.height);
     const barricade = world.fortifications[building.id] || 0;
-    ctx.font = '650 0.31px system-ui';
+    ctx.font = '650 1.05px system-ui';
     ctx.textAlign = 'center';
     for (const [index, item] of building.stores.entries()) {
       const empty = world.searched.includes(building.id + ':' + index);
@@ -72,11 +92,10 @@
       ctx.fillStyle = '#f2e8d0';
       ctx.fillText(item.label + (empty ? ' · пусто' : ' · E'), item.x, item.y - 0.67);
     }
-    ctx.fillStyle = barricade ? '#e1bc7c' : '#8ed1ae';
+    ctx.fillStyle = barricade || world.closed.includes(building.id) ? '#e1bc7c' : '#8ed1ae';
     ctx.fillRect(building.width / 2 - 0.7, building.height - 0.15, 1.4, 0.24);
-    ctx.fillText(barricade ? 'Выход · доски ' + barricade : 'Выход · E', building.width / 2, building.height + 0.56);
-    actors(ctx, world, paintPedestrian);
+    ctx.restore();
   }
 
-  window.SurvivalView = { exterior, interior, layout };
+  window.SurvivalView = { exterior };
 })();

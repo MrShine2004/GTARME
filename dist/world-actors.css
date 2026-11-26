@@ -75,6 +75,12 @@
   width: 7em;
 }
 
+#inventoryButton { width: 100%; margin-top: 0.25rem; }
+#inventoryButton[hidden] { display: none; }
+#survivalInventory dl { margin: 0 0 0.5rem; }
+#survivalInventory dl div { display: flex; justify-content: space-between; gap: 1.25rem; padding-block: 0.18rem; }
+#survivalInventory dd { margin: 0; font-variant-numeric: tabular-nums; }
+
 .is-survival #raceButton,
 .is-survival #resetButton,
 .is-survival #rescueButton,

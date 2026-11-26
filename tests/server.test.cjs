@@ -279,10 +279,12 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert.equal(views[1].team.length, 2);
   assert(!(await snapshot(player(500))).players.some((actor) => survivors.some((guest) => guest.id === actor.id)));
   const shelter = views[0].buildings[0];
+  const { toWorld } = require('../dist/room-geometry.js');
   async function approach(point, radius) {
     for (let tick = 0; tick < 85; tick++) {
       const moves = views.map(({ self }) => {
-        const x = point.x - self.x, y = point.y - self.y, range = Math.hypot(x, y);
+        const current = self.inside ? toWorld(shelter, self.x, self.y) : self;
+        const x = point.x - current.x, y = point.y - current.y, range = Math.hypot(x, y);
         return range > radius ? { x: x / range, y: y / range, run: true } : {};
       });
       if (moves.every((move) => !move.x && !move.y)) return;
@@ -291,10 +293,10 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     }
     assert.fail('both clients reach the destination');
   }
-  await approach(shelter.door, 1.8);
-  views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'use')))).map((r) => r.survival);
+  await approach(shelter.door, 0.32);
+  await approach(toWorld(shelter, shelter.width / 2, shelter.height - 0.8), 0.25);
   assert(views.every(({ self }) => self.inside === shelter.id));
-  await approach({ x: 2, y: 3.35 }, 0.36);
+  await approach(toWorld(shelter, 2, 3.35), 0.26);
   views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'use')))).map((r) => r.survival);
   assert.deepEqual(views.map(({ self }) => self.ammo).sort((a, b) => a - b), [12, 29]);
   assert(views.every(({ searched }) => searched.includes(shelter.id + ':0')));

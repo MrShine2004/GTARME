@@ -35,6 +35,7 @@
   <script src="river-transport.js" defer></script>
   <script src="world-actors.js" defer></script>
   <script src="races.js" defer></script>
+  <script src="room-geometry.js" defer></script>
   <script src="survival-view.js" defer></script>
   <script src="game.js" defer></script>
 </head>
@@ -77,6 +78,7 @@
       </button>
       <button id="raceButton" class="tool-button panel" type="button" title="Гонки с игроками">Гонки</button>
       <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
+      <button id="inventoryButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalInventory" aria-keyshortcuts="I" hidden>Инвентарь</button>
       <div class="navigation-footer">
         <a id="weatherStatus" class="map-attribution" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" title="Погода от Open-Meteo">Погода: загрузка</a>
         <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
@@ -292,6 +294,21 @@
         <button id="survivalJoinCode" type="button">Войти по коду</button>
       </div>
       <button id="survivalLeave" type="button" hidden>Выйти из сессии</button>
+    </aside>
+    <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь выживания" hidden>
+      <dl>
+        <div><dt>Оружие</dt><dd>Пистолет</dd></div>
+        <div><dt>Патроны</dt><dd id="inventoryAmmo">0</dd></div>
+        <div><dt>Аптечки</dt><dd id="inventoryKits">0</dd></div>
+        <div><dt>Доски</dt><dd id="inventoryBoards">0</dd></div>
+        <div><dt>Вес</dt><dd id="inventoryWeight"></dd></div>
+      </dl>
+      <button id="inventoryHeal" type="button">Использовать аптечку</button>
+      <button id="inventoryFortify" type="button">Укрепить дверь</button>
+      <label>Предмет <select id="inventoryItem"><option value="ammo">Патрон</option><option value="kits">Аптечка</option><option value="boards">Доска</option></select></label>
+      <button id="inventoryDrop" type="button">Выложить</button>
+      <button id="inventoryGive" type="button">Передать напарнику</button>
+      <button id="inventoryClose" type="button">Закрыть</button>
     </aside>
     <aside id="seatMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Места в транспорте" hidden></aside>
     <aside id="servicesMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Маршруты и доставка" hidden></aside>

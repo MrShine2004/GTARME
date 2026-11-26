@@ -951,15 +951,45 @@
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
+  const inventoryButton = byId('inventoryButton');
+  const inventoryPanel = byId('survivalInventory');
+
+  function setInventory(open) {
+    inventoryPanel.hidden = !(open && survivalWorld);
+    inventoryButton.setAttribute('aria-expanded', String(!inventoryPanel.hidden));
+    if (!inventoryPanel.hidden) {
+      survivalMenu.hidden = true;
+      survivalButton.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function updateInventory() {
+    const self = survivalWorld?.self;
+    inventoryButton.hidden = !self;
+    if (!self) return setInventory(false);
+    for (const [field, key] of [['Ammo', 'ammo'], ['Kits', 'kits'], ['Boards', 'boards']]) {
+      const value = byId('inventory' + field);
+      if (value.textContent !== String(self[key])) value.textContent = String(self[key]);
+    }
+    const load = `${self.weight.toFixed(2)} / ${self.capacity} кг`;
+    if (byId('inventoryWeight').textContent !== load) byId('inventoryWeight').textContent = load;
+    const item = byId('inventoryItem').value;
+    byId('inventoryDrop').disabled = byId('inventoryGive').disabled = !self[item] || self.health === 0;
+    byId('inventoryHeal').disabled = !self.kits || self.health === 0 || self.health >= 3;
+    const room = survivalWorld.buildings.find((building) => building.id === self.inside);
+    byId('inventoryFortify').disabled = !self.boards || self.health === 0 || !room ||
+      Math.hypot(self.x - room.width / 2, self.y - (room.height - 0.9)) >= 1.65 ||
+      (survivalWorld.fortifications[room.id] || 0) >= 6;
+  }
   const gameRoot = document.querySelector('main');
 
-  function requestSurvival(action, code) {
+  function requestSurvival(action, code, item) {
     if (survivalCommand) return;
     if (!survivalWorld && (sharedVehicleId || passenger || vehicleCommand || crossing || races.teleportLocked())) {
       survivalStatus.textContent = 'Выйдите из общего транспорта или завершите гонку.';
       return;
     }
-    survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code };
+    survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code, item };
   }
 
   function survivalGoal() {
@@ -1000,8 +1030,10 @@
     if (pending && state.self.ack?.id === pending.id && state.self.ack.message) {
       showActivityNotice(state.self.ack.message);
     }
+    if (!state.buildings) state.buildings = survivalWorld?.buildings || [];
     survivalWorld = state;
-    const outside = state.self.inside ? state.buildings.find((site) => site.id === state.self.inside).door : state.self;
+    const room = state.buildings.find((site) => site.id === state.self.inside);
+    const outside = room ? window.RoomGeometry.toWorld(room, state.self.x, state.self.y) : state.self;
     Object.assign(pedestrian, { x: outside.x, y: outside.y });
   }
   const policeLabels = { received: 'Вызов принят', dispatched: 'Экипаж в пути', arrived: 'Экипаж прибыл',
@@ -1565,13 +1597,6 @@
   }
 
   function aimPedestrianAt(clientX, clientY) {
-    if (survivalWorld?.self.inside) {
-      const rect = canvas.getBoundingClientRect();
-      const { left, top, scale } = window.SurvivalView.layout(survivalWorld, viewportWidth, viewportHeight);
-      const { x, y } = survivalWorld.self;
-      pedestrian.angle = Math.atan2((clientY - rect.top - top) / scale - y, (clientX - rect.left - left) / scale - x);
-      return;
-    }
     const target = worldPointAtScreen(clientX, clientY);
     const dx = target.x - pedestrian.x;
     const dy = target.y - pedestrian.y;
@@ -1739,10 +1764,6 @@
   }
 
   function paintScene(dt) {
-    if (survivalWorld?.self.inside) {
-      window.SurvivalView.interior(view, survivalWorld, paintPedestrian, viewportWidth, viewportHeight, ratio);
-      return;
-    }
     const center = Math.min(viewportWidth, viewportHeight);
     const baseZoom = clamp(center / 130, 5, 8.15);
     const focus = activeActor();
@@ -2939,6 +2960,7 @@
       const actor = activeActor();
       const shotBatch = pendingShots.slice();
       const pendingSurvival = survivalCommand;
+      const moveInSurvival = !mapOpen && !settingsOpen && survivalMenu.hidden && inventoryPanel.hidden;
       try {
         const parked = personalCar?.pose || car;
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
@@ -2947,11 +2969,10 @@
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
           serviceCommand,
           survivalCommand: pendingSurvival,
+          survivalLayout: survivalWorld?.layout,
           ...(survivalWorld ? { survivalMove: {
-            x: Number(!mapOpen && !settingsOpen && survivalMenu.hidden && action('right')) -
-              Number(!mapOpen && !settingsOpen && survivalMenu.hidden && action('left')),
-            y: Number(!mapOpen && !settingsOpen && survivalMenu.hidden && action('down')) -
-              Number(!mapOpen && !settingsOpen && survivalMenu.hidden && action('up')),
+            x: Number(moveInSurvival && action('right')) - Number(moveInSurvival && action('left')),
+            y: Number(moveInSurvival && action('down')) - Number(moveInSurvival && action('up')),
             run: action('nitro'), angle: pedestrian.angle,
           } } : {}),
           nitroActive: canDrive() && nitroActive,
@@ -3106,7 +3127,7 @@
       : `E выйти · Shift N₂O · клик/«Огонь» — лазертаг пешком · ♥ ${playerHealth}`;
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     const score = ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
-    const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · Патроны ${survivalWorld.self.ammo} · Аптечки ${survivalWorld.self.kits} · Доски ${survivalWorld.self.boards} · E действие · H лечение · B укрепить` :
+    const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · Патроны ${survivalWorld.self.ammo} · E поиск · F дверь · I инвентарь` :
       `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
@@ -3114,12 +3135,13 @@
     vehicleToggle.setAttribute('aria-label', interactionLabel);
     vehicleToggle.title = `${interactionLabel} (E)`;
     worldActors.updateProximity(playerMode === 'foot' && !survivalWorld ? pedestrian : null);
-    if (survivalWorld && playerMode === 'foot' && survivalMenu.hidden && !mapOpen && !settingsOpen) {
+    if (survivalWorld && playerMode === 'foot' && survivalMenu.hidden && inventoryPanel.hidden && !mapOpen && !settingsOpen) {
       if (aimPointer) aimPedestrianAt(aimPointer.x, aimPointer.y);
       if (action('fire')) fireWeapon();
     }
     byId('survivalLobby').hidden = Boolean(survivalWorld);
     byId('survivalLeave').hidden = !survivalWorld;
+    updateInventory();
     if (survivalWorld && !survivalMenu.hidden) survivalStatus.textContent = survivalWorld.code === 'public' ?
       survivalGoal() : `Код группы ${survivalWorld.code} · ${survivalGoal()}`;
     updateSeatMenu();
@@ -3199,7 +3221,7 @@
       }
     }
     paintScene(dt);
-    if (!mapOpen && !survivalWorld?.self.inside) {
+    if (!mapOpen) {
       const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
       const sun = window.WeatherView.daylight(Date.now() + worldClockOffset, lat, lon);
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, weather.current, sun);
@@ -3220,6 +3242,14 @@
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target === byId('survivalCode')) return;
+    if (survivalWorld && !event.repeat && (event.code === 'KeyI' || event.code === 'Escape' && !inventoryPanel.hidden)) {
+      setInventory(inventoryPanel.hidden);
+      return;
+    }
+    if (survivalWorld && !event.repeat && event.code === 'KeyF' && !mapOpen && !settingsOpen) {
+      requestSurvival('door');
+      return;
+    }
     if (survivalWorld && !event.repeat && ['KeyH', 'KeyB'].includes(event.code)) {
       requestSurvival(event.code === 'KeyH' ? 'heal' : 'fortify');
       return;
@@ -3361,6 +3391,7 @@
   byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
   seatButton.addEventListener('click', toggleSeatMenu);
   survivalButton.addEventListener('click', () => {
+    setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;
     survivalButton.setAttribute('aria-expanded', String(!survivalMenu.hidden));
     if (!survivalWorld) survivalStatus.textContent = 'В Козьмодемьянске выжившие — только игроки. Ищите припасы, укрепляйте укрытия и держитесь вместе.';
@@ -3373,6 +3404,12 @@
     else survivalStatus.textContent = 'Введите код из восьми знаков.';
   });
   byId('survivalLeave').addEventListener('click', () => requestSurvival('leave'));
+  inventoryButton.addEventListener('click', () => setInventory(inventoryPanel.hidden));
+  byId('inventoryClose').addEventListener('click', () => setInventory(false));
+  byId('inventoryHeal').addEventListener('click', () => requestSurvival('heal'));
+  byId('inventoryFortify').addEventListener('click', () => requestSurvival('fortify'));
+  byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, byId('inventoryItem').value));
+  byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, byId('inventoryItem').value));
   policeStatus.addEventListener('click', () => {
     if (!localPoliceCall) return;
     setMap(true);
