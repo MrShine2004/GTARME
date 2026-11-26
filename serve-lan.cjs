@@ -38,7 +38,7 @@ if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback
 const root = path.join(__dirname, 'dist');
 
 const players = new Map();
-const survival = new Survival();
+const survival = new Survival(conditionsAt);
 const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
 const races = new RaceRooms();
 const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });

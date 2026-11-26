@@ -26,6 +26,7 @@
   <script src="traffic.js" defer></script>
   <script src="weather.js" defer></script>
   <script src="weather-view.js" defer></script>
+  <script src="survival-items.js" defer></script>
   <script src="surface-weather.js" defer></script>
   <script src="driving-physics.js" defer></script>
   <script src="world-actors-data.js" defer></script>
@@ -299,17 +300,22 @@
     <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь выживания" hidden>
       <dl>
         <div><dt>Оружие</dt><dd>Пистолет</dd></div>
-        <div><dt>Патроны</dt><dd id="inventoryAmmo">0</dd></div>
-        <div><dt>Аптечки</dt><dd id="inventoryKits">0</dd></div>
-        <div><dt>Доски</dt><dd id="inventoryBoards">0</dd></div>
-        <div><dt>Вес</dt><dd id="inventoryWeight"></dd></div>
+        <div><dt>Одежда</dt><dd id="inventoryCoat"></dd></div>
+        <div><dt>Рюкзак</dt><dd id="inventoryWeight"></dd></div>
+        <div><dt>Сытость</dt><dd id="inventoryFed"></dd></div>
+        <div><dt>Запас воды</dt><dd id="inventoryThirst"></dd></div>
+        <div><dt>Тепло</dt><dd id="inventoryWarmth"></dd></div>
+        <div><dt>Выносливость</dt><dd id="inventoryStamina"></dd></div>
+        <div><dt>Ранения</dt><dd id="inventoryWounds"></dd></div>
       </dl>
-      <button id="inventoryHeal" type="button">Использовать аптечку</button>
-      <button id="inventoryFortify" type="button">Укрепить дверь</button>
-      <label>Предмет <select id="inventoryItem"><option value="ammo">Патрон</option><option value="kits">Аптечка</option><option value="boards">Доска</option></select></label>
-      <button id="inventoryDrop" type="button">Выложить</button>
-      <button id="inventoryGive" type="button">Передать напарнику</button>
-      <button id="inventoryClose" type="button">Закрыть</button>
+      <label>Предмет <select id="inventoryItem"></select></label>
+      <div class="inventory-actions">
+        <button id="inventoryUse" type="button" hidden>Использовать</button>
+        <button id="inventoryFortify" type="button" hidden>Укрепить дверь</button>
+        <button id="inventoryDrop" type="button">Выложить</button>
+        <button id="inventoryGive" type="button">Передать</button>
+        <button id="inventoryClose" type="button">Закрыть</button>
+      </div>
     </aside>
     <aside id="seatMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Места в транспорте" hidden></aside>
     <aside id="servicesMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Маршруты и доставка" hidden></aside>

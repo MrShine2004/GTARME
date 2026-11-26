@@ -25,9 +25,9 @@ function wall(x, y, angle = 0, range = 0) {
 
 const dry = (x, y) => insideBounds({ x, y }) && !isWater(x, y) && wall(x, y) === null;
 const templates = [
-  { name: 'Укрытие', width: 10, height: 8, stores: [{ x: 2, y: 2, label: 'Шкаф', ammo: 17, kits: 1 }, { x: 7, y: 2, label: 'Ящик', boards: 2, ammo: 8 }] },
-  { name: 'Склад припасов', width: 12, height: 9, stores: [{ x: 2, y: 2, label: 'Стеллаж', ammo: 26, boards: 1 }, { x: 9, y: 3, label: 'Аптечка', kits: 3 }] },
-  { name: 'Мастерская', width: 11, height: 8, stores: [{ x: 2, y: 3, label: 'Верстак', ammo: 24, boards: 3 }, { x: 8, y: 2, label: 'Ящик', ammo: 16, kits: 1 }] },
+  { name: 'Укрытие', width: 10, height: 8, stores: [{ x: 2, y: 2, label: 'Шкаф', ammo: 17, kits: 1, jacket: 1 }, { x: 7, y: 2, label: 'Кухонный шкаф', boards: 2, ammo: 8, food: 2, water: 1 }] },
+  { name: 'Склад припасов', width: 12, height: 9, stores: [{ x: 2, y: 2, label: 'Стеллаж', ammo: 26, boards: 1, food: 3, water: 3 }, { x: 9, y: 3, label: 'Аптечка', kits: 3 }] },
+  { name: 'Мастерская', width: 11, height: 8, stores: [{ x: 2, y: 3, label: 'Верстак', ammo: 24, boards: 3, hammer: 1 }, { x: 8, y: 2, label: 'Ящик', ammo: 16, kits: 1 }] },
 ];
 const buildings = [];
 for (const shape of shapes.sort((a, b) => distance({ x: a.bounds.left, y: a.bounds.top }, origin) -
@@ -66,10 +66,14 @@ for (const shape of shapes.sort((a, b) => distance({ x: a.bounds.left, y: a.boun
 }
 const byBuilding = new Map(buildings.map((building) => [building.id, building]));
 const doorIn = (b) => ({ x: b.width / 2, y: b.height - 0.9 });
-const weights = { ammo: 0.014, kits: 0.55, boards: 1.65 };
+const items = require('./dist/survival-items.js');
 const capacity = 9;
-const weight = (member) => 0.9 + Object.entries(weights).reduce((sum, [item, kg]) => sum + member[item] * kg, 0);
-const fits = (member, item) => Math.max(0, Math.floor((capacity - weight(member) + 1e-7) / weights[item]));
+const slots = 6;
+const itemKeys = Object.keys(items);
+const inventory = (member) => itemKeys.filter((item) => member[item] > 0);
+const weight = (member) => 0.9 + inventory(member).reduce((sum, item) => sum + member[item] * items[item].kg, 0);
+const fits = (member, item) => !member[item] && inventory(member).length >= slots ? 0 :
+  Math.max(0, Math.floor((capacity - weight(member) + 1e-7) / items[item].kg));
 
 function indoorClear(building, x, y) {
   return x >= 0.35 && y >= 0.35 && x <= building.width - 0.35 &&
@@ -139,13 +143,36 @@ function walk(member, dx, dy, closed = new Set()) {
 }
 
 function newMember(id, now) {
-  return { id, ...origin, inside: null, health: 3, ammo: 12, kits: 0, boards: 0, last: now, lastShot: 0, move: { x: 0, y: 0 } };
+  return { ...Object.fromEntries(itemKeys.map((item) => [item, 0])),
+    id, ...origin, inside: null, health: 3, ammo: 12, water: 1, food: 1, last: now, lastShot: 0,
+    needs: { thirst: 96, fed: 94, warmth: 95, stamina: 100, wounds: 0 }, coat: false, move: { x: 0, y: 0 } };
+}
+
+function sustain(member, dt, conditions) {
+  const needs = member.needs;
+  const { x, y, run } = member.move;
+  const moving = Boolean(x || y);
+  if (needs.stamina < 6) member.exhausted = true;
+  else if (needs.stamina >= 25) member.exhausted = false;
+  const running = moving && run && !member.inside && !member.exhausted;
+  needs.thirst = Math.max(0, needs.thirst - dt * (running ? 0.075 : 0.037));
+  needs.fed = Math.max(0, needs.fed - dt * (running ? 0.04 : 0.017));
+  const temperature = conditions?.temperature ?? 12;
+  const exposed = (member.inside ? Math.max(12, temperature + 10) : temperature) + (member.coat ? 11 : 0) -
+    (member.inside ? 0 : (conditions?.rainVisual || 0) * 5 + (conditions?.windSpeed || 0) * 0.4);
+  const warmthRate = Math.max(-0.26, Math.min(0.22, (exposed - 7) * 0.014));
+  needs.warmth = Math.max(0, Math.min(100, needs.warmth + dt * warmthRate));
+  const strain = Math.max(0, (35 - Math.min(needs.thirst, needs.fed, needs.warmth)) / 35);
+  const staminaRate = running ? -3.2 : moving ? 2.3 : 5.5;
+  needs.stamina = Math.max(0, Math.min(100 - strain * 45 - needs.wounds * 12, needs.stamina + dt * staminaRate));
+  return (member.inside ? 3 : running ? 6.8 : 4.25) * (1 - strain * 0.32 - needs.wounds * 0.12);
 }
 
 class Survival {
-  constructor() {
+  constructor(conditionsAt = () => null) {
     this.rooms = new Map();
     this.membership = new Map();
+    this.conditionsAt = conditionsAt;
   }
 
   leave(id) {
@@ -206,7 +233,7 @@ class Survival {
       return 'Дверь закрыта.';
     }
     const item = command.item;
-    if (['drop', 'give'].includes(command.action) && Object.hasOwn(weights, item) && member[item] > 0) {
+    if (['drop', 'give'].includes(command.action) && Object.hasOwn(items, item) && member[item] > 0) {
       if (command.action === 'give') {
         const recipient = [...room.members.values()].filter((other) => other !== member && other.health > 0 &&
           other.inside === member.inside && distance(other, member) <= 2 && visible(member, other))
@@ -222,7 +249,21 @@ class Survival {
         }
       }
       member[item]--;
+      if (item === 'jacket' && !member.jacket) member.coat = false;
       return command.action === 'give' ? 'Предмет передан.' : 'Предмет оставлен на земле.';
+    }
+    if (command.action === 'use-item' && Object.hasOwn(items, item) && member[item] > 0) {
+      if (item === 'food' || item === 'water') {
+        const need = item === 'food' ? 'fed' : 'thirst';
+        if (member.needs[need] >= 99) return item === 'food' ? 'Вы сыты.' : 'Вы не испытываете жажды.';
+        member[item]--;
+        member.needs[need] = Math.min(100, member.needs[need] + (item === 'food' ? 35 : 45));
+        return item === 'food' ? 'Вы поели.' : 'Вы выпили воду.';
+      }
+      if (item === 'jacket') {
+        member.coat = !member.coat;
+        return member.coat ? 'Куртка надета.' : 'Куртка снята.';
+      }
     }
     if (command.action === 'use') {
       const ally = [...room.members.values()].find((other) => other !== member && other.health <= 0 &&
@@ -230,6 +271,7 @@ class Survival {
       if (ally && member.kits) {
         member.kits--;
         ally.health = 2;
+        ally.needs.wounds = 1;
         return 'Напарник снова на ногах.';
       }
       const pile = room.ground.find((p) => p.inside === member.inside && distance(p, member) <= 1.45 && visible(member, p));
@@ -246,10 +288,10 @@ class Survival {
         const key = building.id + ':' + slot;
         if (slot >= 0) {
           if (room.searched.has(key)) return 'Контейнер уже пуст.';
-          const stock = room.stock.get(key) || Object.fromEntries(Object.keys(weights).map((type) =>
+          const stock = room.stock.get(key) || Object.fromEntries(itemKeys.map((type) =>
             [type, building.stores[slot][type] || 0]));
           let taken = 0;
-          for (const type of Object.keys(weights)) {
+          for (const type of itemKeys) {
             const count = Math.min(stock[type], fits(member, type));
             member[type] += count;
             stock[type] -= count;
@@ -266,16 +308,18 @@ class Survival {
       }
       return ally ? 'Для подъёма напарника нужна аптечка.' : 'Подойдите к контейнеру или напарнику.';
     }
-    if (command.action === 'heal' && member.kits && member.health < 3) {
+    if ((command.action === 'heal' || command.action === 'use-item' && item === 'kits') && member.kits &&
+        (member.health < 3 || member.needs.wounds)) {
       member.kits--;
       member.health = 3;
+      member.needs.wounds = 0;
       return 'Здоровье восстановлено.';
     }
     if (command.action === 'fortify' && nearDoor && member.boards) {
       const count = room.boards.get(building.id) || 0;
       if (count >= 6) return 'Дверь уже укреплена.';
       member.boards--;
-      room.boards.set(building.id, count + 3);
+      room.boards.set(building.id, Math.min(6, count + (member.hammer ? 4 : 3)));
       return 'Дверь укреплена.';
     }
     if (command.action === 'fire') {
@@ -357,10 +401,11 @@ class Survival {
       if (room.phase === 'lost') continue;
       const living = [...room.members.values()].filter((member) => member.health > 0);
       if (!living.length) { room.phase = 'lost'; continue; }
+      const conditions = this.conditionsAt(origin.x, origin.y, now)?.weather;
       for (const member of living) {
         if (now - member.last > 550) continue;
-        const { x, y, run } = member.move;
-        const step = dt * (member.inside ? 3 : run ? 6.8 : 4.25) / Math.max(1, Math.hypot(x, y));
+        const { x, y } = member.move;
+        const step = dt * sustain(member, dt, conditions) / Math.max(1, Math.hypot(x, y));
         walk(member, x * step, y * step, room.closed);
       }
       if (room.phase === 'prepare' && now >= room.next) {
@@ -380,7 +425,11 @@ class Survival {
         if (prey) {
           z.trail = { x: prey.x, y: prey.y, inside: prey.inside };
           if (distance(z, prey) < 1.15) {
-            if (now >= z.attack) { prey.health = Math.max(0, prey.health - 1); z.attack = now + 1250; }
+            if (now >= z.attack) {
+              prey.health = Math.max(0, prey.health - 1);
+              prey.needs.wounds = Math.min(2, prey.needs.wounds + 1);
+              z.attack = now + 1250;
+            }
           } else this.direct(z, prey, dt, room);
           continue;
         }
@@ -423,7 +472,8 @@ class Survival {
     for (const actor of seen) if (actor.inside && !revealed.includes(actor.inside)) revealed.push(actor.inside);
     return { code: room.code, phase: room.phase, wave: room.wave, next: room.next, started: room.started,
       self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
-        weight: weight(self), capacity },
+        weight: weight(self), capacity, slots, coat: self.coat,
+        inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
       team: [...room.members.values()].map(entity), zombies: room.zombies.map(entity), shots: room.flashes,
       ...(includeBuildings ? { buildings } : {}), layout: 'kozmo-doors-1',
       searched: [...room.searched.keys()], closed: [...room.closed], fortifications: Object.fromEntries(room.boards), origin,

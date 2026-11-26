@@ -955,6 +955,9 @@
   const survivalStatus = byId('survivalStatus');
   const inventoryButton = byId('inventoryButton');
   const inventoryPanel = byId('survivalInventory');
+  const inventorySelect = byId('inventoryItem');
+  const survivalItems = window.SurvivalItems;
+  let inventorySignature;
 
   function setInventory(open) {
     inventoryPanel.hidden = !(open && survivalWorld);
@@ -962,6 +965,7 @@
     if (!inventoryPanel.hidden) {
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
+      updateInventory();
     }
   }
 
@@ -969,16 +973,38 @@
     const self = survivalWorld?.self;
     inventoryButton.hidden = !self;
     if (!self) return setInventory(false);
-    for (const [field, key] of [['Ammo', 'ammo'], ['Kits', 'kits'], ['Boards', 'boards']]) {
-      const value = byId('inventory' + field);
-      if (value.textContent !== String(self[key])) value.textContent = String(self[key]);
+    if (inventoryPanel.hidden) return;
+    const carried = Object.entries(self.inventory);
+    const signature = JSON.stringify(carried);
+    if (signature !== inventorySignature) {
+      inventorySignature = signature;
+      const selected = inventorySelect.value;
+      inventorySelect.replaceChildren(...carried.map(([item, count]) => {
+        const option = document.createElement('option');
+        option.value = item;
+        option.textContent = `${survivalItems[item].label} ×${count}`;
+        return option;
+      }));
+      if (self.inventory[selected]) inventorySelect.value = selected;
     }
-    const load = `${self.weight.toFixed(2)} / ${self.capacity} кг`;
-    if (byId('inventoryWeight').textContent !== load) byId('inventoryWeight').textContent = load;
-    const item = byId('inventoryItem').value;
-    byId('inventoryDrop').disabled = byId('inventoryGive').disabled = !self[item] || self.health === 0;
-    byId('inventoryHeal').disabled = !self.kits || self.health === 0 || self.health >= 3;
+    const values = { Coat: self.coat ? 'Зимняя куртка' : 'Лёгкая одежда',
+      Weight: `${carried.length}/${self.slots} · ${self.weight.toFixed(1)}/${self.capacity} кг`,
+      Fed: `${Math.round(self.needs.fed)}%`, Thirst: `${Math.round(self.needs.thirst)}%`,
+      Warmth: `${Math.round(self.needs.warmth)}%`, Stamina: `${Math.round(self.needs.stamina)}%`,
+      Wounds: self.needs.wounds ? String(self.needs.wounds) : 'Нет' };
+    for (const [field, text] of Object.entries(values)) {
+      const value = byId('inventory' + field);
+      if (value.textContent !== text) value.textContent = text;
+    }
+    const item = inventorySelect.value;
+    byId('inventoryDrop').disabled = byId('inventoryGive').disabled = !self.inventory[item] || self.health === 0;
+    const use = byId('inventoryUse');
+    use.hidden = !survivalItems[item]?.use;
+    use.disabled = self.health === 0 || (item === 'kits' && self.health === 3 && !self.needs.wounds);
+    const useLabel = item === 'jacket' && self.coat ? 'Снять' : survivalItems[item]?.use;
+    if (useLabel && use.textContent !== useLabel) use.textContent = useLabel;
     const room = survivalWorld.buildings.find((building) => building.id === self.inside);
+    byId('inventoryFortify').hidden = item !== 'boards';
     byId('inventoryFortify').disabled = !self.boards || self.health === 0 || !room ||
       Math.hypot(self.x - room.width / 2, self.y - (room.height - 0.9)) >= 1.65 ||
       (survivalWorld.fortifications[room.id] || 0) >= 6;
@@ -3417,10 +3443,11 @@
   byId('survivalLeave').addEventListener('click', () => requestSurvival('leave'));
   inventoryButton.addEventListener('click', () => setInventory(inventoryPanel.hidden));
   byId('inventoryClose').addEventListener('click', () => setInventory(false));
-  byId('inventoryHeal').addEventListener('click', () => requestSurvival('heal'));
+  inventorySelect.addEventListener('change', updateInventory);
+  byId('inventoryUse').addEventListener('click', () => requestSurvival('use-item', null, inventorySelect.value));
   byId('inventoryFortify').addEventListener('click', () => requestSurvival('fortify'));
-  byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, byId('inventoryItem').value));
-  byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, byId('inventoryItem').value));
+  byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, inventorySelect.value));
+  byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, inventorySelect.value));
   policeStatus.addEventListener('click', () => {
     if (!localPoliceCall) return;
     setMap(true);

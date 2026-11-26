@@ -77,9 +77,13 @@
 
 #inventoryButton { width: 100%; margin-top: 0.25rem; }
 #inventoryButton[hidden] { display: none; }
+#survivalInventory { width: min(20rem, calc(100vw - 2rem)); max-height: 55vh; overflow: auto; }
 #survivalInventory dl { margin: 0 0 0.5rem; }
 #survivalInventory dl div { display: flex; justify-content: space-between; gap: 1.25rem; padding-block: 0.18rem; }
 #survivalInventory dd { margin: 0; font-variant-numeric: tabular-nums; }
+#survivalInventory label { display: grid; gap: 0.25rem; }
+#inventoryItem { width: 100%; padding: 0.25rem; font: inherit; }
+.inventory-actions { display: flex; flex-wrap: wrap; margin-top: 0.35rem; }
 
 .is-survival #raceButton,
 .is-survival #resetButton,
