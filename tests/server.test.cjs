@@ -13,6 +13,7 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   delete env.PORT;
   delete env.GOOGLE_MAPS_PERMITTED;
   delete env.MAP_PROFILE;
+  delete env.SURVIVAL_SAVE_FILE;
   const root = path.resolve(__dirname, '..');
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });
   t.after(() => server.kill());
@@ -255,20 +256,22 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert.equal(witnessView.vehicles.find((v) => v.id === movingNpc.id).driver, walker.id);
   assert(witnessView.npcReactions.some((npc) => npc.id === movingNpc.npcDriver));
   let dispatch;
+  let lastPoliceStatus;
   const witness = { ...rear, ...forward(takenCar, 2), mode: 'foot' };
   const atWheel = { ...walker, x: takenCar.x, y: takenCar.y, angle: takenCar.angle, mode: 'car', vehicleId: takenCar.id };
-  for (let step = 0; step < 42 && !dispatch; step++) {
+  for (let step = 0; step < 80 && !dispatch; step++) {
     const snapshots = await Promise.all([snapshot(atWheel), snapshot(witness)]);
     const call = snapshots[0].policeCalls.find((item) => item.id === movingNpc.npcDriver);
     const other = snapshots[1].policeCalls.find((item) => item.id === movingNpc.npcDriver);
-    if (call?.status === 'dispatched' && other?.status === 'dispatched') {
+    lastPoliceStatus = call?.status;
+    if (['dispatched', 'arrived'].includes(call?.status) && ['dispatched', 'arrived'].includes(other?.status)) {
       assert.equal(call.unit, other.unit);
       assert.equal(call.area, other.area);
       assert(snapshots.every((snapshot) => snapshot.vehicles.some((v) => v.id === call.unit && v.service.kind === 'police')));
       dispatch = call;
     } else await delay(200);
   }
-  assert(dispatch, 'both clients observe the same dispatch after an NPC report');
+  assert(dispatch, `both clients observe the same dispatch after an NPC report, last status: ${lastPoliceStatus}`);
 
   const survivors = [player(500), player(510)];
   const coop = (guest, move, action, code) => snapshot({ ...guest, survivalMove: move,

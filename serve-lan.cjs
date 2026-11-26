@@ -10,6 +10,7 @@ const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 const Survival = require('./survival.cjs');
+const { createSave } = require('./survival-save.cjs');
 const NpcTransport = require('./npc-transport.cjs');
 const TransportServices = require('./transport-services.cjs');
 const PoliceDispatch = require('./police-dispatch.cjs');
@@ -38,7 +39,9 @@ if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback
 const root = path.join(__dirname, 'dist');
 
 const players = new Map();
-const survival = new Survival(conditionsAt);
+const save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
+const survival = new Survival(conditionsAt, { save });
+let closing = false;
 const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
 const races = new RaceRooms();
 const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
@@ -142,6 +145,7 @@ setInterval(() => {
   const now = Date.now();
   npc.update(overworld(), now);
   survival.tick(now);
+  if (!closing) save?.tick(survival.rooms, now);
 }, 80).unref();
 
 const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
@@ -302,6 +306,17 @@ server.on('error', (error) => {
   console.error(error.message);
   process.exitCode = 1;
 });
+
+if (save) {
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    server.close();
+    save.flush(survival.rooms, Date.now()).then(() => process.exit(process.exitCode || 0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
 
 server.listen(port, host, () => {
   const boundPort = server.address().port;

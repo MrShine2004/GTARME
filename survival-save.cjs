@@ -1,0 +1,244 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { difficulty, locations } = require('./dist/survival-scenarios.js');
+const items = require('./dist/survival-items.js');
+const { models } = require('./dist/car-models.js');
+const { stopped } = require('./survival-transport.cjs');
+const { drySegment } = require('./survival-population.cjs');
+
+const maxRooms = 24;
+const maxBytes = 4 * 1024 * 1024;
+const maxZombies = 192;
+const maxRoute = 240;
+const integer = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
+const finite = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
+const delay = (deadline, now, max) => Math.min(max, Math.max(0, deadline - now || 0));
+const limit = (value, size) => Array.isArray(value) ? value.slice(0, size) : [];
+
+function roomMetadata(data, now) {
+  if (!data || typeof data !== 'object' || typeof data.code !== 'string' ||
+      !locations.some(({ id }) => id === data.region) || typeof data.level !== 'string' || !Object.hasOwn(difficulty, data.level) ||
+      typeof data.publicRoom !== 'boolean' || !integer(data.seed, 65535) || !integer(data.started, now) ||
+      !integer(data.initialResidents, maxZombies) || !['zombies', 'stock', 'searched', 'closed', 'ground', 'boards', 'vehicles']
+        .every((key) => Array.isArray(data[key]))) return null;
+  const publicCode = data.region === 'kozmo' && data.level === 'normal' ? 'public' : `public:${data.region}:${data.level}`;
+  if (data.publicRoom ? data.code !== publicCode : !/^[a-f0-9]{8}$/.test(data.code)) return null;
+  const { code, publicRoom, region, level, seed, started } = data;
+  return { code, publicRoom, region, level, seed, started };
+}
+
+function position(area, value) {
+  if (!value || !Number.isFinite(value.x) || !Number.isFinite(value.y)) return null;
+  const { x, y, inside = null } = value;
+  if (inside !== null) {
+    const building = area.byBuilding.get(inside);
+    if (!building || !finite(x, building.width) || !finite(y, building.height)) return null;
+  } else if (x <= area.box.left || x >= area.box.right || y <= area.box.top || y >= area.box.bottom || !area.dry(x, y)) return null;
+  return { x, y, inside };
+}
+
+function writeZombie(z, now) {
+  return { id: z.id, x: z.x, y: z.y, inside: z.inside, angle: z.angle, health: z.health, resident: z.resident === true,
+    home: z.home && { x: z.home.x, y: z.home.y, inside: z.home.inside },
+    migration: z.migration, route: z.route?.slice(0, maxRoute).map(({ x, y }) => ({ x, y })),
+    waypoint: z.waypoint, remaining: z.migration ? delay(z.expires, now, 480000) : undefined };
+}
+
+function readZombie(area, data, now) {
+  const place = position(area, data);
+  if (!place || !integer(data.id, 1e9) || !data.id || !finite(data.health, 3) || !data.health ||
+      !Number.isFinite(data.angle)) return null;
+  const z = { ...place, id: data.id, angle: data.angle % (Math.PI * 2), health: data.health,
+    home: position(area, data.home) || place, attack: 0 };
+  if (data.resident === true) return { ...z, resident: true };
+  if (!['wanderer', 'horde'].includes(data.migration) || !finite(data.remaining, 480000)) return null;
+  Object.assign(z, { migration: data.migration, expires: now + data.remaining });
+  if (z.migration === 'horde') {
+    const route = limit(data.route, maxRoute).map((point) => position(area, point));
+    if (route.length < 2 || !integer(data.waypoint, route.length) || route.some((point, index) =>
+      !point || point.inside !== null || index > 0 && (Math.hypot(point.x - route[index - 1].x, point.y - route[index - 1].y) > 80 ||
+        !drySegment(area, route[index - 1], point)))) return null;
+    Object.assign(z, { route, waypoint: data.waypoint });
+  }
+  return z;
+}
+
+function readGround(area, data) {
+  const place = position(area, data);
+  if (!place || typeof data.item !== 'string' || !Object.hasOwn(items, data.item) || !integer(data.count, 10000) || !data.count) return null;
+  const { item, count } = data;
+  const weapon = items[item].weapon;
+  if (!weapon) return { ...place, item, count };
+  if (count !== 1 || !data.gear || !integer(data.gear.rounds, weapon.magazine || 0) || !finite(data.gear.condition, 100)) return null;
+  const { rounds, condition } = data.gear;
+  return { ...place, item, count, gear: { rounds, condition } };
+}
+
+function writeVehicle(vehicle) {
+  const { id, siteId, type, model, x, y, angle, condition, fuel, ramp, cage, color } = vehicle;
+  return { id, siteId, type, model, x, y, angle, condition, fuel, ramp, cage, color };
+}
+
+function readVehicle(room, data, now) {
+  const place = position(room.area, data);
+  if (!place || place.inside !== null || typeof data.id !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(data.id) ||
+      !['car', 'van'].includes(data.type) || data.type === 'car' && (typeof data.model !== 'string' || !Object.hasOwn(models, data.model)) ||
+      !Number.isFinite(data.angle) || !finite(data.condition, 100) || !finite(data.fuel, 100)) return null;
+  const site = room.fleet.siteById.get(data.siteId);
+  if (!site || site.type !== data.type) return null;
+  const { id, siteId, type, x, y, condition, fuel } = data;
+  const color = typeof data.color === 'string' && /^#[\da-f]{6}$/i.test(data.color) ? data.color : '#a9c6c3';
+  return { id, siteId, type, model: type === 'car' ? data.model : undefined, color, context: site.context, siteName: site.name,
+    x, y, condition, fuel, angle: data.angle % (Math.PI * 2), ramp: data.ramp === true, cage: data.cage === true,
+    motion: stopped(), speed: 0, altitude: 0, driver: null, passengers: {}, locked: false, parkedAt: now, drivenAt: 0 };
+}
+
+function writeRoom(room, now) {
+  return {
+    code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed,
+    started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
+    migrationIndex: room.migrationIndex,
+    hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
+    zombies: room.zombies.filter(({ health }) => health > 0).slice(0, maxZombies).map((z) => writeZombie(z, now)),
+    ground: room.ground.slice(0, 80).map(({ x, y, inside, item, count, gear }) => ({
+      x, y, inside, item, count, gear: gear && { rounds: gear.rounds, condition: gear.condition },
+    })),
+    stock: [...room.stock], searched: [...room.searched.keys()], closed: [...room.closed], boards: [...room.boards],
+    openWindows: [...(room.openWindows || [])],
+    vehicles: [...room.fleet.vehicles.values()].slice(0, 8).map(writeVehicle),
+  };
+}
+
+function readRoom(room, data, now) {
+  const { area } = room;
+  const containers = new Set(area.buildings.flatMap((building) => building.stores.map((_, index) => `${building.id}:${index}`)));
+  const windows = new Set(area.buildings.flatMap((building) => (building.windows || []).map(({ id }) => id)));
+  room.searched = new Map(limit(data.searched, containers.size).filter((key) => containers.has(key)).map((key) => [key, true]));
+  room.stock = new Map();
+  for (const entry of limit(data.stock, containers.size)) {
+    if (!Array.isArray(entry) || !containers.has(entry[0]) || room.searched.has(entry[0]) ||
+        !entry[1] || typeof entry[1] !== 'object') continue;
+    const stock = Object.fromEntries(Object.keys(items).map((key) => [key, integer(entry[1][key], 10000) ? entry[1][key] : 0]));
+    if (Object.values(stock).some(Boolean)) room.stock.set(entry[0], stock);
+  }
+  room.closed = new Set(limit(data.closed, area.byBuilding.size).filter((id) => area.byBuilding.has(id)));
+  room.boards = new Map(limit(data.boards, area.byBuilding.size).filter((entry) =>
+    Array.isArray(entry) && area.byBuilding.has(entry[0]) && integer(entry[1], 6)));
+  room.openWindows = new Set(limit(data.openWindows, windows.size).filter((id) => windows.has(id)));
+  room.ground = limit(data.ground, 80).map((entry) => readGround(area, entry)).filter(Boolean);
+  const zombies = new Map(), sites = new Set(), vehicles = new Map();
+  for (const entry of limit(data.zombies, maxZombies)) {
+    const z = readZombie(area, entry, now);
+    if (z && !zombies.has(z.id)) zombies.set(z.id, z);
+  }
+  for (const entry of limit(data.vehicles, 8)) {
+    const v = readVehicle(room, entry, now);
+    if (v && !vehicles.has(v.id) && !sites.has(v.siteId)) {
+      vehicles.set(v.id, v);
+      sites.add(v.siteId);
+    }
+  }
+  room.zombies = [...zombies.values()];
+  room.fleet.vehicles = vehicles;
+  room.initialResidents = Math.max(data.initialResidents, room.zombies.filter((z) => z.resident).length);
+  room.serial = Math.max(integer(data.serial, 1e9) ? data.serial : 0, ...zombies.keys());
+  room.migrationIndex = integer(data.migrationIndex, 1e9) ? data.migrationIndex : 0;
+  room.nextHorde = now + (finite(data.hordeIn, 600000) ? data.hordeIn : 300000);
+  room.nextWanderer = now + (finite(data.wandererIn, 600000) ? data.wandererIn : 95000);
+  room.lastActive = integer(data.lastActive, now) ? data.lastActive : now;
+  return room;
+}
+
+function createSave(filename, { report = console.warn, interval = 25000 } = {}) {
+  const file = path.resolve(filename);
+  const relative = path.relative(path.join(__dirname, 'dist'), file);
+  let readable = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  let next = null, pending = null;
+  if (!readable) report('Survival saves must be outside the public dist directory.');
+
+  function load(now, factory) {
+    next = now + interval;
+    if (!readable) return new Map();
+    let handle, data;
+    try {
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size > maxBytes) throw new Error('invalid save size');
+      handle = fs.openSync(file, 'r');
+      const opened = fs.fstatSync(handle);
+      if (!opened.isFile() || opened.size > maxBytes) throw new Error('invalid save size');
+      const contents = Buffer.allocUnsafe(opened.size + 1);
+      const bytes = fs.readSync(handle, contents, 0, contents.length);
+      if (bytes > maxBytes) throw new Error('invalid save size');
+      data = JSON.parse(contents.toString('utf8', 0, bytes));
+      if (data?.version !== 1 || !Array.isArray(data.rooms)) throw new Error('invalid save format');
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        readable = false;
+        report('Survival save is unreadable. Automatic writes to this file are disabled.');
+      }
+      return new Map();
+    } finally {
+      if (handle !== undefined) fs.closeSync(handle);
+    }
+    const rooms = new Map();
+    for (const record of data.rooms.slice(0, maxRooms)) {
+      const metadata = roomMetadata(record, now);
+      if (!metadata || rooms.has(metadata.code) || integer(record.lastActive, now) && now - record.lastActive > 7 * 86400000) continue;
+      const room = factory(metadata, now);
+      if (room) rooms.set(metadata.code, readRoom(room, record, now));
+    }
+    return rooms;
+  }
+
+  async function write(payload) {
+    const temp = `${file}.${randomUUID()}.tmp`;
+    let handle, created = false;
+    try {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      handle = await fs.promises.open(temp, 'wx', 0o600);
+      created = true;
+      await handle.writeFile(payload);
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.promises.rename(temp, file);
+      return true;
+    } catch {
+      report('Could not write the survival save.');
+      return false;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      if (created) await fs.promises.unlink(temp).catch(() => {});
+    }
+  }
+
+  function flush(rooms, now) {
+    if (!readable) return Promise.resolve(false);
+    const records = [...rooms.values()].filter(({ phase }) => phase === 'active').slice(0, maxRooms);
+    const payload = JSON.stringify({ version: 1, rooms: records.map((room) => writeRoom(room, now)) });
+    if (Buffer.byteLength(payload) > maxBytes) {
+      report('Survival save exceeded its size limit.');
+      return Promise.resolve(false);
+    }
+    const job = (pending || Promise.resolve()).then(() => write(payload));
+    pending = job;
+    job.finally(() => { if (pending === job) pending = null; });
+    return job;
+  }
+
+  function tick(rooms, now) {
+    next ??= now + interval;
+    if (readable && !pending && now >= next) {
+      next = now + interval;
+      return flush(rooms, now);
+    }
+  }
+
+  return { load, tick, flush };
+}
+
+module.exports = { createSave };

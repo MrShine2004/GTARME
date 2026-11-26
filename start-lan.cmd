@@ -4,6 +4,7 @@ set "LAN_ADDRESS=%~1"
 set "LAN_PORT=%~2"
 if not defined LAN_ADDRESS set "LAN_ADDRESS=--lan"
 if not defined LAN_PORT set "LAN_PORT=8080"
+if not defined SURVIVAL_SAVE_FILE set "SURVIVAL_SAVE_FILE=%~dp0outputs\survival-world.json"
 
 where.exe node.exe >nul 2>nul
 if errorlevel 1 (

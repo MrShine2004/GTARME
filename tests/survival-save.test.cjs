@@ -1,0 +1,137 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { createSave } = require('../survival-save.cjs');
+const { areaFor } = require('../survival-areas.cjs');
+const { seedPopulation, drySegment } = require('../survival-population.cjs');
+const { createTransport } = require('../survival-transport.cjs');
+
+const now = 1800000000000;
+
+function temporarySave(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gta-survival-save-'));
+  t.after(() => {
+    for (const file of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, file));
+    fs.rmdirSync(directory);
+  });
+  return { filename: path.join(directory, 'world.json'), directory };
+}
+
+function factory(meta, stamp) {
+  const area = areaFor(meta.region);
+  const room = { ...meta, area, phase: 'active', visibility: 1, nextHorde: stamp + 300000,
+    nextWanderer: stamp + 95000, members: new Map(), characters: new Map(), zombies: [],
+    searched: new Map(), stock: new Map(), ground: [], boards: new Map(), closed: new Set(), openWindows: new Set(),
+    flashes: [], noises: new Map(), serial: 0, last: stamp, lastActive: stamp,
+    fleet: createTransport(area, stamp, { random: () => 0.5 }) };
+  seedPopulation(room);
+  return room;
+}
+
+function regularRoom(code = '3933f83a') {
+  return factory({ code, region: 'kozmo', level: 'normal', publicRoom: code === 'public', seed: 413, started: now }, now);
+}
+
+test('shared world state survives a restart without account data or assigned seats', async (t) => {
+  const { filename, directory } = temporarySave(t);
+  const world = regularRoom();
+  const other = regularRoom('public');
+  const opening = world.area.buildings.find(({ windows }) => windows?.length);
+  const first = world.area.buildings[0];
+  const roomKey = first.id + ':0', emptyKey = first.id + ':1';
+  world.stock.set(roomKey, { ammo: 6, boards: 1 });
+  world.searched.set(emptyKey, true);
+  world.closed.add(first.id);
+  world.boards.set(first.id, 4);
+  world.openWindows.add(opening.windows[0].id);
+  world.ground.push({ x: first.width / 2, y: first.height / 2, inside: first.id, item: 'pistol', count: 1,
+    gear: { rounds: 3, condition: 55 } });
+  const resident = world.zombies.pop();
+  const residentId = resident.id;
+  const route = world.area.corridors.find((points) => points.every((p, i) => !i || drySegment(world.area, points[i - 1], p)));
+  world.zombies.push({ ...route[1], id: ++world.serial, home: route[0], angle: Math.PI / 2, health: 1.5,
+    migration: 'horde', route, waypoint: 2, expires: now + 180000 });
+  const vehicle = [...world.fleet.vehicles.values()][0];
+  Object.assign(vehicle, { fuel: 12.3, condition: 43.7, ramp: true, cage: true, driver: 'hidden-owner', locked: true, speed: 6 });
+  vehicle.passengers[1] = 'hidden-passenger';
+  vehicle.motion.speed = 6;
+  world.members.set('hidden-member', { invalid: true });
+  world.characters.set('hidden-character', {});
+  world.noises.set('hidden-voice', {});
+  const saves = createSave(filename, { report: assert.fail, interval: 25000 });
+  const rooms = new Map([[world.code, world], [other.code, other]]);
+  assert.equal(saves.load(now, factory).size, 0);
+  assert.equal(saves.tick(rooms, now + 24999), undefined);
+  assert.equal(await saves.tick(rooms, now + 25000), true);
+  const persisted = fs.readFileSync(filename, 'utf8');
+  assert(!persisted.includes('hidden-'));
+  assert.deepEqual(fs.readdirSync(directory), ['world.json']);
+  const restart = now + 25000 + 72 * 3600000;
+  const reloaded = createSave(filename, { report: assert.fail }).load(restart, factory);
+  assert.deepEqual([...reloaded.keys()], [world.code, 'public']);
+  const saved = reloaded.get(world.code);
+  assert.equal(saved.lastActive, now);
+  assert.equal(saved.members.size, 0);
+  assert.equal(saved.started, now);
+  assert.equal(saved.initialResidents, world.initialResidents);
+  assert.equal(saved.zombies.filter(({ resident }) => resident).length, world.initialResidents - 1);
+  assert(!saved.zombies.some(({ id }) => id === residentId));
+  assert.equal(saved.ground[0].gear.rounds, 3);
+  assert.equal(saved.stock.get(roomKey).ammo, 6);
+  assert.equal(saved.stock.get(roomKey).kits, 0);
+  assert(saved.searched.has(emptyKey));
+  assert(saved.closed.has(first.id));
+  assert(saved.openWindows.has(opening.windows[0].id));
+  assert.equal(saved.boards.get(first.id), 4);
+  assert.equal(saved.members.size + saved.characters.size + saved.noises.size, 0);
+  assert.equal(saved.serial, world.serial);
+  const horde = saved.zombies.find(({ migration }) => migration === 'horde');
+  assert.equal(horde.expires, restart + 155000);
+  assert.equal(horde.waypoint, 2);
+  assert.equal(horde.route.length, route.length);
+  assert.equal(saved.nextHorde, restart + 275000);
+  const restored = saved.fleet.vehicles.get(vehicle.id);
+  assert.equal(restored.fuel, 12.3);
+  assert.equal(restored.condition, 43.7);
+  assert.equal(restored.ramp, true);
+  assert.equal(restored.cage, true);
+  assert.equal(restored.speed, 0);
+  assert.equal(restored.motion.speed, 0);
+  assert.equal(restored.driver, null);
+  assert.deepEqual(restored.passengers, {});
+  assert.equal(restored.locked, false);
+});
+
+test('damaged entries are bounded and discarded and an invalid archive is preserved on disk', async (t) => {
+  const { filename } = temporarySave(t);
+  const rooms = new Map([['public', regularRoom('public')]]);
+  const saves = createSave(filename, { report: assert.fail });
+  assert.equal(await saves.flush(rooms, now), true);
+  const data = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  const room = data.rooms[0];
+  data.rooms.push({ ...room, code: 'ba5e1234', publicRoom: false, level: { toString: 42 } });
+  room.ground.push({ ...rooms.get('public').area.origin, item: { toString: 42 }, count: 1 },
+    { ...rooms.get('public').area.origin, item: 'pistol', count: 1, gear: { rounds: 10000, condition: 1 } });
+  room.vehicles.splice(0, 1, { ...room.vehicles[0], model: { toString: 42 } });
+  room.stock.push(['garbage', { ammo: 60 }]);
+  room.boards.push(['garbage', 6]);
+  room.zombies.push(room.zombies[0], { id: 123456, x: 1, y: 1, angle: 0, health: 2, resident: true }, null);
+  fs.writeFileSync(filename, JSON.stringify(data));
+  const restored = createSave(filename, { report: assert.fail }).load(now, factory);
+  assert.equal(restored.size, 1);
+  assert.equal(restored.get('public').ground.length, 0);
+  assert(!restored.get('public').stock.size && !restored.get('public').boards.size);
+  assert.equal(restored.get('public').zombies.length, rooms.get('public').zombies.length);
+  assert.equal(restored.get('public').fleet.vehicles.size, rooms.get('public').fleet.vehicles.size - 1);
+  fs.writeFileSync(filename, '{"version":1,"rooms":[');
+  const reports = [];
+  const invalid = createSave(filename, { report: (message) => reports.push(message) });
+  assert.equal(invalid.load(now, factory).size, 0);
+  assert.equal(await invalid.flush(rooms, now), false);
+  assert.equal(fs.readFileSync(filename, 'utf8'), '{"version":1,"rooms":[');
+  assert.equal(reports.length, 1);
+});

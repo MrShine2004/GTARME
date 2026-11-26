@@ -165,9 +165,27 @@ function sustain(member, dt, conditions) {
   return baseSpeed * paceFactor * (1 - strain * 0.32 - needs.wounds * 0.12);
 }
 
+function createRoom({ code, publicRoom, region, level, seed, started }, now) {
+  const area = areaFor(region);
+  if (!area) return null;
+  let state = seed;
+  const random = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+  const room = { code, publicRoom, area, level, seed, phase: 'active', visibility: 1,
+    nextHorde: now + 300000 / difficulty[level].alert, nextWanderer: now + 95000 / difficulty[level].alert,
+    members: new Map(), characters: new Map(), zombies: [], searched: new Map(), stock: new Map(), ground: [],
+    boards: new Map(), closed: new Set(), openWindows: new Set(), flashes: [], noises: new Map(),
+    serial: 0, last: now, lastActive: now, started, fleet: transport.createTransport(area, now, { random }) };
+  seedPopulation(room);
+  return room;
+}
+
 class Survival {
-  constructor(conditionsAt = () => null) {
-    this.rooms = new Map();
+  constructor(conditionsAt = () => null, { save } = {}) {
+    this.rooms = save?.load(Date.now(), createRoom) || new Map();
+    this.emptyLimit = save ? 7 * 86400000 : 1800000;
     this.membership = new Map();
     this.conditionsAt = conditionsAt;
     this.zombieHooks = { sees, visible, direct: this.direct.bind(this), approachDoor: this.approachDoor.bind(this),
@@ -184,7 +202,6 @@ class Survival {
     room.characters.set(id, character);
     if (room.characters.size > 24) room.characters.delete(room.characters.keys().next().value);
     room.members.delete(id);
-    if (!room.members.size) room.emptySince = room.last;
     this.membership.delete(id);
   }
 
@@ -204,22 +221,20 @@ class Survival {
         const code = privateRoom ? randomBytes(4).toString('hex') : command.code ||
           (region === 'kozmo' && level === 'normal' ? 'public' : `public:${region}:${level}`);
         room = this.rooms.get(code);
-        if ((!room || room.phase === 'lost') && (publicRoom || privateRoom) && (room || this.rooms.size < 24)) {
-          const area = areaFor(region);
-          if (!area) return null;
+        if ((!room || room.phase === 'lost') && (publicRoom || privateRoom)) {
+          const discard = !room && this.rooms.size >= 24 && [...this.rooms.values()].filter((entry) => !entry.members.size)
+            .sort((a, b) => a.lastActive - b.lastActive)[0];
+          if (!room && !discard && this.rooms.size >= 24) return null;
+          const replacement = createRoom({ code, publicRoom, region, level, seed: randomBytes(2).readUInt16LE(), started: now }, now);
+          if (!replacement) return null;
           if (room) for (const member of room.members.keys()) this.membership.delete(member);
-          room = { code, publicRoom, area, level, phase: 'active', visibility: 1,
-            seed: randomBytes(2).readUInt16LE(), nextHorde: now + 300000 / difficulty[level].alert,
-            nextWanderer: now + 95000 / difficulty[level].alert, members: new Map(), characters: new Map(), zombies: [],
-            searched: new Map(), stock: new Map(), ground: [], boards: new Map(), closed: new Set(), openWindows: new Set(),
-            flashes: [], noises: new Map(), serial: 0, last: now, started: now, fleet: transport.createTransport(area, now) };
-          seedPopulation(room);
+          if (discard) this.rooms.delete(discard.code);
+          room = replacement;
           this.rooms.set(code, room);
         }
         if (!room || room.members.size >= 6 || room.phase === 'lost') return null;
         room.members.set(id, room.characters.get(id) || newMember(id, room.area.origin, now));
         room.characters.delete(id);
-        room.emptySince = undefined;
         this.membership.set(id, room);
       }
     }
@@ -516,9 +531,10 @@ class Survival {
       const dt = Math.max(0, Math.min(0.15, (now - room.last) / 1000));
       room.last = now;
       if (!room.members.size) {
-        if (now - room.emptySince > 1800000) this.rooms.delete(room.code);
+        if (now - room.lastActive > this.emptyLimit) this.rooms.delete(room.code);
         continue;
       }
+      room.lastActive = now;
       room.flashes = room.flashes.filter((shot) => shot.until > now);
       if (room.phase === 'lost') continue;
       const living = [...room.members.values()].filter((member) => member.health > 0);
