@@ -306,7 +306,7 @@
     }
 
     function nearestSite(type, origin) {
-      const closest = (candidates) => candidates.filter((site) => site.type === type && site.available && !site.driver)
+      const closest = (candidates) => candidates.filter((site) => site.type === type && site.available && !site.driver && !site.owner)
         .reduce((best, site) => !best || distance(site, origin) < distance(best, origin) ? site : best, null);
       const vehicle = fleet ? closest([...fleet.values()]) : null;
       if (vehicle) return { site: vehicle, available: true };
@@ -398,7 +398,8 @@
       }
       if (openedNpc && candidate !== openedNpc) clearUi();
       nearby = candidate;
-      const text = isNpc(candidate.type) ? `E · Поговорить · ${candidate.name}` : `E · Использовать · ${candidate.name}`;
+      const text = isNpc(candidate.type) ? `E · Поговорить · ${candidate.name}` : candidate.npcDriver ?
+        `E · Перехватить · ${candidate.name}` : `E · Использовать · ${candidate.name}`;
       if (prompt.textContent !== text) prompt.textContent = text;
       ui.hidden = false;
     }
@@ -633,13 +634,16 @@
 
     function interactiveSites() {
       if (!fleet) return offlineSites;
-      return [...npcs, ...[...fleet.values()].filter((vehicle) => !vehicle.driver)];
+      return [...npcs, ...[...fleet.values()].filter((vehicle) => !vehicle.driver || vehicle.npcDriver)];
     }
 
     function setFleet(vehicles) {
       if (!Array.isArray(vehicles)) return;
-      fleet = new Map(vehicles.filter(({ type, owner }) => types[type] && !isNpc(type) && !owner).map((v) => [v.id, {
-        ...v, shared: true, available: true, speed: 0, name: types[v.type].name,
+      const previous = fleet;
+      fleet = new Map(vehicles.filter(({ type, owner, ownerOnline }) => types[type] && !isNpc(type) &&
+        (!owner || ownerOnline === false)).map((v) => [v.id, {
+        ...v, shared: true, available: true, speed: v.speed || 0, name: types[v.type].name,
+        drawPose: previous?.get(v.id)?.drawPose || { x: v.x, y: v.y, angle: v.angle },
         siteName: v.siteName || mappedById.get(v.siteId)?.siteName, controls: types[v.type].controls,
       }]));
       if (guideDestination?.shared) {
@@ -670,16 +674,26 @@
       ctx.restore();
     }
 
-    function draw(ctx, view) {
+    function draw(ctx, view, dt = 0) {
       for (const site of runways) drawRunway(ctx, site, view);
       for (const site of interactiveSites()) {
         if (active?.id === site.id || !within(site, view, 45)) continue;
         if (!site.shared) prepareSite(site);
         if (!site.available || !within(site, view, 8)) continue;
-        if (isNpc(site.type)) drawNpc(ctx, site);
-        else if (site.type === 'car') drawSharedCar?.(site);
-        else drawTransport(ctx, site, false);
-        drawSiteLabel(ctx, site);
+        let item = site;
+        if (site.npcDriver) {
+          const draw = site.drawPose;
+          const blend = 1 - Math.exp(-dt * 19);
+          draw.x += (site.x - draw.x) * blend;
+          draw.y += (site.y - draw.y) * blend;
+          const delta = site.angle - draw.angle;
+          draw.angle += Math.atan2(Math.sin(delta), Math.cos(delta)) * blend;
+          item = { ...site, ...draw };
+        }
+        if (isNpc(site.type)) drawNpc(ctx, item);
+        else if (site.type === 'car') drawSharedCar?.(item);
+        else drawTransport(ctx, item, Boolean(site.npcDriver));
+        if (!site.traffic || site.npcDriver && nearby?.id === site.id) drawSiteLabel(ctx, item);
       }
       if (active && within(active, view, 18)) drawTransport(ctx, active, true);
     }

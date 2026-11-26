@@ -9,6 +9,7 @@ const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
+const NpcTransport = require('./npc-transport.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { isWater } = require('./world-geography.cjs');
 
@@ -35,6 +36,8 @@ const root = path.join(__dirname, 'dist');
 const players = new Map();
 const races = new RaceRooms();
 const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
+const npc = new NpcTransport(fleet);
+fleet.npc = npc;
 const worldShots = new Map();
 const processedShots = new Map();
 const mime = new Map([
@@ -122,6 +125,8 @@ setInterval(() => {
   prunePlayers(now);
   fleet.tick(players, now);
 }, 1000).unref();
+
+setInterval(() => npc.update(players, Date.now()), 80).unref();
 
 const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
 const subnet = ipv4Bits(host) & mask;

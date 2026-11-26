@@ -31,17 +31,9 @@
   const roads = district.roads.map((road) => ({
     ...road,
     width: road.width || (isNamed(road) ? 7 : 4.5),
-    paving: pavement(road),
+    paving: window.RoadTraffic.pavement(road),
   }));
 
-  function pavement(road) {
-    const surface = road.surface || '';
-    if (/gravel|fine_gravel|compacted|pebblestone/.test(surface)) return 'gravel';
-    if (surface === 'mud' || surface === 'sand' || surface === 'grass') return surface;
-    if (/ground|dirt|earth|unpaved/.test(surface)) return 'dirt';
-    if (/sett|paving_stones|cobblestone|concrete/.test(surface)) return 'stone';
-    return !surface && road.kind === 'track' ? 'dirt' : 'asphalt';
-  }
 
   const tileSize = 128;
   const tileColumns = Math.ceil(width / tileSize);
@@ -932,6 +924,8 @@
   let fleetById = new Map();
   let ownedVehicle = null;
   let passenger = null;
+  let networkTraffic = null;
+  let npcReactions = [];
   const seatRules = window.VehicleSeats;
   const seatButton = byId('seatButton');
   const seatMenu = byId('seatMenu');
@@ -940,7 +934,7 @@
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y), onNotice: showActivityNotice, surfaceAt,
     weather: () => weather.current,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
-    onClaim: (site) => requestVehicle('claim', site.id, (vehicle) => mountSharedVehicle(vehicle)),
+    onClaim: (site) => requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle),
     drawSharedCar: (site) => paintVehicle(site, { model: site.model, color: site.color }),
   });
 
@@ -1004,17 +998,33 @@
     }
     sharedFleetOnline = true;
     fleetById = new Map(data.vehicles.map((vehicle) => [vehicle.id, vehicle]));
+    if (Array.isArray(data.npcReactions)) {
+      if (!networkTraffic) traffic.reset();
+      networkTraffic = data.vehicles.filter((vehicle) => vehicle.traffic && vehicle.npcDriver);
+      npcReactions = data.npcReactions;
+      densityInput.disabled = true;
+      densityValue.textContent = 'Сервер';
+    }
     ownedVehicle = data.vehicles.find((vehicle) => vehicle.owner === multiplayerId) || null;
     worldActors.setFleet(data.vehicles);
-    if (vehicleCommand && data.vehicleAck?.id === vehicleCommand.request.id) {
+    if (vehicleCommand && data.vehicleAck?.id === vehicleCommand.request.id && data.vehicleAck.status === 'pending' && !vehicleCommand.waiting) {
+      vehicleCommand.waiting = true;
+      showActivityNotice('Водитель тормозит и выходит. Оставайтесь рядом.');
+    }
+    if (vehicleCommand && data.vehicleAck?.id === vehicleCommand.request.id && data.vehicleAck.status !== 'pending') {
       const { request, complete } = vehicleCommand;
       vehicleCommand = null;
       const status = data.vehicleAck.status;
-      if (status === 'claimed') complete(fleetById.get(request.vehicleId));
+      if (status === 'claimed') {
+        complete(fleetById.get(request.vehicleId));
+        closeSeatMenu();
+        if (request.action === 'takeover') showActivityNotice('Вы перехватили управление.');
+      }
       else if (['released', 'boarded', 'updated', 'transferred'].includes(status)) {
         complete(fleetById.get(request.vehicleId));
         closeSeatMenu();
-      } else showActivityNotice('Действие недоступно. Проверьте расстояние, скорость и свободные места.');
+      } else if (status === 'resisted') showActivityNotice('Водитель не уступает. Можно повторить попытку, оставаясь рядом.');
+      else showActivityNotice('Действие недоступно. Проверьте расстояние, скорость и свободные места.');
     }
     const current = data.vehicles.find((vehicle) => vehicle.seats?.includes(multiplayerId));
     if (current && current.driver !== multiplayerId) {
@@ -1076,7 +1086,7 @@
     if (mapOpen || settingsOpen || crossing || races.isDialogOpen()) return null;
     if (passenger) return passenger.target;
     if (playerMode !== 'foot') return controlledVehicle();
-    return [...fleetById.values()].filter((vehicle) => vehicle.seats.length > 1 &&
+    return [...fleetById.values()].filter((vehicle) => (vehicle.seats?.length > 1 || vehicle.npcDriver) &&
       distance(vehicle.x, vehicle.y, pedestrian.x, pedestrian.y) <= seatRules.boardingRange(vehicle))
       .sort((a, b) => Number(Boolean(b.driver)) - Number(Boolean(a.driver)) ||
         distance(a.x, a.y, pedestrian.x, pedestrian.y) - distance(b.x, b.y, pedestrian.x, pedestrian.y))[0];
@@ -1098,13 +1108,14 @@
     const driving = vehicle.driver === multiplayerId;
     const ownSeat = vehicle.seats.indexOf(multiplayerId);
     const stationary = vehicle.speed <= 1 && vehicle.altitude <= 0.15;
-    const signature = JSON.stringify([vehicle.id, vehicle.seats, vehicle.locked, stationary, ownSeat, vehicle.orphaned]);
+    const signature = JSON.stringify([vehicle.id, vehicle.seats, vehicle.locked, stationary, ownSeat, vehicle.speed > 5]);
     if (signature === seatMenuSignature) return;
     seatMenuSignature = signature;
     const header = document.createElement('strong');
     header.textContent = vehicleName(vehicle);
     const status = document.createElement('p');
-    status.textContent = vehicle.locked ? 'Посадка закрыта' :
+    status.textContent = vehicle.npcDriver ? (vehicle.speed > 5 ? 'Транспорт движется слишком быстро' : 'За рулём NPC') :
+      vehicle.locked ? 'Посадка закрыта' :
       vehicle.speed > 1.75 && ownSeat < 0 ? 'Дождитесь остановки' : 'Выберите место';
     seatMenu.replaceChildren(header, status);
     function button(label, action, seat, disabled = false) {
@@ -1116,13 +1127,23 @@
       seatMenu.append(item);
     }
     if (driving) button(vehicle.locked ? 'Открыть посадку' : 'Закрыть посадку', 'access');
+    if (ownSeat < 0 && vehicle.npcDriver) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = 'Перехватить управление';
+      item.disabled = vehicle.speed > 5;
+      item.addEventListener('click', () => requestVehicle('takeover', vehicle.id, mountSharedVehicle));
+      seatMenu.append(item);
+    }
     if (ownSeat > 0 && !vehicle.driver && (!vehicle.owner || vehicle.owner === multiplayerId)) {
       button('Пересесть за руль', 'take-wheel', 0);
     }
     for (let seat = 1; seat < vehicle.seats.length; seat++) {
       const id = vehicle.seats[seat];
-      if (driving && id) button(`Передать руль · место ${seat}`, 'handoff', seat, !stationary);
-      else if (!driving) button(id === multiplayerId ? `Ваше место ${seat}` : id ? `Место ${seat} занято` : `Место ${seat}`,
+      if (driving && id && (!vehicle.owner || vehicle.owner === multiplayerId || vehicle.owner === id)) {
+        button(`Передать руль · место ${seat}`, 'handoff', seat, !stationary);
+      }
+      else if (!driving && !vehicle.npcDriver) button(id === multiplayerId ? `Ваше место ${seat}` : id ? `Место ${seat} занято` : `Место ${seat}`,
         'board', seat, Boolean(id) || ownSeat < 0 && vehicle.locked);
     }
   }
@@ -1390,7 +1411,7 @@
     if (y > height - halfLength) return { nx: 0, ny: -1, depth: y - (height - halfLength) };
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    let deepest = traffic.contact({ x, y, angle }, model, metersPerUnit);
+    let deepest = traffic.contact({ x, y, angle }, model, metersPerUnit, networkTraffic || undefined);
     for (const length of [-halfLength, 0, halfLength]) {
       for (const side of [-halfWidth, 0, halfWidth]) {
         const sampleX = x + cosine * length - sine * side;
@@ -1572,7 +1593,16 @@
       view.restore();
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
-    worldActors.draw(view, { left, top, right: endX, bottom: endY });
+    worldActors.draw(view, { left, top, right: endX, bottom: endY }, dt);
+    for (const npc of npcReactions) {
+      if (npc.x < left - 7 || npc.x > endX + 7 || npc.y < top - 7 || npc.y > endY + 7) continue;
+      paintPedestrian(npc, '#bd9c7f');
+      view.font = '650 1.45px system-ui, sans-serif';
+      view.textAlign = 'center';
+      view.fillStyle = '#f4d5a7';
+      view.fillText(npc.phase === 'reported' ? 'Сообщает об угоне' : npc.phase === 'protest' ? 'Эй! Это мой транспорт!' : 'Уходит',
+        npc.x, npc.y - 2.2);
+    }
     view.strokeStyle = '#292f28a3';
     view.lineWidth = 0.19;
     view.beginPath();
@@ -2871,12 +2901,13 @@
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');
     }
-    const paused = mapOpen || settingsOpen || races.isDialogOpen() || vehicleCommand || detailsLoading;
+    const paused = mapOpen || settingsOpen || races.isDialogOpen() ||
+      (vehicleCommand && vehicleCommand.request.action !== 'takeover') || detailsLoading;
     if (!canDrive()) nitroActive = false;
     if (!paused) {
       if (crossing) updateCrossing(dt);
       else {
-        traffic.update(dt, focus.altitude ? car : focus, weather.current, playerMode === 'car' ? carModels[selectedCar] : null);
+        if (!networkTraffic) traffic.update(dt, focus.altitude ? car : focus, weather.current, playerMode === 'car' ? carModels[selectedCar] : null);
         if (playerMode === 'transport') worldActors.update(dt);
         else if (playerMode === 'foot') updatePedestrian(dt);
         else if (playerMode === 'car') {

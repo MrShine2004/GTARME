@@ -50,3 +50,24 @@ test('an occupied aircraft survives cleanup and is replaced after a disconnect i
   fleet.tick(players, 9000);
   assert.deepEqual(fleet.snapshot().vehicles, []);
 });
+
+test('an absent owner does not grant a passenger the steering wheel of a private car', () => {
+  const fleet = new Fleet({ sites: [] });
+  const driver = { x: 100, y: 100, angle: 0, mode: 'car', model: 'vaz', health: 3 };
+  const foot = { ...driver, x: 103, mode: 'foot' };
+  fleet.sync('owner', { ...driver }, {}, null, 100);
+  const vehicle = fleet.snapshot('owner').vehicles.find(({ owner }) => owner === 'owner');
+  function send(id, action, player, options = {}) {
+    fleet.sync('guest', { ...player }, { vehicleId: id === 'board' ? null : vehicle.id,
+      vehicleCommand: { id, action, vehicleId: vehicle.id, ...options } }, foot, 200);
+    return fleet.snapshot('guest').vehicleAck.status;
+  }
+  assert.equal(send('board', 'board', foot, { seat: 1 }), 'boarded');
+  fleet.disconnect('owner', 300);
+  const riding = { ...foot, mode: 'passenger' };
+  assert.equal(fleet.present('guest', riding).vehicleId, vehicle.id);
+  assert.equal(send('take', 'take-wheel', riding), 'unavailable');
+  assert.equal(send('leave', 'release', riding, { exit: { x: 100, y: 103.2, angle: 0 } }), 'released');
+  fleet.tick(new Map(), 1000);
+  assert(!fleet.snapshot('guest').vehicles.some(({ id }) => id === vehicle.id));
+});

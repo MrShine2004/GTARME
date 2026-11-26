@@ -1,0 +1,79 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const Fleet = require('../fleet.cjs');
+const NpcTransport = require('../npc-transport.cjs');
+const { isWater } = require('../world-geography.cjs');
+
+test('NPC interaction reuses mapped specialty vehicles and checks range, timing and competing requests', () => {
+  const mapped = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js'),
+    ...require('../dist/river-transport.js')];
+  const types = ['bicycle', 'scooter', 'motorcycle', 'van', 'tractor', 'motorboat', 'kayak'];
+  const sites = types.map((type) => mapped.find((site) => site.type === type));
+  const fleet = new Fleet({ sites, exitClear: (point) => !isWater(point.x, point.y) });
+  const npc = new NpcTransport(fleet);
+  fleet.npc = npc;
+  const poseAt = (site) => ({ x: site.shoreX ?? site.x + 3, y: site.shoreY ?? site.y, angle: site.angle, mode: 'foot', health: 3 });
+  const players = new Map([['a', poseAt(sites[0])]]);
+  const attack = (id, vehicle, who, now, previous = who) => fleet.sync(id, { ...who }, {
+    vehicleCommand: { id: `take-${now}-${id}`, action: 'takeover', vehicleId: vehicle.id },
+  }, previous, now);
+
+  for (const [index, site] of sites.entries()) {
+    const now = index * 10000 + 100;
+    const who = poseAt(site);
+    players.set('a', who);
+    fleet.spawn(site, now);
+    const vehicle = [...fleet.vehicles.values()].find((v) => v.siteId === site.id);
+    // Mature the actual fleet's parked vehicle and let the server assign its driver.
+    npc.update(players, now + 5000);
+    assert(vehicle.npcDriver, site.type);
+    const previousDriver = vehicle.npcDriver;
+    attack('b', vehicle, { ...who, x: who.x + 100 }, now + 5001);
+    assert.equal(fleet.replies.get('b').status, 'unavailable');
+    const defensive = site.type === 'van' || site.type === 'tractor' || site.type === 'motorboat';
+    if (defensive) {
+      attack('a', vehicle, who, now + 5001);
+      assert.equal(fleet.replies.get('a').status, 'resisted');
+      assert.equal(vehicle.driver, previousDriver);
+    }
+    attack('a', vehicle, who, now + 5002);
+    assert.equal(fleet.replies.get('a').status, 'pending');
+    attack('b', vehicle, who, now + 5003);
+    assert.equal(fleet.replies.get('b').status, 'unavailable');
+    npc.resolve(now + 5300, players);
+    assert.equal(vehicle.driver, previousDriver);
+    npc.resolve(now + 6400, players);
+    assert.equal(vehicle.driver, 'a');
+    assert.equal(fleet.replies.get('a').status, 'claimed');
+    const protest = npc.snapshot(who).find(({ id }) => id === previousDriver);
+    assert.equal(protest.phase, 'protest');
+    npc.react(now + 8100, 0.12);
+    assert.equal(npc.snapshot(who).find(({ id }) => id === previousDriver).phase, 'flee');
+    npc.react(now + 11500, 0.12);
+    if (defensive) {
+      assert.equal(npc.snapshot(who).find(({ id }) => id === previousDriver).phase, 'reported');
+    }
+    fleet.disconnect('a', now + 12000);
+    fleet.vehicles.delete(vehicle.id);
+  }
+});
+
+test('an abandoned takeover attempt leaves the NPC in control', () => {
+  const site = { id: 'local-bike', type: 'bicycle', name: 'Test', x: 300, y: 300, angle: 0 };
+  const fleet = new Fleet({ sites: [site] });
+  const npc = new NpcTransport(fleet);
+  fleet.npc = npc;
+  const player = { x: 302, y: 300, angle: 0, mode: 'foot', health: 3 };
+  fleet.spawn(site, 100);
+  const [vehicle] = fleet.vehicles.values();
+  npc.attach(vehicle);
+  fleet.sync('a', { ...player }, { vehicleCommand: { id: 'start', action: 'takeover', vehicleId: vehicle.id } }, player, 800);
+  assert.equal(fleet.replies.get('a').status, 'pending');
+  const drivers = new Map([['a', { ...player, x: 409 }]]);
+  npc.resolve(1500, drivers);
+  assert.equal(vehicle.driver, vehicle.npcDriver);
+  assert.equal(fleet.replies.get('a').status, 'unavailable');
+  assert.equal(npc.snapshot(player).length, 0);
+});

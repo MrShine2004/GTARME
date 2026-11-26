@@ -145,5 +145,7 @@
     return Object.hasOwn(legacyIds, id) ? legacyIds[id] : id;
   }
 
-  window.DriveCars = Object.freeze({ models: Object.freeze(models), catalog, normalizeId });
+  const api = Object.freeze({ models: Object.freeze(models), catalog, normalizeId });
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else window.DriveCars = api;
 })();

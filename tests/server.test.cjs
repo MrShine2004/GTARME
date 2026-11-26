@@ -8,7 +8,7 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { sites } = require('../fleet-sites.json');
 
-test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 25000 }, async (t) => {
+test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 40000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
   delete env.GOOGLE_MAPS_PERMITTED;
@@ -181,6 +181,7 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   assert.deepEqual(transfer.vehicles.find((v) => v.id === personal.id).seats.slice(0, 3), [front.id, pilot.id, rear.id]);
   const stopped = { ...front, x: pilot.x, y: pilot.y, mode: 'car', vehicleId: personal.id };
   await snapshot(stopped);
+  assert.equal((await send(stopped, 'handoff', { seat: 2 })).vehicleAck.status, 'unavailable');
   const exit = { x: pilot.x, y: pilot.y + 3.2, angle: 0 };
   const exited = await send({ ...rear, mode: 'passenger', vehicleId: personal.id }, 'release', { exit });
   assert.equal(exited.vehicleAck.status, 'released');
@@ -196,4 +197,43 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   assert.equal(owned.driver, null);
   assert.equal(owned.seats[1], pilot.id);
   assert.equal((await send(stillRiding, 'take-wheel')).vehicleAck.status, 'claimed');
+
+  const { district } = require('../world-geography.cjs');
+  const walker = { ...player(district.spawn.x), y: district.spawn.y, mode: 'foot' };
+  let movingNpc;
+  for (let i = 0; i < 35 && !movingNpc; i++) {
+    movingNpc = (await snapshot(walker)).vehicles.find((v) => v.traffic && v.npcDriver && v.speed > 6);
+    if (!movingNpc) await delay(120);
+  }
+  assert(movingNpc, 'server simulates a moving NPC car near the start');
+  const forward = (vehicle, meters) => ({ x: vehicle.x + Math.cos(vehicle.angle) * meters,
+    y: vehicle.y + Math.sin(vehicle.angle) * meters, angle: vehicle.angle });
+  Object.assign(walker, forward(movingNpc, 4.5));
+  const taking = { id: randomUUID(), vehicleId: movingNpc.id, action: 'takeover' };
+  assert.equal((await snapshot({ ...walker, vehicleCommand: taking })).vehicleAck.status, 'unavailable');
+  let slowing;
+  for (let i = 0; i < 50; i++) {
+    await delay(70);
+    slowing = (await snapshot(walker)).vehicles.find((v) => v.id === movingNpc.id);
+    if (slowing?.speed <= 4.9) break;
+  }
+  assert(slowing?.speed > 0 && slowing.speed < 5, 'NPC slows near a pedestrian and is still moving');
+  const challenge = { ...taking, id: randomUUID() };
+  const attempting = await snapshot({ ...walker, vehicleCommand: challenge });
+  assert.equal(attempting.vehicleAck.status, 'pending');
+  assert.equal(attempting.vehicles.find((v) => v.id === movingNpc.id).driver, movingNpc.npcDriver);
+  let stolen;
+  for (let i = 0; i < 32; i++) {
+    const view = await snapshot(walker);
+    if (view.vehicleAck.status !== 'pending') { stolen = view; break; }
+    await delay(95);
+  }
+  assert.equal(stolen?.vehicleAck.status, 'claimed');
+  const takenCar = stolen.vehicles.find((v) => v.id === movingNpc.id);
+  assert.equal(takenCar.driver, walker.id);
+  assert(!takenCar.traffic && !takenCar.npcDriver);
+  assert.equal(stolen.npcReactions.find((npc) => npc.id === movingNpc.npcDriver)?.vehicleId, movingNpc.id);
+  const witnessView = await snapshot({ ...rear, ...forward(takenCar, 2), mode: 'foot' });
+  assert.equal(witnessView.vehicles.find((v) => v.id === movingNpc.id).driver, walker.id);
+  assert(witnessView.npcReactions.some((npc) => npc.id === movingNpc.npcDriver));
 });

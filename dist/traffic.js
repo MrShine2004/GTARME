@@ -1,4 +1,4 @@
-(() => {
+((root) => {
   'use strict';
 
   const paints = ['#c5c1b6', '#6a777e', '#60544d', '#692d31', '#355262', '#a19c82', '#303439'];
@@ -7,7 +7,19 @@
   const key = (x, y) => `${x},${y}`;
   const nodeKey = (segment, forward) => forward ? key(segment.endX, segment.endY) : key(segment.x, segment.y);
 
-  function createTraffic(segments, nearby, safe) {
+  function pavement(road) {
+    const surface = road.surface || '';
+    if (/gravel|fine_gravel|compacted|pebblestone/.test(surface)) return 'gravel';
+    if (surface === 'mud' || surface === 'sand' || surface === 'grass') return surface;
+    if (/ground|dirt|earth|unpaved/.test(surface)) return 'dirt';
+    if (/sett|paving_stones|cobblestone|concrete/.test(surface)) return 'stone';
+    return !surface && road.kind === 'track' ? 'dirt' : 'asphalt';
+  }
+
+  function createTraffic(segments, nearby, safe, {
+    cars = root.DriveCars, spawnMin = 70, spawnMax = 360, onSpawn = () => true, onRemove = () => {},
+    preserve = () => false,
+  } = {}) {
     const vehicles = [];
     let nodes = null;
     let density = 35;
@@ -45,7 +57,7 @@
     }
 
     function spawn(player) {
-      const options = [...nearby({ left: player.x - 350, top: player.y - 350, right: player.x + 350, bottom: player.y + 350 })].filter(allowed);
+      const options = [...nearby({ left: player.x - spawnMax, top: player.y - spawnMax, right: player.x + spawnMax, bottom: player.y + spawnMax })].filter(allowed);
       if (!options.length) return;
       for (let attempt = 0; attempt < 22; attempt++) {
         const segment = options[Math.floor(Math.random() * options.length)];
@@ -53,12 +65,14 @@
         const progress = segment.length * (0.13 + Math.random() * 0.74);
         const position = placement(segment, forward, progress);
         const away = distance(position.x, position.y, player);
-        if (away < 70 || away > 360 || !safe(position.x, position.y)) continue;
+        if (away < spawnMin || away > spawnMax || !safe(position.x, position.y)) continue;
         if (vehicles.some((vehicle) => distance(position.x, position.y, vehicle) < 15)) continue;
         const color = paints[Math.floor(Math.random() * paints.length)];
-        const catalog = window.DriveCars.catalog;
+        const catalog = cars.catalog;
         const model = catalog[Math.floor(Math.random() * catalog.length)];
-        vehicles.push({ ...position, segment, forward, progress, speed: actualLimit(segment) * 0.6, color, model, style: 0.83 + Math.random() * 0.24 });
+        const vehicle = { ...position, segment, forward, progress, speed: actualLimit(segment) * 0.6, color, model, style: 0.83 + Math.random() * 0.24 };
+        if (!onSpawn(vehicle)) return;
+        vehicles.push(vehicle);
         return;
       }
     }
@@ -79,11 +93,12 @@
       return choice[Math.floor(Math.random() * choice.length)] || null;
     }
 
-    function targetSpeed(vehicle, player, grip) {
+    function targetSpeed(vehicle, obstacles, grip) {
+      if (vehicle.brakingForNpcExit) return 0;
       const cosine = Math.cos(vehicle.angle);
       const sine = Math.sin(vehicle.angle);
       let speed = actualLimit(vehicle.segment) * vehicle.style * grip;
-      for (const other of [...vehicles, player]) {
+      for (const other of obstacles) {
         if (other === vehicle) continue;
         const dx = other.x - vehicle.x;
         const dy = other.y - vehicle.y;
@@ -94,25 +109,34 @@
       return speed;
     }
 
-    function update(dt, player, weather, playerModel = null) {
+    function remove(vehicle) {
+      const index = vehicles.indexOf(vehicle);
+      if (index >= 0) {
+        vehicles.splice(index, 1);
+        onRemove(vehicle);
+      }
+    }
+
+    function update(dt, player, weather, playerModel = null, viewers = [player], actors = [player]) {
       if (!density) return;
       if (!nodes) connectRoads();
       const maximum = Math.max(1, Math.round(density * 0.22));
       const grip = weather ? Math.max(0.38, 1 - weather.wet * 0.18 - weather.snow * 0.26 - weather.ice * 0.42) : 1;
+      const obstacles = [...vehicles, ...actors];
       for (let index = vehicles.length - 1; index >= 0; index--) {
         const vehicle = vehicles[index];
-        if (distance(vehicle.x, vehicle.y, player) > 420 || index >= maximum) {
-          vehicles.splice(index, 1);
+        if (!preserve(vehicle) && (!viewers.some((viewer) => distance(vehicle.x, vehicle.y, viewer) <= 420) || index >= maximum)) {
+          remove(vehicle);
           continue;
         }
-        const target = targetSpeed(vehicle, player, grip);
+        const target = targetSpeed(vehicle, obstacles, grip);
         vehicle.speed += (target - vehicle.speed) * Math.min(1, dt * grip * (target < vehicle.speed ? 4 : 1.5));
         let nextSegment = vehicle.segment, nextForward = vehicle.forward;
         let nextProgress = vehicle.progress + vehicle.speed * dt;
         if (nextProgress > vehicle.segment.length) {
-          const next = continuation(vehicle);
+          const next = continuation(vehicle) || (preserve(vehicle) ? { segment: vehicle.segment, forward: !vehicle.forward } : null);
           if (!next) {
-            vehicles.splice(index, 1);
+            remove(vehicle);
             continue;
           }
           nextProgress = Math.min(next.segment.length, nextProgress - vehicle.segment.length);
@@ -127,8 +151,8 @@
           y: vehicle.y + (nextPosition.y - vehicle.y) * Math.min(1, dt * 18),
         };
         if (playerModel) {
-          const npcModel = window.DriveCars.models[vehicle.model];
-          const test = window.DrivePhysics.vehicleContact;
+          const npcModel = cars.models[vehicle.model];
+          const test = root.DrivePhysics.vehicleContact;
           const overlap = test(proposed, npcModel, player, playerModel);
           if (overlap && overlap.depth >= (test(vehicle, npcModel, player, playerModel)?.depth ?? 0)) {
             vehicle.speed = 0;
@@ -138,17 +162,17 @@
         Object.assign(vehicle, proposed, { progress: nextProgress, segment: nextSegment, forward: nextForward });
       }
       spawnDelay -= dt;
-      if (vehicles.length < maximum && spawnDelay <= 0) {
+      if (player && vehicles.length < maximum && spawnDelay <= 0) {
         spawnDelay = Math.max(0.19, 0.77 - density * 0.0054);
         spawn(player);
       }
     }
 
-    function contact(pose, playerModel, metersPerUnit) {
+    function contact(pose, playerModel, metersPerUnit, population = vehicles) {
       let deepest = null;
-      for (const vehicle of vehicles) {
-        const model = window.DriveCars.models[vehicle.model];
-        const overlap = window.DrivePhysics.vehicleContact(pose, playerModel, vehicle, model, metersPerUnit);
+      for (const vehicle of population) {
+        const model = cars.models[vehicle.model];
+        const overlap = root.DrivePhysics.vehicleContact(pose, playerModel, vehicle, model, metersPerUnit);
         if (!overlap || (deepest && deepest.depth >= overlap.depth)) continue;
         deepest = { ...overlap, mass: model.massKg, velocityX: Math.cos(vehicle.angle) * vehicle.speed,
           velocityY: Math.sin(vehicle.angle) * vehicle.speed };
@@ -167,8 +191,10 @@
       spawnDelay = 0;
     }
 
-    return { update, contact, reset, setDensity, vehicles };
+    return { update, contact, reset, setDensity, remove, vehicles };
   }
 
-  window.RoadTraffic = { create: createTraffic };
-})();
+  const api = { create: createTraffic, pavement };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.RoadTraffic = api;
+})(typeof window === 'object' ? window : globalThis);

@@ -49,7 +49,7 @@ class Fleet {
   retire(vehicle, now) {
     if (vehicle.driver || Object.keys(vehicle.passengers).length) return;
     this.vehicles.delete(vehicle.id);
-    this.cooldown.set(vehicle.siteId, now + 2500);
+    if (vehicle.siteId) this.cooldown.set(vehicle.siteId, now + 2500);
   }
 
   release(id, now, returnHome = false) {
@@ -59,6 +59,7 @@ class Fleet {
     vehicle.driver = null;
     vehicle.speed = 0;
     vehicle.parkedAt = now;
+    if (!vehicle.owner && !Object.keys(vehicle.passengers).length) vehicle.locked = false;
     if (!vehicle.owner && (returnHome || vehicle.altitude > 0.15)) this.retire(vehicle, now);
   }
 
@@ -81,6 +82,7 @@ class Fleet {
     const ride = this.byPassenger.get(id);
     if (!ride) return;
     delete ride.vehicle.passengers[ride.seat];
+    if (!ride.vehicle.owner && !ride.vehicle.driver && !Object.keys(ride.vehicle.passengers).length) ride.vehicle.locked = false;
     this.byPassenger.delete(id);
   }
 
@@ -116,13 +118,17 @@ class Fleet {
     const driving = this.drivenBy(id);
     const riding = this.byPassenger.get(id);
     if (!target || player.health <= 0) return 'unavailable';
+    if (action === 'takeover' && this.npc && !lockReturn && !driving && !riding && previous?.mode === 'foot' && this.inWorld(player)) {
+      return this.npc.stage(target, id, data.vehicleCommand.id, player, now);
+    }
     if (action === 'access' && driving === target) {
       target.locked = !target.locked;
       return 'updated';
     }
     if (action === 'handoff' && driving === target && !lockReturn && target.speed <= 1 && target.altitude <= 0.15) {
       const next = target.passengers[seat];
-      if (next && this.byPassenger.get(next)?.vehicle === target) {
+      const ownerAllows = !target.owner || target.owner === id || target.owner === next;
+      if (next && ownerAllows && this.byPassenger.get(next)?.vehicle === target) {
         this.leavePassenger(next);
         this.release(id, now);
         target.driver = next;
@@ -133,7 +139,7 @@ class Fleet {
       }
     }
     if (riding?.vehicle === target) {
-      if (action === 'take-wheel' && !target.driver && (!target.owner || target.owner === id || target.orphaned) && !lockReturn) {
+      if (action === 'take-wheel' && !target.driver && (!target.owner || target.owner === id) && !lockReturn) {
         this.leavePassenger(id);
         target.driver = id;
         target.drivenAt = now;
@@ -160,7 +166,8 @@ class Fleet {
       this.putPassenger(id, target, seat);
       return 'boarded';
     }
-    if (canBoard && action === 'claim' && !target.driver && (!target.owner || target.owner === id)) {
+    if (canBoard && action === 'claim' && !target.driver && (!target.owner || target.owner === id) &&
+        (!target.locked || target.owner === id)) {
       target.driver = id;
       target.drivenAt = now;
       if (!target.owner || target.owner !== id) this.byDriver.set(id, target);
@@ -191,7 +198,8 @@ class Fleet {
       if (vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < this.idleMs) continue;
       const near = everyone.some((player) => distance(vehicle, player) <
         (airborne(vehicle.type) ? 16000 : localRanges[vehicle.type] || 8000));
-      const displaced = distance(vehicle, this.siteById.get(vehicle.siteId)) > 35;
+      const site = this.siteById.get(vehicle.siteId);
+      const displaced = !site || distance(vehicle, site) > 35;
       if (!near || displaced) this.retire(vehicle, now);
     }
     const demand = [];
@@ -287,14 +295,16 @@ class Fleet {
 
   snapshot(id, player) {
     const vehicles = [];
-    for (const { drivenAt, parkedAt, orphaned, passengers, ...vehicle } of [...this.vehicles.values(), ...(id ? this.personal.values() : [])]) {
+    for (const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, ...vehicle }
+      of [...this.vehicles.values(), ...(id ? this.personal.values() : [])]) {
       const seats = Array.from({ length: capacity(vehicle) }, (_, seat) => seat ? passengers[seat] || null : vehicle.driver);
       if (!player || vehicle.owner === id || seats.includes(id) || distance(vehicle, player) < 24000) {
-        vehicles.push({ ...vehicle, seats });
+        vehicles.push({ ...vehicle, seats, ...(vehicle.owner ? { ownerOnline: !orphaned } : {}) });
       }
     }
     const ack = this.replies.get(id);
-    return { vehicles, vehicleAck: ack ? { ...ack, vehicle: this.drivenBy(id)?.id || this.byPassenger.get(id)?.vehicle.id || null } : null };
+    return { vehicles, npcReactions: player && this.npc ? this.npc.snapshot(player) : [],
+      vehicleAck: ack ? { ...ack, vehicle: this.drivenBy(id)?.id || this.byPassenger.get(id)?.vehicle.id || null } : null };
   }
 }
 
