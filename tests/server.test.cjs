@@ -300,16 +300,11 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'use')))).map((r) => r.survival);
   assert.deepEqual(views.map(({ self }) => self.ammo).sort((a, b) => a - b), [12, 29]);
   assert(views.every(({ searched }) => searched.includes(shelter.id + ':0')));
-  let observedWave = false;
-  for (let tick = 0; tick < 135 && !observedWave; tick++) {
-    views = (await Promise.all(survivors.map((guest) => coop(guest, {})))).map((r) => r.survival);
-    if (views.every(({ wave }) => wave === 1)) {
-      assert.deepEqual(views[0].zombies.map(({ id }) => id), views[1].zombies.map(({ id }) => id));
-      observedWave = true;
-    } else await delay(240);
-  }
-  assert(observedWave, 'clients share the first wave');
+  assert(views.every(({ phase }) => phase === 'active'));
+  assert.deepEqual(views[0].population, views[1].population);
+  assert(views[0].population.residents > 0, 'clients share one finite settlement population');
+  assert(views.every(({ zombies }) => zombies.length < views[0].population.total), 'hidden infected are excluded from the snapshot');
   await coop(survivors[0], {}, 'leave');
-  assert.equal((await coop(survivors[1], {})).survival.team.length, 1);
+  assert.equal((await coop(survivors[1], {})).survival.crew, 1);
 
 });

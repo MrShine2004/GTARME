@@ -3,6 +3,8 @@
 const { randomBytes } = require('node:crypto');
 const { areaFor } = require('./survival-areas.cjs');
 const { difficulty } = require('./dist/survival-scenarios.js');
+const { daylight } = require('./dist/weather-view.js');
+const { seedPopulation, migrations, coordinates } = require('./survival-population.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const doorIn = (b) => ({ x: b.width / 2, y: b.height - 0.9 });
@@ -61,7 +63,7 @@ function visible(area, actor, target) {
 
 function sees(room, a, b) {
   const { area } = room;
-  if (a.inside === b.inside) return distance(a, b) <= (a.inside ? 18 : 62) && visible(area, a, b);
+  if (a.inside === b.inside) return distance(a, b) <= (a.inside ? 18 : 62 * room.visibility) && visible(area, a, b);
   const inside = a.inside ? a : b, outside = a.inside ? b : a;
   if (outside.inside || room.closed.has(inside.inside)) return false;
   const building = area.byBuilding.get(inside.inside);
@@ -72,6 +74,13 @@ function sees(room, a, b) {
   if (!inOpening(building, x) || !visible(area, inside, { x, y: building.height - 0.02, inside: inside.inside })) return false;
   const edge = toWorld(building, x, building.height + 0.03);
   return visible(area, outside, { ...edge, inside: null });
+}
+
+function inView(area, viewer, target) {
+  const from = coordinates(area, viewer), to = coordinates(area, target);
+  if (distance(from, to) < 3 || !Number.isFinite(viewer.angle)) return true;
+  const direction = Math.atan2(to.y - from.y, to.x - from.x);
+  return Math.cos(direction - viewer.angle) >= -0.28;
 }
 
 function move(area, actor, dx, dy) {
@@ -146,8 +155,13 @@ class Survival {
   leave(id) {
     const room = this.membership.get(id);
     if (!room) return;
+    const character = room.members.get(id);
+    character.move = { x: 0, y: 0 };
+    character.reload = null;
+    room.characters.set(id, character);
+    if (room.characters.size > 24) room.characters.delete(room.characters.keys().next().value);
     room.members.delete(id);
-    if (!room.members.size) this.rooms.delete(room.code);
+    if (!room.members.size) room.emptySince = room.last;
     this.membership.delete(id);
   }
 
@@ -167,18 +181,22 @@ class Survival {
         const code = privateRoom ? randomBytes(4).toString('hex') : command.code ||
           (region === 'kozmo' && level === 'normal' ? 'public' : `public:${region}:${level}`);
         room = this.rooms.get(code);
-        if ((!room || room.phase === 'lost') && (publicRoom || privateRoom) && this.rooms.size < 24) {
+        if ((!room || room.phase === 'lost') && (publicRoom || privateRoom) && (room || this.rooms.size < 24)) {
           const area = areaFor(region);
           if (!area) return null;
           if (room) for (const member of room.members.keys()) this.membership.delete(member);
-          room = { code, publicRoom, area, level, phase: 'prepare', wave: 0,
-            next: now + 32000 / difficulty[level].alert, members: new Map(), zombies: [],
+          room = { code, publicRoom, area, level, phase: 'active', visibility: 1,
+            seed: randomBytes(2).readUInt16LE(), nextHorde: now + 300000 / difficulty[level].alert,
+            nextWanderer: now + 95000 / difficulty[level].alert, members: new Map(), characters: new Map(), zombies: [],
             searched: new Map(), stock: new Map(), ground: [], boards: new Map(), closed: new Set(),
-            flashes: [], serial: 0, last: now, started: now };
+            flashes: [], noises: new Map(), serial: 0, last: now, started: now };
+          seedPopulation(room);
           this.rooms.set(code, room);
         }
         if (!room || room.members.size >= 6 || room.phase === 'lost') return null;
-        room.members.set(id, newMember(id, room.area.origin, now));
+        room.members.set(id, room.characters.get(id) || newMember(id, room.area.origin, now));
+        room.characters.delete(id);
+        room.emptySince = undefined;
         this.membership.set(id, room);
       }
     }
@@ -207,6 +225,7 @@ class Survival {
     const doorway = nearDoor ? building : !building && buildings.find((site) =>
       Math.hypot(member.x - site.door.wallX, member.y - site.door.wallY) <= 1.7);
     if (command.action === 'door' && doorway) {
+      room.noises.set(member.id, { x: member.x, y: member.y, inside: member.inside, range: 7, until: now + 1000 });
       if (room.closed.delete(doorway.id)) return 'Дверь открыта.';
       room.closed.add(doorway.id);
       return 'Дверь закрыта.';
@@ -293,7 +312,7 @@ class Survival {
           if (Object.values(stock).some(Boolean)) room.stock.set(key, stock);
           else {
             room.stock.delete(key);
-            room.searched.set(key, now + 95000);
+            room.searched.set(key, true);
           }
           return 'Припасы добавлены в инвентарь.';
         }
@@ -367,30 +386,16 @@ class Survival {
       room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside,
         length, melee: !weapon.ammo, until: now + 190 });
     }
-    room.noise = { x: member.x, y: member.y, inside: member.inside, range: weapon.noise, until: now + 6500 };
+    room.noises.set(member.id, { x: member.x, y: member.y, inside: member.inside, range: weapon.noise, until: now + 6500 });
     return '';
-  }
-
-  spawn(room) {
-    const { byBuilding, origin, dry } = room.area;
-    const count = Math.min(18, Math.ceil((3 + room.wave * 2 + room.members.size) * difficulty[room.level].density));
-    const first = [...room.members.values()].find((member) => member.health > 0);
-    const at = first?.inside ? byBuilding.get(first.inside).door : first || origin;
-    room.alert = { x: at.x, y: at.y, inside: null };
-    for (let i = 0; i < 90 && room.zombies.length < count; i++) {
-      const angle = i * 2.39996 + room.wave;
-      const r = 20 + i % 8 * 4;
-      const x = at.x + Math.cos(angle) * r, y = at.y + Math.sin(angle) * r;
-      if (!dry(x, y) || room.zombies.some((zombie) => distance(zombie, { x, y }) < 2)) continue;
-      room.zombies.push({ id: ++room.serial, x, y, angle, inside: null, health: room.wave === 1 ? 1 : 2, attack: 0 });
-    }
   }
 
   direct(z, target, dt, room) {
     const { area } = room;
     const { shapes, dry } = area;
     const heading = Math.atan2(target.y - z.y, target.x - z.x);
-    const step = dt * Math.min(3.4, 1.75 + room.wave * 0.23);
+    const step = Math.min(dt * (1.55 + difficulty[room.level].alert * 0.6), distance(z, target));
+    if (!(step > 0)) return;
     const wanted = !z.inside && !visible(area, z, target) ? z.detour || target : target;
     const angle = wanted === target ? heading : Math.atan2(wanted.y - z.y, wanted.x - z.x);
     const before = { x: z.x, y: z.y };
@@ -413,76 +418,100 @@ class Survival {
     if (visible(area, z, target)) z.detour = null;
   }
 
+  approachDoor(room, z, target, now, dt) {
+    const site = room.area.byBuilding.get(z.inside || target.inside);
+    const entry = z.inside ? doorIn(site) : site.door;
+    if (distance(z, entry) > 0.8) {
+      this.direct(z, { ...entry, inside: z.inside }, dt, room);
+      return;
+    }
+    if (now < z.attack) return;
+    const guard = room.boards.get(site.id) || 0;
+    if (guard || room.closed.has(site.id)) {
+      z.attack = now + 1600;
+      if (guard) room.boards.set(site.id, guard - 1);
+      else room.closed.delete(site.id);
+      return;
+    }
+    Object.assign(z, z.inside ? { ...site.door, inside: null } : { ...doorIn(site), inside: site.id });
+    z.detour = null;
+  }
+
+  hunt(room, z, living, noises, now, dt) {
+    const { area } = room;
+    const at = coordinates(area, z);
+    const range = z.inside ? 13 : 26 * (0.52 + 0.48 * room.visibility);
+    const prey = living.filter((member) => member.health > 0 && distance(at, coordinates(area, member)) < range)
+      .sort((a, b) => distance(coordinates(area, a), at) - distance(coordinates(area, b), at))
+      .find((member) => sees(room, z, member));
+    if (prey) {
+      z.trail = { x: prey.x, y: prey.y, inside: prey.inside, until: now + 6000 };
+      if (prey.inside === z.inside && distance(z, prey) < 1.15) {
+        if (now >= z.attack) {
+          prey.health = Math.max(0, prey.health - 1);
+          prey.needs.wounds = Math.min(2, prey.needs.wounds + 1);
+          z.attack = now + 1450 / difficulty[room.level].alert;
+        }
+        return;
+      }
+    } else {
+      const heard = noises.find((noise) => {
+        const cross = noise.inside !== z.inside;
+        if (cross && noise.inside && z.inside) return false;
+        const muffled = cross ? room.closed.has(noise.inside || z.inside) : !visible(area, z, noise);
+        return distance(at, coordinates(area, noise)) < noise.range * (muffled ? 0.42 : cross ? 0.78 : 1);
+      });
+      if (heard) z.trail = { ...heard, until: now + 4200 };
+    }
+    const trail = z.trail;
+    if (trail?.until > now) {
+      if (trail.inside !== z.inside) this.approachDoor(room, z, trail, now, dt);
+      else if (distance(z, trail) > 0.65) this.direct(z, trail, dt, room);
+      return;
+    }
+    if (!z.route) return;
+    const waypoint = z.route[z.waypoint];
+    if (waypoint && z.inside) this.approachDoor(room, z, { inside: null }, now, dt);
+    else if (waypoint && distance(z, waypoint) > 1) this.direct(z, waypoint, dt * 0.72, room);
+    else if (waypoint) z.waypoint++;
+  }
+
   tick(now) {
     for (const room of this.rooms.values()) {
       const { area } = room;
-      const { origin, byBuilding } = area;
-      const dt = Math.min(0.15, (now - room.last) / 1000);
+      const { origin } = area;
+      const dt = Math.max(0, Math.min(0.15, (now - room.last) / 1000));
       room.last = now;
+      if (!room.members.size) {
+        if (now - room.emptySince > 1800000) this.rooms.delete(room.code);
+        continue;
+      }
       room.flashes = room.flashes.filter((shot) => shot.until > now);
       if (room.phase === 'lost') continue;
       const living = [...room.members.values()].filter((member) => member.health > 0);
       if (!living.length) { room.phase = 'lost'; continue; }
       const conditions = this.conditionsAt(origin.x, origin.y, now)?.weather;
+      const sun = daylight(now, area.geo.lat, area.geo.lon);
+      room.visibility = Math.max(0.30, (1 - 0.43 * sun.night - (conditions?.cloudVisual || 0) * 0.10) *
+        (1 - 0.65 * (conditions?.fogVisual || 0) - 0.21 * (conditions?.snowVisual || 0)));
+      for (const [id, noise] of room.noises) if (noise.until <= now) room.noises.delete(id);
+      const noises = [...room.noises.values()].sort((a, b) => b.range - a.range);
       for (const member of living) {
         if (now - member.last > 550) continue;
         finishReload(member, now);
-        const { x, y } = member.move;
+        const { x, y, run } = member.move;
         const step = dt * sustain(member, dt, conditions) / Math.max(1, Math.hypot(x, y));
         walk(member, x * step, y * step, room.closed, area);
+        if (x || y) noises.push({ x: member.x, y: member.y, inside: member.inside, range: run && !member.exhausted ? 14 : 3.2 });
       }
-      if (room.phase === 'prepare' && now >= room.next) {
-        room.phase = 'wave';
-        room.wave++;
-        this.spawn(room);
-      }
-      room.zombies = room.zombies.filter((zombie) => zombie.health > 0);
-      if (room.phase === 'wave' && !room.zombies.length) {
-        room.phase = 'prepare';
-        room.next = now + 15000 / difficulty[room.level].alert;
-        for (const [store, again] of room.searched) if (now >= again) room.searched.delete(store);
-      }
+      const positions = living.map((member) => coordinates(area, member));
+      room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
+        (now >= z.expires || z.waypoint >= z.route.length) &&
+        positions.every((point) => distance(point, coordinates(area, z)) > 76)));
+      migrations(room, living, now);
       for (const z of room.zombies) {
-        const same = living.filter((m) => m.health > 0 && m.inside === z.inside).sort((a, b) => distance(a, z) - distance(b, z));
-        const prey = same.find((m) => distance(m, z) < 24 && visible(area, z, m));
-        if (prey) {
-          z.trail = { x: prey.x, y: prey.y, inside: prey.inside };
-          if (distance(z, prey) < 1.15) {
-            if (now >= z.attack) {
-              prey.health = Math.max(0, prey.health - 1);
-              prey.needs.wounds = Math.min(2, prey.needs.wounds + 1);
-              z.attack = now + 1250;
-            }
-          } else this.direct(z, prey, dt, room);
-          continue;
-        }
-        const noise = room.noise;
-        if (noise?.inside === z.inside && noise.until > now && distance(z, noise) < noise.range) z.trail = noise;
-        if (z.trail && distance(z, z.trail) > 0.85) {
-          this.direct(z, z.trail, dt, room);
-          continue;
-        }
-        const shelter = !z.inside && living.find((member) => member.inside && distance(z, byBuilding.get(member.inside).door) < 45);
-        if (shelter) {
-          const site = byBuilding.get(shelter.inside);
-          if (distance(z, site.door) > 0.9) this.direct(z, site.door, dt, room);
-          else if (now >= z.attack) {
-            z.attack = now + 1600;
-            const guard = room.boards.get(site.id) || 0;
-            if (guard) room.boards.set(site.id, guard - 1);
-            else if (room.closed.has(site.id)) room.closed.delete(site.id);
-            else Object.assign(z, doorIn(site), { inside: site.id, trail: null, detour: null });
-          }
-        } else if (same[0] && (z.inside || same[0].move.run && distance(z, same[0]) < 15)) {
-          this.direct(z, same[0], dt * 0.64, room);
-        } else if (!z.inside && room.alert && distance(z, room.alert) > 2) {
-          this.direct(z, room.alert, dt * 0.75, room);
-        }
-        else if (z.inside) {
-          const site = byBuilding.get(z.inside), door = doorIn(site);
-          if (distance(z, door) < 0.8) Object.assign(z, { ...site.door, inside: null, trail: null, detour: null });
-          else this.direct(z, { ...door, inside: z.inside }, dt, room);
-        }
+        if (z.resident && positions.every((point) => distance(point, coordinates(area, z)) > 90)) continue;
+        this.hunt(room, z, living, noises, now, dt);
       }
     }
   }
@@ -491,22 +520,25 @@ class Survival {
     const { area } = room;
     const { origin, buildings } = area;
     const entity = ({ id, x, y, angle, inside, health }) => ({ id, x, y, angle, inside, health });
-    const seen = [...room.members.values(), ...room.zombies].filter((actor) => actor === self || sees(room, self, actor));
+    const observable = (actor) => actor === self || inView(area, self, actor) && sees(room, self, actor);
+    const team = [...room.members.values()].filter(observable);
+    const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
     const revealed = self.inside ? [self.inside] : buildings.filter((building) =>
-      sees(room, self, { ...doorIn(building), inside: building.id })).map(({ id }) => id);
-    for (const actor of seen) if (actor.inside && !revealed.includes(actor.inside)) revealed.push(actor.inside);
-    return { code: room.publicRoom ? 'public' : room.code, phase: room.phase, wave: room.wave, next: room.next, started: room.started,
+      observable({ ...doorIn(building), inside: building.id })).map(({ id }) => id);
+    for (const actor of [...team, ...zombies]) if (actor.inside && !revealed.includes(actor.inside)) revealed.push(actor.inside);
+    return { code: room.publicRoom ? 'public' : room.code, phase: room.phase, started: room.started,
       location: area.label, level: room.level, bounds: area.box,
+      population: { total: room.initialResidents, residents: room.zombies.filter((z) => z.resident && z.health > 0).length },
       self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
         weight: weight(self), capacity, slots, coat: self.coat, weapon: self.weapon,
         equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => [item, { ...gear }])),
         reloading: Boolean(self.reload),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
-      team: [...room.members.values()].map(entity), zombies: room.zombies.map(entity), shots: room.flashes,
+      crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
       ...(includeBuildings ? { buildings } : {}), layout: area.id + '-doors-1',
       searched: [...room.searched.keys()], closed: [...room.closed], fortifications: Object.fromEntries(room.boards), origin,
       ground: room.ground.filter((p) => p.inside === self.inside && distance(p, self) <= 30 && visible(area, self, p)),
-      visible: seen.map((actor) => actor.id), revealed };
+      revealed };
   }
 }
 

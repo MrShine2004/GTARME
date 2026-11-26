@@ -1048,10 +1048,9 @@
   }
 
   function survivalGoal() {
-    const { phase, wave, next, zombies } = survivalWorld;
-    if (phase === 'prepare') return `Подготовка к волне ${wave + 1} · ${Math.max(0, Math.ceil((next - worldClock.now(performance.now())) / 1000))} с`;
-    if (phase === 'wave') return `Волна ${wave} · заражённых ${zombies.length}`;
-    return 'Группа погибла';
+    const { phase, population } = survivalWorld;
+    if (phase === 'lost') return 'Группа погибла';
+    return population.residents ? `Местные заражённые: ${population.residents}/${population.total}` : 'Район зачищен';
   }
 
   function receiveSurvival(state, pending) {
@@ -3044,7 +3043,7 @@
         if (data.survival) {
           panel.classList.toggle('is-online', true);
           panel.classList.remove('is-offline');
-          label.textContent = `Группа выживания · ${data.survival.team.length}`;
+          label.textContent = `Группа выживания · ${data.survival.crew}`;
           return;
         }
         const sentIds = new Set(shotBatch.map((shot) => shot.id));

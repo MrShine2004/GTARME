@@ -21,14 +21,12 @@
       return { ...actor, ...window.RoomGeometry.toWorld(room, actor.x, actor.y),
         angle: actor.angle + (localAngle ? window.RoomGeometry.rotation(room) : 0) };
     };
-    const visible = (actor) => world.visible.includes(actor.id);
     for (const actor of world.team) {
-      if (!visible(actor)) continue;
       if (actor.health > 0) paintPedestrian(project(actor), actor.id === world.self.id ? '#52add1' : '#b4cf78');
       else marker(ctx, project(actor), 'Нужна помощь', '#ffd092');
     }
     for (const actor of world.zombies) {
-      if (visible(actor) && actor.health > 0) paintPedestrian(project(actor, true), '#8d5439');
+      paintPedestrian(project(actor, true), '#8d5439');
     }
     for (const shot of world.shots) {
       if (shot.inside !== world.self.inside) continue;

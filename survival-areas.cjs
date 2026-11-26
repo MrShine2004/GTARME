@@ -7,6 +7,9 @@ const { toWorld } = require('./dist/room-geometry.js');
 const { locations } = require('./dist/survival-scenarios.js');
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// OpenStreetMap place nodes from outputs/region-mari-el.pbf, snapshot 2026-11-18.
+const population = { kozmo: 20682, yoshkar: 285219, yelasy: 555 };
+const grid = geo.world(district);
 
 const templates = [
   { name: 'Укрытие', width: 10, height: 8, stores: [{ x: 2, y: 2, label: 'Шкаф', ammo: 17, kits: 1, jacket: 1 }, { x: 7, y: 2, label: 'Кухонный шкаф', boards: 2, food: 2, water: 1, knife: 1 }] },
@@ -72,7 +75,43 @@ function createArea(location, place) {
     }
   }
   const byBuilding = new Map(buildings.map((building) => [building.id, building]));
-  return { id: location.id, label: location.label, kind: place.kind, origin, box, shapes, buildings, byBuilding, wall, dry };
+  return { id: location.id, label: location.label, population: population[location.id], origin, box, shapes, buildings,
+    geo: grid.toGeo(origin.x, origin.y),
+    byBuilding, wall, dry, corridors: corridors(box, dry) };
+}
+
+function corridors(box, dry) {
+  const routes = [];
+  const { left, right, top, bottom } = box;
+  for (const road of district.roads) {
+    if (road.kind.endsWith('_link') || road.kind === 'motorway') continue;
+    let route = [];
+    function finish() {
+      if (route.length >= 9) routes.push(route);
+      route = [];
+    }
+    for (let i = 1; i < road.points.length; i++) {
+      const [ax, ay] = road.points[i - 1], [bx, by] = road.points[i];
+      if (Math.min(ax, bx) > right || Math.max(ax, bx) < left || Math.min(ay, by) > bottom || Math.max(ay, by) < top) {
+        finish();
+        continue;
+      }
+      const length = Math.hypot(bx - ax, by - ay);
+      const count = Math.max(1, Math.ceil(length / 6));
+      for (let n = 0; n <= count; n++) {
+        const point = { x: ax + (bx - ax) * n / count, y: ay + (by - ay) * n / count };
+        if (dry(point.x, point.y)) {
+          if (!route.length || distance(route.at(-1), point) > 1) route.push(point);
+        } else finish();
+      }
+    }
+    finish();
+  }
+  function entrance(point) {
+    return Math.min(point.x - left, right - point.x, point.y - top, bottom - point.y);
+  }
+  return routes.map((route) => entrance(route[0]) > entrance(route.at(-1)) ? route.reverse() : route)
+    .sort((a, b) => entrance(a[0]) - entrance(b[0]) || b.length - a.length).slice(0, 24);
 }
 
 function roadside(center, dry) {

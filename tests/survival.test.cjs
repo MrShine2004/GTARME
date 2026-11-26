@@ -30,7 +30,8 @@ test('regional starts use real covered streets and preserve the host difficulty'
     const room = service.membership.get(state.self.id);
     assert(room.area.dry(x, y));
   }
-  assert(city.next < town.next && town.next < village.next);
+  assert(city.population.total > town.population.total && town.population.total > village.population.total);
+  assert(service.membership.get('city').nextHorde < service.membership.get('village').nextHorde);
 });
 
 test('survival items are shared, use real slots and affect stamina, injuries and cold exposure', () => {
@@ -130,7 +131,7 @@ test('guns require the right ammunition and melee condition remains with transfe
   assert.equal(send('second', 'use').self.equipment.knife.condition, 94);
 });
 
-test('players share a real-map shelter, scarce supplies, barricades and an ongoing siege', () => {
+test('players share a real-map shelter and sound can draw a resident through a barricade', () => {
   const service = new Survival();
   let serial = 0;
   let now = 10000;
@@ -163,9 +164,9 @@ test('players share a real-map shelter, scarce supplies, barricades and an ongoi
   assert.equal(blocked.inside, null);
   const observer = { id: 'doorway-observer', ...toWorld(building, building.width / 2, building.height + 0.5), inside: null };
   Object.assign(b, { x: building.width / 2, y: building.height - 0.9 });
-  assert(service.snapshot(room, observer).visible.includes(b.id));
+  assert(service.snapshot(room, observer).team.some(({ id }) => id === b.id));
   room.closed.add(building.id);
-  assert(!service.snapshot(room, observer).visible.includes(b.id));
+  assert(!service.snapshot(room, observer).team.some(({ id }) => id === b.id));
   room.closed.delete(building.id);
   for (const actor of [a, b]) Object.assign(actor, { x: 2, y: 3.3 });
   assert.equal(request('alpha', 'use').self.ammo, 29);
@@ -184,42 +185,58 @@ test('players share a real-map shelter, scarce supplies, barricades and an ongoi
   Object.assign(b, { x: 5, y: 6.5, health: 0 });
   assert.equal(request('alpha', 'use').team.find((m) => m.id === 'beta').health, 2);
 
-  for (let wave = 1; wave <= 3; wave++) {
-    now = room.next;
-    service.tick(now);
-    assert.equal(room.wave, wave);
-    assert(room.zombies.length >= 5);
-    for (const zombie of room.zombies) {
-      Object.assign(zombie, door, { inside: null });
-      service.tick(now += 1601);
-      if (wave === 1 && room.boards.get(building.id) > 0) {
-        for (let i = 0; i < 3; i++) service.tick(now += 1601);
-      }
-      // Arrange one clear encounter at a time; all damage goes through real firing commands.
-      Object.assign(zombie, { x: 5.9, y: 5.1, inside: building.id });
-      Object.assign(a, { x: 5.9, y: 7.1 });
-      for (let attempt = 0; zombie.health > 0 && attempt < 3; attempt++) {
-        if (!a.gear.pistol.rounds) {
-          assert(request('alpha', 'reload').self.reloading);
-          now += 1100;
-        }
-        const state = request('alpha', 'fire', {}, rotation(building) - Math.PI / 2);
-        assert(state.shots.length > 0, 'ammo is available and each shot is visible');
-      }
-      assert.equal(zombie.health, 0);
-      // Allow the inventory outcome to remain independent of wave size in this test.
-      a.ammo += 2;
-      a.health = 3;
-      b.health = 2;
-    }
-    service.tick(now += 80);
-  }
-  assert.equal(room.phase, 'prepare');
-  service.tick(now = room.next);
-  assert.equal(room.wave, 4);
-  assert.equal(room.phase, 'wave');
+  const zombie = { id: 800, ...door, inside: null, attack: 0, health: 2, resident: true };
+  room.zombies = [zombie];
+  room.closed.add(building.id);
+  assert.equal(request('alpha', 'fire').zombies.length, 0, 'closed walls withhold infected coordinates');
+  request('alpha', 'fire', {}, 0);
+  room.noises.get(a.id).until = now + 10000;
+  for (let strike = 0; strike < 5; strike++) service.tick(now += 1650);
+  assert.equal(room.boards.get(building.id), 0);
+  assert.equal(room.closed.has(building.id), false);
+  assert.equal(zombie.inside, building.id);
+  Object.assign(a, { x: 5.9, y: 7.1 });
+  Object.assign(zombie, { x: 5.9, y: 5.1 });
+  request('alpha', 'fire', {}, rotation(building) - Math.PI / 2);
+  assert.equal(request('alpha', 'fire', {}, rotation(building) - Math.PI / 2).population.residents, 0);
+  assert.equal(room.phase, 'active');
   a.health = 0;
   b.health = 0;
   service.tick(now += 80);
   assert.equal(service.sync('alpha', {}, now, true).phase, 'lost');
+});
+
+test('cleared residents stay cleared, while outside groups use only verified road corridors', () => {
+  const service = new Survival();
+  let now = 10000;
+  const join = (id, action, code) => service.sync(id, {
+    survivalCommand: { id, action, code, level: 'hard' },
+  }, now, true);
+  const before = join('a', 'create');
+  const room = service.membership.get('a');
+  assert(room.zombies.some(({ inside }) => inside));
+  assert(room.zombies.some(({ inside }) => !inside));
+  room.zombies.forEach((z) => { z.health = 0; });
+  service.tick(now += 100);
+  assert.equal(service.sync('a', {}, now, true).population.residents, 0);
+  room.members.get('a').water = 0;
+  service.leave('a');
+  service.tick(now += 10000);
+  assert.equal(join('a', 'join', before.code).self.inventory.water, undefined);
+  const returned = join('b', 'join', before.code);
+  assert.equal(returned.population.total, before.population.total);
+  assert.equal(returned.population.residents, 0);
+  assert.equal(returned.phase, 'active');
+  now = room.nextHorde;
+  service.tick(now);
+  const band = room.zombies.filter((z) => z.migration === 'horde');
+  assert(band.length >= 2);
+  const nearest = Math.min(...band.map((z) => Math.hypot(z.x - returned.origin.x, z.y - returned.origin.y)));
+  assert(nearest > 75);
+  assert(band.every((z) => z.route.every((p) => room.area.dry(p.x, p.y))));
+  const lead = band[0];
+  const start = { ...lead };
+  for (let tick = 0; tick < 60; tick++) service.tick(now += 80);
+  assert(Math.hypot(lead.x - start.x, lead.y - start.y) > 2);
+  assert.equal(service.sync('b', {}, now, true).population.residents, 0);
 });
