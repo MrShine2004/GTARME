@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { decode } = require('../dist/weather.js');
 const { daylight, create } = require('../dist/weather-view.js');
+const surface = require('../dist/surface-weather.js');
 
 test('daylight follows the coordinates and season using the same UTC time', () => {
   const summer = Date.UTC(2026, 5, 21, 8, 50);
@@ -12,6 +13,38 @@ test('daylight follows the coordinates and season using the same UTC time', () =
   assert.equal(daylight(Date.UTC(2026, 11, 21, 20, 50), 56.63, 47.89).night, 1);
   const sameTime = Date.UTC(2026, 2, 21, 3);
   assert(daylight(sameTime, 56.63, 47.89).night < daylight(sameTime, 56.63, 0).night);
+});
+
+test('surface cover is anchored to world coordinates and thaws into slush before drying', () => {
+  const ground = surface.create({
+    ground: (x) => x < 16 ? 'asphalt' : 'dirt',
+    clear: (x) => x < 56,
+    sheltered: (x) => x > 16 ? 1 : 0,
+    elevation: () => 100,
+  });
+  const drawn = [];
+  let stamp;
+  const ctx = { save() {}, restore() {}, beginPath() {}, closePath() {}, moveTo(x, y) { stamp = [x, y]; },
+    lineTo() {}, fill() { drawn.push([this.fillStyle, ...stamp]); }, stroke() {} };
+  ground.update(1, 10, 10, { temperature: -7, snow: 1, wet: 1, ice: 0.9 });
+  function capture(box) {
+    drawn.length = 0;
+    ground.paint(ctx, box);
+    return drawn.slice();
+  }
+  const first = capture({ left: 0, top: 0, right: 45, bottom: 30 });
+  const second = capture({ left: 8, top: 8, right: 45, bottom: 30 });
+  for (const color of ['#e5edef', '#466675', '#9dd9eb', '#f1f7fb']) assert(first.some(([ink]) => ink === color));
+  assert(second.every((stamp) => first.some((original) => original.join() === stamp.join())));
+  assert(first.every(([, x]) => x <= 56));
+  assert(ground.at(28, 12).snow > 0.2);
+  for (let i = 0; i < 32; i++) ground.update(1, 10, 10, { temperature: 7, snow: 0 });
+  const thaw = capture({ left: 0, top: 0, right: 45, bottom: 30 });
+  assert(thaw.some(([color]) => color === '#afb7b7'));
+  for (let i = 0; i < 600; i++) ground.update(1, 10, 10, { temperature: 9 });
+  assert.deepEqual(capture({ left: 0, top: 0, right: 45, bottom: 30 }), []);
+  const dem = { columns: 2, rows: 2, heights: [0, 8, 4, 12] };
+  assert.equal(surface.elevationAt(dem, { left: 10, top: 20, width: 2, height: 2 }, 11, 21), 6);
 });
 
 test('falling snow differs from snow cover, and rain, snow and fog reach the renderer', () => {

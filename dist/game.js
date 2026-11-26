@@ -815,8 +815,22 @@
     sceneCache.clear();
     satelliteSceneCache.clear();
     vegetation.clear();
+    groundWeather.invalidate();
   }
 
+  const dem = window.ElevationData;
+  const demBounds = dem && window.DriveGeography.rasterBounds(geoGrid, dem);
+  const groundWeather = window.SurfaceWeather.create({
+    ground: surfaceAt,
+    clear: (x, y) => x >= 0 && y >= 0 && x < width && y < height && dry(x, y) && !hitsBuilding(x, y),
+    elevation: (x, y) => window.SurfaceWeather.elevationAt(dem, demBounds, x, y),
+    sheltered: (x, y) => {
+      for (const { bounds } of tileAt(x, y).buildings) {
+        if (x >= bounds.left - 5 && x <= bounds.right + 5 && y >= bounds.top - 5 && y <= bounds.bottom + 5) return 1;
+      }
+      return worldCoverClassAt(x, y) === 10 ? 0.65 : 0.18;
+    },
+  });
   const detailChunks = window.DriveGeoChunks.create({
     manifest: window.GeographyRegions,
     attach: attachDetails,
@@ -1589,6 +1603,7 @@
     const contactAt = (pose) => carContact(pose, model);
     for (let step = 0; step < stepCount; step++) {
       const next = window.DrivePhysics.step(car, model, stepTime, surfaceAt, weather.current, {
+        surfaceConditions: groundWeather.at,
         throttle: Number(forward) - Number(reverse), brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
       });
       const result = window.DrivePhysics.resolveMotion(car, next, model, stepTime, metersPerUnit, contactAt);
@@ -1704,6 +1719,7 @@
       paintSceneTiles(bounds, true);
       view.restore();
     }
+    groundWeather.paint(view, bounds);
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
     worldActors.draw(view, { left, top, right: endX, bottom: endY }, dt);
     for (const npc of npcReactions) {
@@ -3049,6 +3065,7 @@
     }
     const focus = activeActor();
     weather.update(now, focus.x, focus.y);
+    groundWeather.update(dt, focus.x, focus.y, weather.current);
     const loading = !pendingDeparture && !detailAround(focus);
     if (loading !== detailsLoading) {
       detailsLoading = loading;

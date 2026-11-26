@@ -60,7 +60,9 @@
         const surface = segmentSurface(x, y);
         contact.push(surface);
         const material = surfaces[surface] || surfaces.grass;
-        let grip = material.grip * (1 - material.wet * weather.wet) * (1 - material.snow * weather.snow) * (1 - 0.77 * weather.ice);
+        const conditions = input.surfaceConditions?.(x, y) || weather;
+        let grip = material.grip * (1 - material.wet * conditions.wet) * (1 - material.snow * conditions.snow) *
+          (1 - 0.77 * conditions.ice) * (1 - 0.21 * (conditions.slush || 0));
         const allTerrain = clamp((model.groundClearanceM - 0.14) * 4, 0, 0.44);
         if (material.drag >= 0.03) grip *= 1 + allTerrain * 0.43;
         if (!front && (input.brake || input.drift && Math.abs(input.turn) > 0.1 && speed > 7)) grip *= input.brake ? 0.54 : 0.73;
