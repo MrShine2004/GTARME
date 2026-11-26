@@ -299,7 +299,7 @@
     </aside>
     <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь выживания" hidden>
       <dl>
-        <div><dt>Оружие</dt><dd>Пистолет</dd></div>
+        <div><dt>В руках</dt><dd id="inventoryWeapon"></dd></div>
         <div><dt>Одежда</dt><dd id="inventoryCoat"></dd></div>
         <div><dt>Рюкзак</dt><dd id="inventoryWeight"></dd></div>
         <div><dt>Сытость</dt><dd id="inventoryFed"></dd></div>
@@ -311,6 +311,7 @@
       <label>Предмет <select id="inventoryItem"></select></label>
       <div class="inventory-actions">
         <button id="inventoryUse" type="button" hidden>Использовать</button>
+        <button id="inventoryReload" type="button" hidden>Перезарядить</button>
         <button id="inventoryFortify" type="button" hidden>Укрепить дверь</button>
         <button id="inventoryDrop" type="button">Выложить</button>
         <button id="inventoryGive" type="button">Передать</button>

@@ -35,11 +35,11 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   assert(a.needs.thirst < joined.self.needs.thirst);
   assert.equal(send('first', 'drop', { item: 'jacket' }).self.coat, false);
   assert.equal(send('second', 'use').self.inventory.jacket, 1);
-  Object.assign(a, { health: 2, boards: 1, food: 1, jacket: 1, water: 1 });
+  Object.assign(a, { health: 2, boards: 1, food: 1, jacket: 1, water: 1, shells: 1 });
   a.needs.wounds = 1;
   assert.equal(send('first', 'use-item', { item: 'kits' }).self.needs.wounds, 0);
   a.kits = 1;
-  assert.equal(Object.keys(service.snapshot(room, a).self.inventory).length, 6);
+  assert.equal(Object.keys(service.snapshot(room, a).self.inventory).length, 8);
   const workshop = joined.buildings.find(({ name }) => name === 'Мастерская');
   Object.assign(a, { x: 2, y: 4.2, inside: workshop.id });
   assert.equal(send('first', 'use').self.inventory.hammer, undefined, 'a new stack requires an empty slot');
@@ -47,6 +47,60 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   assert.equal(send('first', 'use').self.inventory.hammer, 1);
   Object.assign(a, { x: workshop.width / 2, y: workshop.height - 0.9 });
   assert.equal(send('first', 'fortify').fortifications[workshop.id], 4);
+});
+
+test('guns require the right ammunition and melee condition remains with transferred gear', () => {
+  const service = new Survival();
+  let now = 10000;
+  let serial = 0;
+  const send = (id, action, options = {}, angle = 0, elapsed = 0) => service.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options }, survivalMove: { angle },
+  }, now += elapsed, true);
+  const joined = send('first', 'create');
+  send('second', 'join', { code: joined.code });
+  const room = service.membership.get('first');
+  const a = room.members.get('first'), b = room.members.get('second');
+  const store = joined.buildings.find(({ name }) => name === 'Охотничий склад');
+  Object.assign(a, { x: 2, y: 3.3, inside: store.id });
+  assert.equal(send('first', 'use').self.inventory.shotgun, 1);
+  send('first', 'use-item', { item: 'shotgun' });
+  const target = { id: 800, x: 6, y: 5, health: 2, inside: store.id };
+  room.zombies.push(target);
+  Object.assign(a, { x: 6, y: 7 });
+  const heading = rotation(store) - Math.PI / 2;
+  assert.equal(send('first', 'fire', {}, heading).shots.length, 0);
+  assert.equal(send('first', 'reload').self.reloading, true);
+  assert.equal(send('first', 'fire', {}, heading, 1000).shots.length, 0);
+  const fired = send('first', 'fire', {}, heading, 700);
+  assert.equal(fired.shots.length, 5);
+  assert.equal(fired.self.equipment.shotgun.rounds, 1);
+  assert.equal(fired.self.inventory.shells, 4);
+  assert.equal(fired.self.inventory.ammo, 38);
+  assert.equal(target.health, 0);
+  const behindCrate = { id: 802, x: 2, y: 0.8, health: 2, inside: store.id };
+  room.zombies.push(behindCrate);
+  Object.assign(a, { x: 2, y: 4, inside: store.id });
+  const blocked = send('first', 'fire', {}, heading, 800);
+  assert(blocked.shots.slice(-5).every(({ length }) => length < 2.2));
+  assert.equal(behindCrate.health, 2);
+  Object.assign(a, { x: 6, y: 7, inside: store.id });
+  send('first', 'reload');
+  now += 1700;
+  Object.assign(b, { x: 6.5, y: 7, inside: store.id });
+  assert.equal(send('first', 'give', { item: 'shotgun' }).self.weapon, null);
+  assert.equal(service.sync('second', {}, now, true).self.equipment.shotgun.rounds, 2);
+  const home = joined.buildings[0];
+  Object.assign(a, { x: 7, y: 3.3, inside: home.id });
+  assert.equal(send('first', 'use').self.inventory.knife, 1);
+  send('first', 'use-item', { item: 'knife' });
+  const other = { id: 801, x: 5, y: 4.4, health: 2, inside: home.id };
+  room.zombies.push(other);
+  Object.assign(a, { x: 5, y: 5 });
+  assert.equal(send('first', 'fire', {}, rotation(home) - Math.PI / 2, 1000).self.equipment.knife.condition, 94);
+  assert.equal(other.health, 1.25);
+  assert.equal(send('first', 'drop', { item: 'knife' }).self.weapon, null);
+  Object.assign(b, { x: 5, y: 5, inside: home.id });
+  assert.equal(send('second', 'use').self.equipment.knife.condition, 94);
 });
 
 test('players share a real-map shelter, scarce supplies, barricades and an ongoing siege', () => {
@@ -117,10 +171,15 @@ test('players share a real-map shelter, scarce supplies, barricades and an ongoi
       // Arrange one clear encounter at a time; all damage goes through real firing commands.
       Object.assign(zombie, { x: 5.9, y: 5.1, inside: building.id });
       Object.assign(a, { x: 5.9, y: 7.1 });
-      while (zombie.health > 0) {
+      for (let attempt = 0; zombie.health > 0 && attempt < 3; attempt++) {
+        if (!a.gear.pistol.rounds) {
+          assert(request('alpha', 'reload').self.reloading);
+          now += 1100;
+        }
         const state = request('alpha', 'fire', {}, rotation(building) - Math.PI / 2);
         assert(state.shots.length > 0, 'ammo is available and each shot is visible');
       }
+      assert.equal(zombie.health, 0);
       // Allow the inventory outcome to remain independent of wave size in this test.
       a.ammo += 2;
       a.health = 3;

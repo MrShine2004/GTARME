@@ -30,15 +30,18 @@
     for (const actor of world.zombies) {
       if (visible(actor) && actor.health > 0) paintPedestrian(project(actor, true), '#8d5439');
     }
-    ctx.strokeStyle = '#ffdb93';
-    ctx.lineWidth = 0.095;
     for (const shot of world.shots) {
       if (shot.inside !== world.self.inside) continue;
       const point = project(shot, true);
       const length = shot.length * (shot.inside ? world.buildings.find(({ id }) => id === shot.inside).scale : 1);
+      ctx.strokeStyle = shot.melee ? '#a0cbce' : '#ffdb93';
+      ctx.lineWidth = shot.melee ? 0.13 : 0.095;
       ctx.beginPath();
-      ctx.moveTo(point.x, point.y);
-      ctx.lineTo(point.x + Math.cos(point.angle) * length, point.y + Math.sin(point.angle) * length);
+      if (shot.melee) ctx.arc(point.x, point.y, length, point.angle - 0.28, point.angle + 0.28);
+      else {
+        ctx.moveTo(point.x, point.y);
+        ctx.lineTo(point.x + Math.cos(point.angle) * length, point.y + Math.sin(point.angle) * length);
+      }
       ctx.stroke();
     }
   }
@@ -51,11 +54,10 @@
       if (world.revealed.includes(building.id)) interior(ctx, world, building);
       else marker(ctx, building.door, building.name, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');
     }
-    const names = { ammo: 'Патроны', kits: 'Аптечка', boards: 'Доски' };
     for (const item of world.ground) {
       const building = world.buildings.find(({ id }) => id === item.inside);
       const point = building ? window.RoomGeometry.toWorld(building, item.x, item.y) : item;
-      marker(ctx, point, `${names[item.item]} ×${item.count}`, '#f3cc88');
+      marker(ctx, point, `${window.SurvivalItems[item.item].label} ×${item.count}`, '#f3cc88');
     }
     actors(ctx, world, paintPedestrian);
   }

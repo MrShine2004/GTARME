@@ -959,6 +959,15 @@
   const survivalItems = window.SurvivalItems;
   let inventorySignature;
 
+  function equippedWeapon(self) {
+    if (!self.weapon) return 'Без оружия';
+    const item = survivalItems[self.weapon];
+    const gear = self.equipment[self.weapon];
+    if (self.reloading) return `${item.label} · перезарядка`;
+    const status = item.weapon.ammo ? `${gear.rounds}/${self.inventory[item.weapon.ammo] || 0}` : `${gear.condition}%`;
+    return `${item.label} · ${status}`;
+  }
+
   function setInventory(open) {
     inventoryPanel.hidden = !(open && survivalWorld);
     inventoryButton.setAttribute('aria-expanded', String(!inventoryPanel.hidden));
@@ -987,7 +996,7 @@
       }));
       if (self.inventory[selected]) inventorySelect.value = selected;
     }
-    const values = { Coat: self.coat ? 'Зимняя куртка' : 'Лёгкая одежда',
+    const values = { Weapon: equippedWeapon(self), Coat: self.coat ? 'Зимняя куртка' : 'Лёгкая одежда',
       Weight: `${carried.length}/${self.slots} · ${self.weight.toFixed(1)}/${self.capacity} кг`,
       Fed: `${Math.round(self.needs.fed)}%`, Thirst: `${Math.round(self.needs.thirst)}%`,
       Warmth: `${Math.round(self.needs.warmth)}%`, Stamina: `${Math.round(self.needs.stamina)}%`,
@@ -1001,8 +1010,13 @@
     const use = byId('inventoryUse');
     use.hidden = !survivalItems[item]?.use;
     use.disabled = self.health === 0 || (item === 'kits' && self.health === 3 && !self.needs.wounds);
-    const useLabel = item === 'jacket' && self.coat ? 'Снять' : survivalItems[item]?.use;
+    const useLabel = item === self.weapon ? 'Убрать' : item === 'jacket' && self.coat ? 'Снять' : survivalItems[item]?.use;
     if (useLabel && use.textContent !== useLabel) use.textContent = useLabel;
+    const reload = byId('inventoryReload');
+    const weapon = survivalItems[self.weapon]?.weapon;
+    reload.hidden = !weapon?.ammo;
+    reload.disabled = !weapon?.ammo || !self.health || self.reloading ||
+      self.equipment[self.weapon].rounds >= weapon.magazine || !self.inventory[weapon.ammo];
     const room = survivalWorld.buildings.find((building) => building.id === self.inside);
     byId('inventoryFortify').hidden = item !== 'boards';
     byId('inventoryFortify').disabled = !self.boards || self.health === 0 || !room ||
@@ -1572,7 +1586,8 @@
   function fireWeapon(angle = pedestrian.angle) {
     if (survivalWorld) {
       if (performance.now() < survivalFireAt || !survivalWorld.self.health) return;
-      survivalFireAt = performance.now() + 340;
+      if (survivalWorld.self.reloading) return;
+      survivalFireAt = performance.now() + (survivalItems[survivalWorld.self.weapon]?.weapon.delay || 400);
       pedestrian.angle = angle;
       requestSurvival('fire');
       return;
@@ -3157,7 +3172,7 @@
       : `E выйти · Shift N₂O · клик/«Огонь» — лазертаг пешком · ♥ ${playerHealth}`;
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     const score = ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
-    const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · Патроны ${survivalWorld.self.ammo} · E поиск · F дверь · I инвентарь` :
+    const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · ${equippedWeapon(survivalWorld.self)} · E поиск · F дверь · I инвентарь · R перезарядка` :
       `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
@@ -3289,6 +3304,10 @@
     }
     if (survivalWorld && !event.repeat && ['KeyH', 'KeyB'].includes(event.code)) {
       requestSurvival(event.code === 'KeyH' ? 'heal' : 'fortify');
+      return;
+    }
+    if (survivalWorld && event.code === 'KeyR') {
+      if (!event.repeat && !mapOpen && !settingsOpen && survivalMenu.hidden) requestSurvival('reload');
       return;
     }
     if (settingsOpen || races.isDialogOpen()) return;
@@ -3445,6 +3464,7 @@
   byId('inventoryClose').addEventListener('click', () => setInventory(false));
   inventorySelect.addEventListener('change', updateInventory);
   byId('inventoryUse').addEventListener('click', () => requestSurvival('use-item', null, inventorySelect.value));
+  byId('inventoryReload').addEventListener('click', () => requestSurvival('reload'));
   byId('inventoryFortify').addEventListener('click', () => requestSurvival('fortify'));
   byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, inventorySelect.value));
   byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, inventorySelect.value));

@@ -25,8 +25,8 @@ function wall(x, y, angle = 0, range = 0) {
 
 const dry = (x, y) => insideBounds({ x, y }) && !isWater(x, y) && wall(x, y) === null;
 const templates = [
-  { name: 'Укрытие', width: 10, height: 8, stores: [{ x: 2, y: 2, label: 'Шкаф', ammo: 17, kits: 1, jacket: 1 }, { x: 7, y: 2, label: 'Кухонный шкаф', boards: 2, ammo: 8, food: 2, water: 1 }] },
-  { name: 'Склад припасов', width: 12, height: 9, stores: [{ x: 2, y: 2, label: 'Стеллаж', ammo: 26, boards: 1, food: 3, water: 3 }, { x: 9, y: 3, label: 'Аптечка', kits: 3 }] },
+  { name: 'Укрытие', width: 10, height: 8, stores: [{ x: 2, y: 2, label: 'Шкаф', ammo: 17, kits: 1, jacket: 1 }, { x: 7, y: 2, label: 'Кухонный шкаф', boards: 2, food: 2, water: 1, knife: 1 }] },
+  { name: 'Охотничий склад', width: 12, height: 9, stores: [{ x: 2, y: 2, label: 'Оружейный ящик', ammo: 26, shells: 6, shotgun: 1 }, { x: 9, y: 3, label: 'Аптечка и припасы', kits: 3, food: 2, water: 2 }] },
   { name: 'Мастерская', width: 11, height: 8, stores: [{ x: 2, y: 3, label: 'Верстак', ammo: 24, boards: 3, hammer: 1 }, { x: 8, y: 2, label: 'Ящик', ammo: 16, kits: 1 }] },
 ];
 const buildings = [];
@@ -68,12 +68,37 @@ const byBuilding = new Map(buildings.map((building) => [building.id, building]))
 const doorIn = (b) => ({ x: b.width / 2, y: b.height - 0.9 });
 const items = require('./dist/survival-items.js');
 const capacity = 9;
-const slots = 6;
+const slots = 8;
 const itemKeys = Object.keys(items);
 const inventory = (member) => itemKeys.filter((item) => member[item] > 0);
-const weight = (member) => 0.9 + inventory(member).reduce((sum, item) => sum + member[item] * items[item].kg, 0);
-const fits = (member, item) => !member[item] && inventory(member).length >= slots ? 0 :
-  Math.max(0, Math.floor((capacity - weight(member) + 1e-7) / items[item].kg));
+const weight = (member) => inventory(member).reduce((sum, item) => {
+  const loaded = member.gear?.[item]?.rounds || 0;
+  return sum + member[item] * items[item].kg + (loaded ? loaded * items[items[item].weapon.ammo].kg : 0);
+}, 0);
+function fits(member, item, gear) {
+  if (!member[item] && inventory(member).length >= slots) return 0;
+  const definition = items[item];
+  const loadedWeight = gear?.rounds ? gear.rounds * items[definition.weapon.ammo].kg : 0;
+  const count = Math.max(0, Math.floor((capacity - weight(member) + 1e-7) / (definition.kg + loadedWeight)));
+  return definition.weapon ? Math.min(1 - member[item], count) : count;
+}
+
+function takeItem(member, item, count, gear) {
+  member[item] += count;
+  if (items[item].weapon) member.gear[item] = gear || { rounds: 0, condition: 100 };
+}
+
+function finishReload(member, now) {
+  if (!member.reload || now < member.reload.at) return;
+  const { item } = member.reload;
+  member.reload = null;
+  if (member.health <= 0 || member.weapon !== item) return;
+  const gun = items[item].weapon;
+  const gear = member.gear[item];
+  const count = Math.min(member[gun.ammo], gun.magazine - gear.rounds);
+  member[gun.ammo] -= count;
+  gear.rounds += count;
+}
 
 function indoorClear(building, x, y) {
   return x >= 0.35 && y >= 0.35 && x <= building.width - 0.35 &&
@@ -144,7 +169,8 @@ function walk(member, dx, dy, closed = new Set()) {
 
 function newMember(id, now) {
   return { ...Object.fromEntries(itemKeys.map((item) => [item, 0])),
-    id, ...origin, inside: null, health: 3, ammo: 12, water: 1, food: 1, last: now, lastShot: 0,
+    id, ...origin, inside: null, health: 3, pistol: 1, ammo: 12, water: 1, food: 1, last: now, lastShot: -Infinity,
+    weapon: 'pistol', gear: { pistol: { rounds: 8, condition: 100 } }, reload: null,
     needs: { thirst: 96, fed: 94, warmth: 95, stamina: 100, wounds: 0 }, coat: false, move: { x: 0, y: 0 } };
 }
 
@@ -208,6 +234,7 @@ class Survival {
     }
     if (!room) return null;
     const member = room.members.get(id);
+    finishReload(member, now);
     member.last = now;
     const controls = data.survivalMove;
     const component = (value) => Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
@@ -234,25 +261,37 @@ class Survival {
     }
     const item = command.item;
     if (['drop', 'give'].includes(command.action) && Object.hasOwn(items, item) && member[item] > 0) {
+      const gear = member.gear[item];
       if (command.action === 'give') {
-        const recipient = [...room.members.values()].filter((other) => other !== member && other.health > 0 &&
+        const recipient = [...room.members.values()].filter((other) => other !== member && other.health > 0 && fits(other, item, gear) &&
           other.inside === member.inside && distance(other, member) <= 2 && visible(member, other))
           .sort((a, b) => distance(a, member) - distance(b, member))[0];
-        if (!recipient || !fits(recipient, item)) return 'Рядом нет напарника со свободным местом.';
-        recipient[item]++;
+        if (!recipient) return 'Рядом нет напарника со свободным местом.';
+        takeItem(recipient, item, 1, gear);
       } else {
-        const pile = room.ground.find((p) => p.inside === member.inside && p.item === item && distance(p, member) < 0.5);
+        const pile = !gear && room.ground.find((p) => p.inside === member.inside && p.item === item && distance(p, member) < 0.5);
         if (pile) pile.count++;
         else {
           if (room.ground.length >= 80) return 'На земле уже слишком много предметов.';
-          room.ground.push({ x: member.x, y: member.y, inside: member.inside, item, count: 1 });
+          room.ground.push({ x: member.x, y: member.y, inside: member.inside, item, count: 1, gear });
         }
       }
       member[item]--;
+      if (gear) delete member.gear[item];
+      if (member.weapon === item) {
+        member.weapon = null;
+        member.reload = null;
+      }
       if (item === 'jacket' && !member.jacket) member.coat = false;
       return command.action === 'give' ? 'Предмет передан.' : 'Предмет оставлен на земле.';
     }
     if (command.action === 'use-item' && Object.hasOwn(items, item) && member[item] > 0) {
+      if (items[item].weapon) {
+        if (member.weapon !== item) member.reload = null;
+        member.weapon = member.weapon === item ? null : item;
+        if (!member.weapon) member.reload = null;
+        return member.weapon ? `${items[item].label}: экипировано.` : 'Оружие убрано.';
+      }
       if (item === 'food' || item === 'water') {
         const need = item === 'food' ? 'fed' : 'thirst';
         if (member.needs[need] >= 99) return item === 'food' ? 'Вы сыты.' : 'Вы не испытываете жажды.';
@@ -276,9 +315,9 @@ class Survival {
       }
       const pile = room.ground.find((p) => p.inside === member.inside && distance(p, member) <= 1.45 && visible(member, p));
       if (pile) {
-        const count = Math.min(pile.count, fits(member, pile.item));
+        const count = Math.min(pile.count, fits(member, pile.item, pile.gear));
         if (!count) return 'В инвентаре нет места.';
-        member[pile.item] += count;
+        takeItem(member, pile.item, count, pile.gear);
         pile.count -= count;
         if (!pile.count) room.ground.splice(room.ground.indexOf(pile), 1);
         return 'Предмет подобран.';
@@ -293,7 +332,7 @@ class Survival {
           let taken = 0;
           for (const type of itemKeys) {
             const count = Math.min(stock[type], fits(member, type));
-            member[type] += count;
+            if (count) takeItem(member, type, count);
             stock[type] -= count;
             taken += count;
           }
@@ -319,18 +358,43 @@ class Survival {
       const count = room.boards.get(building.id) || 0;
       if (count >= 6) return 'Дверь уже укреплена.';
       member.boards--;
-      room.boards.set(building.id, Math.min(6, count + (member.hammer ? 4 : 3)));
+      room.boards.set(building.id, Math.min(6, count + (member.gear.hammer?.condition ? 4 : 3)));
       return 'Дверь укреплена.';
     }
-    if (command.action === 'fire') {
-      if (now - member.lastShot < 310) return '';
-      member.lastShot = now;
-      if (!member.ammo) return 'Нет патронов.';
-      member.ammo--;
-      const angle = member.angle - (building ? rotation(building) : 0);
+    if (command.action === 'reload' || command.action === 'fire') {
+      return this.attack(room, member, building, command.action, now);
+    }
+    return 'Действие сейчас недоступно.';
+  }
+
+  attack(room, member, building, action, now) {
+    const weapon = items[member.weapon]?.weapon;
+    if (!weapon) return 'Экипируйте оружие в инвентаре.';
+    const gear = member.gear[member.weapon];
+    if (action === 'reload') {
+      if (!weapon.ammo || gear.rounds === weapon.magazine || member.reload) return '';
+      if (!member[weapon.ammo]) return 'Нет подходящих патронов.';
+      member.reload = { item: member.weapon, at: now + weapon.reload };
+      return 'Перезарядка.';
+    }
+    if (member.reload || now - member.lastShot < weapon.delay) return '';
+    member.lastShot = now;
+    if (weapon.ammo) {
+      if (!gear.rounds) return 'Оружие разряжено. R — перезарядить.';
+      gear.rounds--;
+    } else {
+      if (!gear.condition) return 'Инструмент сломан.';
+      gear.condition = Math.max(0, gear.condition - weapon.wear);
+    }
+    const heading = (member.angle || 0) - (building ? rotation(building) : 0);
+    const spread = weapon.spread * (member.move.run || member.needs.stamina < 30 ? 1.55 : 1);
+    const count = weapon.pellets || 1;
+    const aim = ((Math.sin(room.serial * 17.23 + 3) + 1) / 2 - 0.5) * spread;
+    for (let pellet = 0; pellet < count; pellet++) {
+      const angle = heading + aim + (count > 1 ? spread * (pellet / (count - 1) - 0.5) : 0);
       const cos = Math.cos(angle), sin = Math.sin(angle);
-      let length = member.inside ? 14 : 28;
-      if (!member.inside) length = wall(member.x, member.y, member.angle, length) ?? length;
+      let length = weapon.range / (building?.scale || 1);
+      if (!building) length = wall(member.x, member.y, angle, length) ?? length;
       else for (let meters = 0.25; meters < length; meters += 0.2) {
         if (indoorClear(building, member.x + cos * meters, member.y + sin * meters)) continue;
         length = meters;
@@ -346,12 +410,12 @@ class Survival {
           hit = zombie;
         }
       }
-      if (hit) hit.health--;
-      room.noise = { x: member.x, y: member.y, inside: member.inside, until: now + 6500 };
-      room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside, length, until: now + 190 });
-      return '';
+      if (hit) hit.health = Math.max(0, hit.health - weapon.damage);
+      room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside,
+        length, melee: !weapon.ammo, until: now + 190 });
     }
-    return 'Действие сейчас недоступно.';
+    room.noise = { x: member.x, y: member.y, inside: member.inside, range: weapon.noise, until: now + 6500 };
+    return '';
   }
 
   spawn(room) {
@@ -404,6 +468,7 @@ class Survival {
       const conditions = this.conditionsAt(origin.x, origin.y, now)?.weather;
       for (const member of living) {
         if (now - member.last > 550) continue;
+        finishReload(member, now);
         const { x, y } = member.move;
         const step = dt * sustain(member, dt, conditions) / Math.max(1, Math.hypot(x, y));
         walk(member, x * step, y * step, room.closed);
@@ -434,7 +499,7 @@ class Survival {
           continue;
         }
         const noise = room.noise;
-        if (noise?.inside === z.inside && noise.until > now && distance(z, noise) < 38) z.trail = noise;
+        if (noise?.inside === z.inside && noise.until > now && distance(z, noise) < noise.range) z.trail = noise;
         if (z.trail && distance(z, z.trail) > 0.85) {
           this.direct(z, z.trail, dt, room);
           continue;
@@ -472,7 +537,9 @@ class Survival {
     for (const actor of seen) if (actor.inside && !revealed.includes(actor.inside)) revealed.push(actor.inside);
     return { code: room.code, phase: room.phase, wave: room.wave, next: room.next, started: room.started,
       self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
-        weight: weight(self), capacity, slots, coat: self.coat,
+        weight: weight(self), capacity, slots, coat: self.coat, weapon: self.weapon,
+        equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => [item, { ...gear }])),
+        reloading: Boolean(self.reload),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
       team: [...room.members.values()].map(entity), zombies: room.zombies.map(entity), shots: room.flashes,
       ...(includeBuildings ? { buildings } : {}), layout: 'kozmo-doors-1',
