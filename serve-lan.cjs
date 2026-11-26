@@ -124,7 +124,7 @@ function multiplayerSnapshot(now = Date.now()) {
   for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
   for (const [id, created] of processedShots) if (now - created > 30000) processedShots.delete(id);
   const activeShots = [...worldShots.values()].map(({ created, ...shot }) => shot);
-  return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot() };
+  return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now };
 }
 
 setInterval(() => {

@@ -16,7 +16,13 @@
     const ice = freezing ? 0.85 : temperature < 0 ? cap(wet * 0.8 + snow * 0.18) : 0;
     const angle = direction * Math.PI / 180;
     const description = freezing ? 'Гололёд' : code >= 95 ? 'Гроза' : snow > 0.15 || code >= 71 && code <= 77 ? 'Снег' : wet > 0 ? 'Дождь' : code >= 45 && code <= 48 ? 'Туман' : code > 1 ? 'Облачно' : 'Ясно';
-    return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, ice, windSpeed: wind, windX: -Math.sin(angle) * wind, windY: Math.cos(angle) * wind };
+    const fallingSnow = (code >= 71 && code <= 77) || code === 85 || code === 86;
+    const fallingRain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
+    return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, ice, windSpeed: wind,
+      rainVisual: cap(rain * 0.9 + (fallingRain ? 0.26 : 0)),
+      snowVisual: cap((data.snowfall || 0) * 1.8 + (fallingSnow ? 0.28 : 0)),
+      fogVisual: code === 45 || code === 48 ? 0.64 : 0, cloudVisual: code <= 3 ? code / 3 : 0.9,
+      windX: -Math.sin(angle) * wind, windY: Math.cos(angle) * wind };
   }
 
   function create(district, onChange) {
@@ -59,5 +65,7 @@
     return { update, get current() { return active; } };
   }
 
-  window.DriveWeather = { create };
+  const api = { create, decode };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else window.DriveWeather = api;
 })();

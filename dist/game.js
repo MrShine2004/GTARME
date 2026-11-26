@@ -841,8 +841,9 @@
   const weather = window.DriveWeather.create(district, (conditions) => {
     weatherStatus.textContent = conditions.label;
     weatherStatus.title = conditions.windSpeed ? `Ветер ${Math.round(conditions.windSpeed)} м/с · Open-Meteo` : 'Погода от Open-Meteo';
-    canvas.parentElement.style.setProperty('--weather-dim', Math.min(0.24, conditions.wet * 0.16 + conditions.snow * 0.12));
   });
+  const atmosphere = window.WeatherView.create(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  let worldClockOffset = 0;
   let playerMode = 'car';
   let playerHealth = 3;
   let playerScore = 0;
@@ -2847,6 +2848,7 @@
         }) });
         if (!sendResponse.ok) throw new Error('offline');
         const data = await sendResponse.json();
+        if (Number.isFinite(data.worldTime)) worldClockOffset = data.worldTime - Date.now();
         const sentIds = new Set(shotBatch.map((shot) => shot.id));
         for (let index = pendingShots.length - 1; index >= 0; index--) {
           if (sentIds.has(pendingShots[index].id)) pendingShots.splice(index, 1);
@@ -3068,6 +3070,11 @@
       }
     }
     paintScene(dt);
+    if (!mapOpen) {
+      const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
+      const sun = window.WeatherView.daylight(Date.now() + worldClockOffset, lat, lon);
+      atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, weather.current, sun);
+    }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
     if (now - lastMap > 78 || !lastMap) {
       lastMap = now;
