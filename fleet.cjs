@@ -151,7 +151,8 @@ class Fleet {
         this.putPassenger(id, target, seat);
         return 'boarded';
       }
-      if (action === 'release' && target.speed <= 1.1 && target.altitude <= 0.15 && this.inWorld(exit) &&
+      if (action === 'release' && target.speed <= 1.1 && target.altitude <= 0.15 &&
+          (target.service?.kind !== 'shuttle' || target.service.atStop) && this.inWorld(exit) &&
           exitPositions(target).some((point) => distance(point, exit) < 0.85) && this.exitClear(exit)) {
         this.leavePassenger(id);
         Object.assign(player, pose(exit), { mode: 'foot' });
@@ -177,7 +178,7 @@ class Fleet {
       this.release(id, now);
       return 'released';
     }
-    if (driving === target && action === 'return' && !lockReturn && !Object.keys(target.passengers).length) {
+    if (driving === target && action === 'return' && !lockReturn && !target.cargoJob && !Object.keys(target.passengers).length) {
       this.release(id, now, target.altitude > 0.15 || watercraft(target));
       return 'released';
     }
@@ -295,7 +296,7 @@ class Fleet {
 
   snapshot(id, player) {
     const vehicles = [];
-    for (const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, ...vehicle }
+    for (const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, cargoJob, ...vehicle }
       of [...this.vehicles.values(), ...(id ? this.personal.values() : [])]) {
       const seats = Array.from({ length: capacity(vehicle) }, (_, seat) => seat ? passengers[seat] || null : vehicle.driver);
       if (!player || vehicle.owner === id || seats.includes(id) || distance(vehicle, player) < 24000) {

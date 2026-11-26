@@ -10,6 +10,7 @@ const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 const NpcTransport = require('./npc-transport.cjs');
+const TransportServices = require('./transport-services.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { isWater } = require('./world-geography.cjs');
 
@@ -38,6 +39,8 @@ const races = new RaceRooms();
 const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
 const npc = new NpcTransport(fleet);
 fleet.npc = npc;
+const services = new TransportServices(npc);
+npc.services = services;
 const worldShots = new Map();
 const processedShots = new Map();
 const mime = new Map([
@@ -64,6 +67,7 @@ function prunePlayers(now) {
     if (now - player.updated > 5000) {
       players.delete(id);
       fleet.disconnect(id, now);
+      services.forget(id);
     }
     else if (player.health === 0 && now >= player.respawnAt) {
       player.health = 3;
@@ -203,11 +207,13 @@ const server = http.createServer((request, response) => {
           const room = races.membership.get(data.id);
           const locked = room && ['countdown', 'running'].includes(room.stage) && !room.members.get(data.id)?.finishedAt;
           fleet.sync(data.id, player, data, previous, now, locked);
+          services.sync(data.id, data, now, locked);
           players.set(data.id, player);
           fleet.tick(players, now);
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, players, now);
-          response.end(JSON.stringify({ ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player), race }));
+          response.end(JSON.stringify({ ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
+            services: services.snapshot(data.id, player), race }));
         } catch { response.writeHead(400).end(); }
       });
       return;

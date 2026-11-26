@@ -10,6 +10,7 @@
   });
 
   function capacity(vehicle) {
+    if (vehicle.service?.kind === 'shuttle') return 8;
     if (vehicle.type === 'car' && vehicle.model === 'niva') return 4;
     return capacities[vehicle.type] || 1;
   }

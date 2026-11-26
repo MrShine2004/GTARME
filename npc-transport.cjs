@@ -34,6 +34,14 @@ class NpcTransport {
     vehicle.locked = true;
   }
 
+  spawnUnit(type, point, now, name, details = {}) {
+    const vehicle = { id: randomUUID(), type, x: point.x, y: point.y, angle: point.angle || 0, speed: 0,
+      passengers: {}, altitude: 0, parkedAt: now, drivenAt: 0, siteName: name, ...details };
+    this.attach(vehicle);
+    this.fleet.vehicles.set(vehicle.id, vehicle);
+    return vehicle;
+  }
+
   addTraffic(vehicle) {
     if (this.fleet.vehicles.size >= 72) return false;
     if ([...this.fleet.vehicles.values()].some((other) => distance(vehicle, other) < 10)) return false;
@@ -107,7 +115,7 @@ class NpcTransport {
   }
 
   stage(vehicle, id, commandId, player, now) {
-    if (!vehicle.npcDriver || vehicle.driver !== vehicle.npcDriver || this.attempts.has(vehicle.id) ||
+    if (vehicle.service || !vehicle.npcDriver || vehicle.driver !== vehicle.npcDriver || this.attempts.has(vehicle.id) ||
         vehicle.speed > 5 || !this.nearSeat(player, vehicle)) return 'unavailable';
     const defensive = vehicle.type === 'tractor' || vehicle.type === 'van' || vehicle.type === 'motorboat';
     if (defensive && (vehicle.npcResistance?.id !== id || vehicle.npcResistance.until < now)) {
@@ -194,6 +202,7 @@ class NpcTransport {
       advance(vehicle, run, now, dt, [...obstacles, ...this.road.vehicles]);
       if (run.done && !this.attempts.has(id)) reverse(run, now);
     }
+    this.services?.update(viewers, [...obstacles, ...this.road.vehicles], now, dt);
     this.resolve(now, players);
     this.react(now, dt);
     if (now < this.nextSpecialty) return;

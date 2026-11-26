@@ -87,6 +87,24 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
 
   const mappedTransport = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js'),
     ...require('../dist/river-transport.js')];
+  const yoshkar = (await snapshot(second)).services.lines.find((line) => line.id === 'yoshkar');
+  const stop = yoshkar.stops[0];
+  const rider = { ...player(stop.x + 3), y: stop.y, mode: 'foot' };
+  const companion = { ...player(stop.x + 3.5), y: stop.y, mode: 'foot' };
+  await Promise.all([snapshot(rider), snapshot(companion)]);
+  let shuttle;
+  for (let i = 0; i < 10 && !shuttle; i++) {
+    shuttle = (await snapshot(rider)).vehicles.find((v) => v.service?.line === yoshkar.id);
+    if (!shuttle) await delay(100);
+  }
+  assert.equal(shuttle?.service.atStop, stop.name);
+  const board = (guest, seat) => snapshot({ ...guest,
+    vehicleCommand: { id: randomUUID(), vehicleId: shuttle.id, action: 'board', seat } });
+  const shuttles = await Promise.all([board(rider, 1), board(companion, 2)]);
+  assert(shuttles.every((view) => view.vehicleAck.status === 'boarded'));
+  const seats = (await snapshot(rider)).vehicles.find((v) => v.id === shuttle.id).seats;
+  assert.deepEqual(seats.slice(1, 3), [rider.id, companion.id]);
+
   for (const type of ['scooter', 'motorcycle', 'tractor', 'van', 'motorboat', 'kayak']) {
     const mapped = mappedTransport.find((site) => site.type === type);
     const pose = { mode: 'foot', x: mapped.shoreX ?? mapped.x + 3, y: mapped.shoreY ?? mapped.y, angle: mapped.angle };
@@ -236,4 +254,5 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   const witnessView = await snapshot({ ...rear, ...forward(takenCar, 2), mode: 'foot' });
   assert.equal(witnessView.vehicles.find((v) => v.id === movingNpc.id).driver, walker.id);
   assert(witnessView.npcReactions.some((npc) => npc.id === movingNpc.npcDriver));
+
 });

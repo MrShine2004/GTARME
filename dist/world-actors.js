@@ -134,6 +134,11 @@
     } else if (type === 'van') {
       polygon(ctx, [[2.61, -0.63], [2.27, -0.99], [-2.64, -0.99], [-2.7, 0.99], [2.27, 0.99], [2.61, 0.63]], color);
       polygon(ctx, [[0.54, -0.89], [0.54, 0.89], [-2.48, 0.89], [-2.48, -0.89]], '#dce5e4');
+      if (state.service?.kind === 'shuttle') {
+        line(ctx, -2.6, -0.84, 0.56, -0.84, 0.19, '#198b76');
+        line(ctx, -2.6, 0.84, 0.56, 0.84, 0.19, '#198b76');
+        oval(ctx, -0.85, 0, 0.5, 0.5, '#198b76');
+      }
       polygon(ctx, [[1.66, -0.75], [1.93, -0.59], [1.93, 0.59], [1.66, 0.75], [1.52, 0.72], [1.52, -0.72]], '#365d72');
       line(ctx, -2.54, 0, -2.69, 0, 0.12, '#365d72');
       for (const side of [-1, 1]) {
@@ -398,7 +403,9 @@
       }
       if (openedNpc && candidate !== openedNpc) clearUi();
       nearby = candidate;
-      const text = isNpc(candidate.type) ? `E · Поговорить · ${candidate.name}` : candidate.npcDriver ?
+      const text = candidate.service?.kind === 'shuttle' ?
+        `E · Места · ${candidate.service.atStop || 'Дождитесь остановки'}` :
+        isNpc(candidate.type) ? `E · Поговорить · ${candidate.name}` : candidate.npcDriver ?
         `E · Перехватить · ${candidate.name}` : `E · Использовать · ${candidate.name}`;
       if (prompt.textContent !== text) prompt.textContent = text;
       ui.hidden = false;
@@ -642,7 +649,7 @@
       const previous = fleet;
       fleet = new Map(vehicles.filter(({ type, owner, ownerOnline }) => types[type] && !isNpc(type) &&
         (!owner || ownerOnline === false)).map((v) => [v.id, {
-        ...v, shared: true, available: true, speed: v.speed || 0, name: types[v.type].name,
+        ...v, shared: true, available: true, speed: v.speed || 0, name: v.service?.kind === 'shuttle' ? 'Игровой шаттл' : types[v.type].name,
         drawPose: previous?.get(v.id)?.drawPose || { x: v.x, y: v.y, angle: v.angle },
         siteName: v.siteName || mappedById.get(v.siteId)?.siteName, controls: types[v.type].controls,
       }]));

@@ -57,7 +57,7 @@
   z-index: 6;
 }
 
-#seatButton[hidden] {
+#seatButton[hidden], #servicesButton[hidden] {
   display: none;
 }
 

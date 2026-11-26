@@ -926,6 +926,11 @@
   let passenger = null;
   let networkTraffic = null;
   let npcReactions = [];
+  let transportServices = null;
+  let serviceCommand = null;
+  let serviceSignature = '';
+  const servicesButton = byId('servicesButton');
+  const servicesMenu = byId('servicesMenu');
   const seatRules = window.VehicleSeats;
   const seatButton = byId('seatButton');
   const seatMenu = byId('seatMenu');
@@ -934,7 +939,10 @@
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y), onNotice: showActivityNotice, surfaceAt,
     weather: () => weather.current,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
-    onClaim: (site) => requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle),
+    onClaim: (site) => {
+      if (site.service?.kind === 'shuttle') toggleSeatMenu();
+      else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
+    },
     drawSharedCar: (site) => paintVehicle(site, { model: site.model, color: site.color }),
   });
 
@@ -998,6 +1006,15 @@
     }
     sharedFleetOnline = true;
     fleetById = new Map(data.vehicles.map((vehicle) => [vehicle.id, vehicle]));
+    if (data.services) {
+      transportServices = data.services;
+      if (serviceCommand && data.services.serviceAck?.id === serviceCommand.id) {
+        const messages = { loaded: 'Груз принят. Следуйте к точке разгрузки.', delivered: 'Груз доставлен.',
+          cancelled: 'Доставка отменена.', unavailable: 'Нужен остановившийся фургон у указанного пункта.' };
+        showActivityNotice(messages[data.services.serviceAck.status]);
+        serviceCommand = null;
+      }
+    }
     if (Array.isArray(data.npcReactions)) {
       if (!networkTraffic) traffic.reset();
       networkTraffic = data.vehicles.filter((vehicle) => vehicle.traffic && vehicle.npcDriver);
@@ -1070,6 +1087,7 @@
   }
 
   function vehicleName(vehicle) {
+    if (vehicle.service?.kind === 'shuttle') return 'Игровой шаттл';
     return vehicle.type === 'car' ? carModels[normalizeId(vehicle.model)].name : window.WorldActors.types[vehicle.type]?.name;
   }
 
@@ -1108,13 +1126,15 @@
     const driving = vehicle.driver === multiplayerId;
     const ownSeat = vehicle.seats.indexOf(multiplayerId);
     const stationary = vehicle.speed <= 1 && vehicle.altitude <= 0.15;
-    const signature = JSON.stringify([vehicle.id, vehicle.seats, vehicle.locked, stationary, ownSeat, vehicle.speed > 5]);
+    const shuttle = vehicle.service?.kind === 'shuttle';
+    const signature = JSON.stringify([vehicle.id, vehicle.seats, vehicle.locked, stationary, ownSeat, vehicle.speed > 5, vehicle.service]);
     if (signature === seatMenuSignature) return;
     seatMenuSignature = signature;
     const header = document.createElement('strong');
     header.textContent = vehicleName(vehicle);
     const status = document.createElement('p');
-    status.textContent = vehicle.npcDriver ? (vehicle.speed > 5 ? 'Транспорт движется слишком быстро' : 'За рулём NPC') :
+    status.textContent = shuttle ? vehicle.service.atStop || `Следующая остановка — ${vehicle.service.next || 'разворот'}` :
+      vehicle.npcDriver ? (vehicle.speed > 5 ? 'Транспорт движется слишком быстро' : 'За рулём NPC') :
       vehicle.locked ? 'Посадка закрыта' :
       vehicle.speed > 1.75 && ownSeat < 0 ? 'Дождитесь остановки' : 'Выберите место';
     seatMenu.replaceChildren(header, status);
@@ -1127,7 +1147,7 @@
       seatMenu.append(item);
     }
     if (driving) button(vehicle.locked ? 'Открыть посадку' : 'Закрыть посадку', 'access');
-    if (ownSeat < 0 && vehicle.npcDriver) {
+    if (ownSeat < 0 && vehicle.npcDriver && !vehicle.service) {
       const item = document.createElement('button');
       item.type = 'button';
       item.textContent = 'Перехватить управление';
@@ -1143,7 +1163,7 @@
       if (driving && id && (!vehicle.owner || vehicle.owner === multiplayerId || vehicle.owner === id)) {
         button(`Передать руль · место ${seat}`, 'handoff', seat, !stationary);
       }
-      else if (!driving && !vehicle.npcDriver) button(id === multiplayerId ? `Ваше место ${seat}` : id ? `Место ${seat} занято` : `Место ${seat}`,
+      else if (!driving && (!vehicle.npcDriver || shuttle)) button(id === multiplayerId ? `Ваше место ${seat}` : id ? `Место ${seat} занято` : `Место ${seat}`,
         'board', seat, Boolean(id) || ownSeat < 0 && vehicle.locked);
     }
   }
@@ -1154,10 +1174,75 @@
       return;
     }
     if (!menuVehicle()) return;
+    closeServices();
     seatMenuSignature = '';
     seatMenu.hidden = false;
     seatButton.setAttribute('aria-expanded', 'true');
     updateSeatMenu();
+  }
+
+  function closeServices() {
+    servicesMenu.hidden = true;
+    servicesButton.setAttribute('aria-expanded', 'false');
+  }
+
+  function showServicePoint(point) {
+    closeServices();
+    setMap(true);
+    overviewView.zoom = Math.max(32, overviewView.zoom);
+    panMap(point.x, point.y);
+    selectedSpawn = teleportLocked() ? null : travelPosition(point, [60, 150, 350]);
+    spawnButton.disabled = !selectedSpawn;
+    spawnStatus.textContent = point.name || 'Пункт маршрута';
+    redrawOverview();
+  }
+
+  function updateServices() {
+    servicesButton.hidden = !transportServices;
+    if (servicesMenu.hidden || !transportServices) return;
+    if (mapOpen || settingsOpen || races.isDialogOpen()) {
+      closeServices();
+      return;
+    }
+    const { lines, orders, job, delivered } = transportServices;
+    const van = controlledVehicle();
+    const at = (point) => van?.type === 'van' && van.speed <= 1.1 && distance(van.x, van.y, point.x, point.y) <= 14;
+    const signature = JSON.stringify([orders.map(({ id, pickup }) => [id, at(pickup)]), job, delivered, job && at(job.order.drop)]);
+    if (signature === serviceSignature) return;
+    serviceSignature = signature;
+    servicesMenu.replaceChildren();
+    function text(tag, value) {
+      const item = document.createElement(tag);
+      item.textContent = value;
+      servicesMenu.append(item);
+    }
+    function button(label, action) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = label;
+      item.addEventListener('click', action);
+      servicesMenu.append(item);
+    }
+    const send = (action, order) => {
+      serviceCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, order };
+    };
+    text('strong', 'Игровые шаттлы');
+    for (const line of lines) {
+      text('p', `${line.city} · ${line.stops.map((stop) => stop.name).join(' → ')}`);
+      for (const stop of line.stops) button(stop.name, () => showServicePoint(stop));
+    }
+    text('p', `Доставлено за сессию — ${delivered}`);
+    if (job) {
+      text('p', `В пути · ${job.order.name}`);
+      button('Пункт разгрузки', () => showServicePoint(job.order.drop));
+      if (at(job.order.drop)) button('Разгрузить', () => send('deliver', job.order.id));
+      button('Отменить доставку', () => send('cancel', job.order.id));
+    } else {
+      for (const order of orders) {
+        button(`Погрузка · ${order.pickup.name}`, () => showServicePoint(order.pickup));
+        if (at(order.pickup)) button('Принять груз', () => send('pickup', order.id));
+      }
+    }
   }
 
   function reset(position = selectedStart) {
@@ -1179,6 +1264,10 @@
   function teleportLocked() {
     if (vehicleCommand) {
       showActivityNotice('Дождитесь ответа сервера о транспорте.');
+      return true;
+    }
+    if (transportServices?.job) {
+      showActivityNotice('Завершите или отмените доставку перед переездом.');
       return true;
     }
     if (passenger || controlledVehicle()?.seats.some((id, seat) => seat > 0 && id)) {
@@ -1240,7 +1329,7 @@
     if (passenger) {
       const vehicle = passenger.target;
       const exit = safeVehicleExit(vehicle);
-      if (vehicle.speed > 1.1 || vehicle.altitude > 0.15 || !exit) {
+      if (vehicle.speed > 1.1 || vehicle.altitude > 0.15 || !exit || vehicle.service?.kind === 'shuttle' && !vehicle.service.atStop) {
         showActivityNotice('Для выхода нужна остановка и свободное место рядом.');
         return;
       }
@@ -2017,6 +2106,17 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
+    if (full && transportServices) {
+      const points = transportServices.lines.flatMap((line) => line.stops);
+      const order = transportServices.job?.order;
+      if (order) points.push(order.drop);
+      for (const point of points) {
+        const x = left + point.x * scale, y = top + point.y * scale;
+        if (x < 0 || y < 0 || x > mapWidth || y > mapHeight) continue;
+        ctx.fillStyle = point === order?.drop ? '#f4b769' : '#57c4a5';
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+      }
+    }
     races.drawMap(ctx, transform, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
     if (full && selectedSpawn) {
@@ -2708,6 +2808,7 @@
           id: multiplayerId, sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, shots: shotBatch,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
+          serviceCommand,
           nitroActive: canDrive() && nitroActive,
           raceCommand: races.pendingCommand(),
           ...(playerMode === 'transport' ? { transport: actor.type, transportId: actor.id, altitude: actor.altitude } : {}),
@@ -2828,7 +2929,9 @@
     const boostLabel = mounted ? touchBoost[actor.type] || 'Быстрее' : playerMode === 'foot' ? 'Бег' : 'N₂O';
     touchNitro.textContent = boostLabel;
     touchNitro.setAttribute('aria-label', boostLabel === 'N₂O' ? 'Закись азота' : boostLabel);
-    const hint = passenger ? `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
+    const shuttle = passenger?.target?.service;
+    const hint = passenger ? shuttle ? `Шаттл · ${shuttle.atStop ? shuttle.atStop + ' · E выйти' : 'следующая — ' + shuttle.next}` :
+      `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
       ? `${actor.controls} · E — выйти`
       : playerMode === 'foot'
       ? `Пешком · WASD/стрелки — движение · мышь — направление · Shift — бежать · E — взаимодействовать · ♥ ${playerHealth}`
@@ -2843,6 +2946,7 @@
     vehicleToggle.title = `${interactionLabel} (E)`;
     worldActors.updateProximity(playerMode === 'foot' ? pedestrian : null);
     updateSeatMenu();
+    updateServices();
     const road = roadUnder(actor.x, actor.y);
     const street = crossing ? 'Паром · Волга' : closestStreet(actor.x, actor.y)?.name || road?.ref || closestPlace(actor.x, actor.y)?.name || 'Марий Эл';
     if (street !== lastStreet) {
@@ -3068,6 +3172,14 @@
   byId('resetButton').addEventListener('click', () => { resetToStart(); canvas.focus(); });
   byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
   seatButton.addEventListener('click', toggleSeatMenu);
+  servicesButton.addEventListener('click', () => {
+    if (!servicesMenu.hidden) return closeServices();
+    closeSeatMenu();
+    serviceSignature = '';
+    servicesMenu.hidden = false;
+    servicesButton.setAttribute('aria-expanded', 'true');
+    updateServices();
+  });
   byId('rescueButton').addEventListener('click', rescueToRoad);
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
   settingsButton.addEventListener('click', () => setSettings(true));
