@@ -4,7 +4,7 @@
   const types = {
     car: { name: 'Общий автомобиль', icon: 'А', color: '#f2bd78' },
     bicycle: { name: 'Велосипед', icon: 'В', color: '#94dc88', speed: 10, accel: 3.4, turn: 2.55, controls: 'W газ · S тормоз · A/D руль' },
-    gyrocycle: { name: 'Гироцикл', icon: 'Г', color: '#edb053', speed: 8.5, accel: 4, turn: 2.9, controls: 'W вперёд · S назад · A/D поворот' },
+    mountainbike: { name: 'Горный велосипед', icon: 'МТ', color: '#8bdcbe', speed: 9.2, accel: 3.2, turn: 2.8, controls: 'W педали · S тормоз · A/D руль' },
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
@@ -95,15 +95,13 @@
         line(ctx, -1.45, -0.16, -2.9, -0.52, 0.12, '#c2eef8a9');
         line(ctx, -1.45, 0.16, -2.9, 0.52, 0.12, '#c2eef8a9');
       }
-    } else if (type === 'gyrocycle') {
-      oval(ctx, 0, 0, 0.49, 0.27, '#202a30');
-      line(ctx, -0.18, -0.43, -0.18, 0.43, 0.23, color);
-      line(ctx, 0.03, 0, 0.26, 0, 0.24, '#f8cf7f');
     } else {
-      oval(ctx, -0.73, 0, 0.42, 0.12, '#152a31');
-      oval(ctx, 0.71, 0, 0.42, 0.12, '#152a31');
-      line(ctx, -0.66, 0, 0.73, 0, 0.15, color);
-      line(ctx, 0.37, -0.32, 0.37, 0.32, 0.13, '#7b9d82');
+      const mountain = type === 'mountainbike';
+      const tire = mountain ? 0.18 : 0.12;
+      oval(ctx, -0.73, 0, 0.42, tire, '#152a31');
+      oval(ctx, 0.71, 0, 0.42, tire, '#152a31');
+      line(ctx, -0.66, 0, 0.73, 0, mountain ? 0.22 : 0.15, color);
+      line(ctx, 0.37, -0.32, 0.37, 0.32, 0.13, mountain ? '#4f9f88' : '#7b9d82');
       oval(ctx, -0.3, 0, 0.22, 0.12, '#263b42');
     }
     if (ridden && !airborne(type)) {
@@ -259,9 +257,9 @@
       const name = document.createElement('strong');
       name.textContent = `${actor.name} · ${actor.siteName}`;
       const line = document.createElement('p');
-      line.textContent = actor.type === 'vendor' ? 'Ищешь транспорт? Могу показать, где взять велосипед или гироцикл.' : 'Могу отметить ближайший транспорт на карте.';
+      line.textContent = actor.type === 'vendor' ? 'Могу отметить ближайшие велосипеды на карте.' : 'Могу отметить ближайший транспорт на карте.';
       dialogue.replaceChildren(name, line);
-      const options = actor.type === 'vendor' ? ['bicycle', 'gyrocycle'] : ['car', 'bicycle', 'gyrocycle', 'skis', 'plane', 'helicopter', 'jetski'];
+      const options = actor.type === 'vendor' ? ['bicycle', 'mountainbike'] : ['car', 'bicycle', 'mountainbike', 'skis', 'plane', 'helicopter', 'jetski'];
       for (const type of options) {
         if (!nearestSite(type, actor)) continue;
         addButton(types[type].name, () => {
@@ -349,7 +347,10 @@
       const wet = (conditions?.wet || conditions?.wetness || conditions?.rain) > 0.15;
       const paved = /asphalt|pav|concrete|stone/.test(name || '');
       if (vehicle.type === 'skis') return snow > 0.15 ? [1.25, 0.95] : paved ? [0.29, 0.47] : [0.48, 0.66];
-      return paved ? [1, wet ? 0.78 : 1] : [vehicle.type === 'gyrocycle' ? 0.54 : 0.74, snow ? 0.55 : 0.82];
+      if (vehicle.type === 'mountainbike') {
+        return paved ? [0.94, wet ? 0.76 : 0.96] : [snow > 0.15 ? 0.65 : 0.91, snow > 0.15 ? 0.67 : 0.92];
+      }
+      return paved ? [1, wet ? 0.78 : 1] : [0.74, snow > 0.15 ? 0.55 : 0.82];
     }
 
     function updateSkis(vehicle, dt, { up, down, turn, brake, shift }) {
@@ -458,9 +459,9 @@
         vehicle.altitude = clamp(vehicle.altitude + (Number(shift) * 12 - Number(brake) * 9) * dt, 0, 180);
       } else {
         const [speedFactor, grip] = groundMultipliers(vehicle);
-        const target = brake ? 0 : up ? drive.speed * speedFactor * (shift ? 1.12 : 1) : down && vehicle.type === 'gyrocycle' ? -2.4 : 0;
+        const target = brake || down ? 0 : up ? drive.speed * speedFactor * (shift ? 1.12 : 1) : 0;
         vehicle.speed = approach(vehicle.speed, target, (brake || down ? 7 * grip : up ? drive.accel : 1.5) * dt);
-        vehicle.angle += turn * drive.turn * grip * (vehicle.type === 'gyrocycle' ? 1 : clamp(Math.abs(vehicle.speed) / 1.4, 0, 1)) * (vehicle.speed < 0 ? -1 : 1) * dt;
+        vehicle.angle += turn * drive.turn * grip * clamp(vehicle.speed / 1.4, 0, 1) * dt;
       }
       const wind = vehicle.altitude > 1 ? weather?.() : null;
       const driftX = (wind?.windX || 0) * 0.28;

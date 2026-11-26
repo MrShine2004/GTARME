@@ -395,104 +395,104 @@
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-29405275",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-29405275",
+      "type": "mountainbike",
       "name": "Сквер им. Воинов - Интернационалистов",
       "x": 137944.9,
       "y": 78466.5,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-55987867",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-55987867",
+      "type": "mountainbike",
       "name": "Юбилейная площадь им. 50-летия СССР",
       "x": 140032.2,
       "y": 81181.2,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-138250400",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-138250400",
+      "type": "mountainbike",
       "name": "Центральный парк культуры и отдыха",
       "x": 140438.8,
       "y": 79810.5,
       "angle": 0
     },
     {
-      "id": "gyrocycle-node-7950410905",
-      "type": "gyrocycle",
+      "id": "mountainbike-node-7950410905",
+      "type": "mountainbike",
       "name": "cквер Воинов-пограничников",
       "x": 139489.3,
       "y": 78594.5,
       "angle": 0
     },
     {
-      "id": "gyrocycle-relation-13041966",
-      "type": "gyrocycle",
+      "id": "mountainbike-relation-13041966",
+      "type": "mountainbike",
       "name": "Парк имени Юрия Гагарина",
       "x": 144306.1,
       "y": 80555.4,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-51164146",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-51164146",
+      "type": "mountainbike",
       "name": "Парк Культуры и Отдыха",
       "x": 171000.3,
       "y": 166208.2,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-170003760",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-170003760",
+      "type": "mountainbike",
       "name": "Парк имени Российского",
       "x": 58278.4,
       "y": 113233.5,
       "angle": 0
     },
     {
-      "id": "gyrocycle-relation-7479171",
-      "type": "gyrocycle",
+      "id": "mountainbike-relation-7479171",
+      "type": "mountainbike",
       "name": "Воскресенский парк",
       "x": 141824.4,
       "y": 79698.4,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-102477966",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-102477966",
+      "type": "mountainbike",
       "name": "Машиностроитель",
       "x": 170498.2,
       "y": 163626.9,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-162844651",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-162844651",
+      "type": "mountainbike",
       "name": "Парк Горбунцова",
       "x": 59409.9,
       "y": 112351.8,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-257154440",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-257154440",
+      "type": "mountainbike",
       "name": "Парк туристов",
       "x": 203736.1,
       "y": 60518.1,
       "angle": 0
     },
     {
-      "id": "gyrocycle-way-485849200",
-      "type": "gyrocycle",
+      "id": "mountainbike-way-485849200",
+      "type": "mountainbike",
       "name": "Сердце города",
       "x": 168720.2,
       "y": 165470.9,
       "angle": 0
     },
     {
-      "id": "gyrocycle-relation-12545899",
-      "type": "gyrocycle",
+      "id": "mountainbike-relation-12545899",
+      "type": "mountainbike",
       "name": "Сосновая Роща",
       "x": 142786.2,
       "y": 83291.7,

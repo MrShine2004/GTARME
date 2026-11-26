@@ -50,19 +50,19 @@ window.WorldActorSites = [
   {"type":"bicycle","id":"bicycle-node-13430017895","name":"Йошкар-Ола","x":141270.6,"y":80554.6}, // https://www.openstreetmap.org/node/13430017895
   {"type":"bicycle","id":"bicycle-node-14007786745","name":"Йошкар-Ола","x":139185.7,"y":81094.6}, // https://www.openstreetmap.org/node/14007786745
   {"type":"bicycle","id":"bicycle-way-1292296494","name":"Йошкар-Ола","x":139778.3,"y":82974.5}, // https://www.openstreetmap.org/way/1292296494
-  {"type":"gyrocycle","id":"gyrocycle-way-29405275","name":"Сквер им. Воинов - Интернационалистов","x":137944.9,"y":78466.5}, // https://www.openstreetmap.org/way/29405275
-  {"type":"gyrocycle","id":"gyrocycle-way-55987867","name":"Юбилейная площадь им. 50-летия СССР","x":140032.2,"y":81181.2}, // https://www.openstreetmap.org/way/55987867
-  {"type":"gyrocycle","id":"gyrocycle-way-138250400","name":"Центральный парк культуры и отдыха","x":140438.8,"y":79810.5}, // https://www.openstreetmap.org/way/138250400
-  {"type":"gyrocycle","id":"gyrocycle-node-7950410905","name":"cквер Воинов-пограничников","x":139489.3,"y":78594.5}, // https://www.openstreetmap.org/node/7950410905
-  {"type":"gyrocycle","id":"gyrocycle-relation-13041966","name":"Парк имени Юрия Гагарина","x":144306.1,"y":80555.4}, // https://www.openstreetmap.org/relation/13041966
-  {"type":"gyrocycle","id":"gyrocycle-way-51164146","name":"Парк Культуры и Отдыха","x":171000.3,"y":166208.2}, // https://www.openstreetmap.org/way/51164146
-  {"type":"gyrocycle","id":"gyrocycle-way-170003760","name":"Парк имени Российского","x":58278.4,"y":113233.5}, // https://www.openstreetmap.org/way/170003760
-  {"type":"gyrocycle","id":"gyrocycle-relation-7479171","name":"Воскресенский парк","x":141824.4,"y":79698.4}, // https://www.openstreetmap.org/relation/7479171
-  {"type":"gyrocycle","id":"gyrocycle-way-102477966","name":"Машиностроитель","x":170498.2,"y":163626.9}, // https://www.openstreetmap.org/way/102477966
-  {"type":"gyrocycle","id":"gyrocycle-way-162844651","name":"Парк Горбунцова","x":59409.9,"y":112351.8}, // https://www.openstreetmap.org/way/162844651
-  {"type":"gyrocycle","id":"gyrocycle-way-257154440","name":"Парк туристов","x":203736.1,"y":60518.1}, // https://www.openstreetmap.org/way/257154440
-  {"type":"gyrocycle","id":"gyrocycle-way-485849200","name":"Сердце города","x":168720.2,"y":165470.9}, // https://www.openstreetmap.org/way/485849200
-  {"type":"gyrocycle","id":"gyrocycle-relation-12545899","name":"Сосновая Роща","x":142774.2,"y":83291.7}, // https://www.openstreetmap.org/relation/12545899
+  {"type":"mountainbike","id":"mountainbike-way-29405275","name":"Сквер им. Воинов - Интернационалистов","x":137944.9,"y":78466.5}, // https://www.openstreetmap.org/way/29405275
+  {"type":"mountainbike","id":"mountainbike-way-55987867","name":"Юбилейная площадь им. 50-летия СССР","x":140032.2,"y":81181.2}, // https://www.openstreetmap.org/way/55987867
+  {"type":"mountainbike","id":"mountainbike-way-138250400","name":"Центральный парк культуры и отдыха","x":140438.8,"y":79810.5}, // https://www.openstreetmap.org/way/138250400
+  {"type":"mountainbike","id":"mountainbike-node-7950410905","name":"cквер Воинов-пограничников","x":139489.3,"y":78594.5}, // https://www.openstreetmap.org/node/7950410905
+  {"type":"mountainbike","id":"mountainbike-relation-13041966","name":"Парк имени Юрия Гагарина","x":144306.1,"y":80555.4}, // https://www.openstreetmap.org/relation/13041966
+  {"type":"mountainbike","id":"mountainbike-way-51164146","name":"Парк Культуры и Отдыха","x":171000.3,"y":166208.2}, // https://www.openstreetmap.org/way/51164146
+  {"type":"mountainbike","id":"mountainbike-way-170003760","name":"Парк имени Российского","x":58278.4,"y":113233.5}, // https://www.openstreetmap.org/way/170003760
+  {"type":"mountainbike","id":"mountainbike-relation-7479171","name":"Воскресенский парк","x":141824.4,"y":79698.4}, // https://www.openstreetmap.org/relation/7479171
+  {"type":"mountainbike","id":"mountainbike-way-102477966","name":"Машиностроитель","x":170498.2,"y":163626.9}, // https://www.openstreetmap.org/way/102477966
+  {"type":"mountainbike","id":"mountainbike-way-162844651","name":"Парк Горбунцова","x":59409.9,"y":112351.8}, // https://www.openstreetmap.org/way/162844651
+  {"type":"mountainbike","id":"mountainbike-way-257154440","name":"Парк туристов","x":203736.1,"y":60518.1}, // https://www.openstreetmap.org/way/257154440
+  {"type":"mountainbike","id":"mountainbike-way-485849200","name":"Сердце города","x":168720.2,"y":165470.9}, // https://www.openstreetmap.org/way/485849200
+  {"type":"mountainbike","id":"mountainbike-relation-12545899","name":"Сосновая Роща","x":142774.2,"y":83291.7}, // https://www.openstreetmap.org/relation/12545899
   {"type":"bicycle","id":"bicycle-way-162844651","name":"Парк Горбунцова · игровая стоянка","x":59404.7,"y":112415.7,"fallback":true}, // https://www.openstreetmap.org/way/162844651
   {"type":"skis","id":"skis-relation-1533747","name":"Кирова-Син.поляна на лыжах","x":142629.8,"y":81221.6,"angle":1.3203921543134882}, // https://www.openstreetmap.org/relation/1533747
   {"type":"skis","id":"skis-way-206361900","name":"Пенсионерские горки","x":145387.5,"y":83780.8,"angle":-1.5196286479646177}, // https://www.openstreetmap.org/way/206361900

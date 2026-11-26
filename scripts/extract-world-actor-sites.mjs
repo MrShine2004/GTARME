@@ -116,7 +116,7 @@ for (const feature of [
 }
 
 for (const feature of sorted(({ tags }) => tags.leisure === 'park').slice(0, 20)) {
-  add('gyrocycle', feature, feature.points[0], nameOf(feature.tags), 1200);
+  add('mountainbike', feature, feature.points[0], nameOf(feature.tags), 1200);
 }
 
 const start = [district.spawn.x, district.spawn.y];

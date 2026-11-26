@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const defaults = require('./fleet-sites.json');
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js')];
-const caps = { car: 24, bicycle: 16, gyrocycle: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
+const caps = { car: 24, bicycle: 16, mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';
