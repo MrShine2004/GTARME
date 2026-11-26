@@ -11,6 +11,7 @@ const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 const NpcTransport = require('./npc-transport.cjs');
 const TransportServices = require('./transport-services.cjs');
+const PoliceDispatch = require('./police-dispatch.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { isWater } = require('./world-geography.cjs');
 
@@ -41,6 +42,8 @@ const npc = new NpcTransport(fleet);
 fleet.npc = npc;
 const services = new TransportServices(npc);
 npc.services = services;
+const police = new PoliceDispatch(npc);
+npc.police = police;
 const worldShots = new Map();
 const processedShots = new Map();
 const mime = new Map([
@@ -121,7 +124,7 @@ function multiplayerSnapshot(now = Date.now()) {
   for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
   for (const [id, created] of processedShots) if (now - created > 30000) processedShots.delete(id);
   const activeShots = [...worldShots.values()].map(({ created, ...shot }) => shot);
-  return { players: activePlayers(now), shots: activeShots };
+  return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot() };
 }
 
 setInterval(() => {

@@ -152,7 +152,7 @@ class NpcTransport {
         (vehicle.type === 'car' && vehicle.model !== 'vaz2107');
       if (this.displaced.size >= 48) this.displaced.delete(this.displaced.keys().next().value);
       this.displaced.set(driver, { id: driver, ...exit, angle, vehicleId: vehicle.id, phase: 'protest',
-        reports, started: now, offender: job.id });
+        location: { x: vehicle.x, y: vehicle.y }, reports, started: now, offender: job.id });
       delete vehicle.npcDriver;
       delete vehicle.npcResistance;
       this.outings.delete(vehicle.id);
@@ -173,7 +173,9 @@ class NpcTransport {
         this.displaced.delete(id);
         continue;
       }
-      npc.phase = age < 800 ? 'protest' : npc.reports && age > 4400 ? 'reported' : 'flee';
+      const phase = age < 800 ? 'protest' : npc.reports && age > 4400 ? 'reported' : 'flee';
+      if (phase === 'reported' && npc.phase !== 'reported') this.police?.report(id, npc.location, now);
+      npc.phase = phase;
       if (npc.phase !== 'flee') continue;
       for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
         const angle = npc.angle + offset;
@@ -202,9 +204,11 @@ class NpcTransport {
       advance(vehicle, run, now, dt, [...obstacles, ...this.road.vehicles]);
       if (run.done && !this.attempts.has(id)) reverse(run, now);
     }
-    this.services?.update(viewers, [...obstacles, ...this.road.vehicles], now, dt);
+    const traffic = [...obstacles, ...this.road.vehicles];
+    this.services?.update(viewers, traffic, now, dt);
     this.resolve(now, players);
     this.react(now, dt);
+    this.police?.update(now, dt, traffic);
     if (now < this.nextSpecialty) return;
     this.nextSpecialty = now + 1000;
     const attendants = [...this.fleet.vehicles.values()].filter((vehicle) => vehicle.npcDriver && !vehicle.traffic);
@@ -232,7 +236,7 @@ class NpcTransport {
 
   snapshot(player) {
     return [...this.displaced.values()].filter((npc) => distance(npc, player) <= 180)
-      .map(({ started, reports, offender, ...npc }) => npc);
+      .map(({ started, reports, offender, location, ...npc }) => npc);
   }
 }
 

@@ -926,6 +926,12 @@
   let passenger = null;
   let networkTraffic = null;
   let npcReactions = [];
+  let policeCalls = [];
+  let localPoliceCall = null;
+  let lastPoliceStatus = '';
+  const policeStatus = byId('policeStatus');
+  const policeLabels = { received: 'Вызов принят', dispatched: 'Экипаж в пути', arrived: 'Экипаж прибыл',
+    busy: 'Все экипажи заняты', unreachable: 'Нет доступного подъезда' };
   let transportServices = null;
   let serviceCommand = null;
   let serviceSignature = '';
@@ -940,10 +946,24 @@
     weather: () => weather.current,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
-      if (site.service?.kind === 'shuttle') toggleSeatMenu();
+      if (site.service?.kind === 'police') showActivityNotice('Служебный транспорт полиции.');
+      else if (site.service?.kind === 'shuttle') toggleSeatMenu();
       else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
     },
-    drawSharedCar: (site) => paintVehicle(site, { model: site.model, color: site.color }),
+    drawSharedCar: (site) => {
+      paintVehicle(site, { model: site.model, color: site.color });
+      if (site.service?.kind !== 'police') return;
+      view.save();
+      view.translate(site.x, site.y);
+      view.rotate(site.angle);
+      view.fillStyle = '#2b60bc';
+      view.fillRect(-0.35, -0.91, 0.65, 0.25);
+      view.fillRect(-0.35, 0.65, 0.65, 0.25);
+      const blink = Math.floor(performance.now() / 180) % 2;
+      view.fillStyle = '#8bd0ff';
+      view.fillRect(-0.13, blink ? -0.48 : 0.04, 0.24, 0.44);
+      view.restore();
+    },
   });
 
   function requestVehicle(action, vehicleId, complete = () => {}, options = {}) {
@@ -1006,6 +1026,7 @@
     }
     sharedFleetOnline = true;
     fleetById = new Map(data.vehicles.map((vehicle) => [vehicle.id, vehicle]));
+    policeCalls = data.policeCalls || [];
     if (data.services) {
       transportServices = data.services;
       if (serviceCommand && data.services.serviceAck?.id === serviceCommand.id) {
@@ -1017,7 +1038,7 @@
     }
     if (Array.isArray(data.npcReactions)) {
       if (!networkTraffic) traffic.reset();
-      networkTraffic = data.vehicles.filter((vehicle) => vehicle.traffic && vehicle.npcDriver);
+      networkTraffic = data.vehicles.filter((vehicle) => vehicle.type === 'car' && vehicle.npcDriver);
       npcReactions = data.npcReactions;
       densityInput.disabled = true;
       densityValue.textContent = 'Сервер';
@@ -1104,7 +1125,8 @@
     if (mapOpen || settingsOpen || crossing || races.isDialogOpen()) return null;
     if (passenger) return passenger.target;
     if (playerMode !== 'foot') return controlledVehicle();
-    return [...fleetById.values()].filter((vehicle) => (vehicle.seats?.length > 1 || vehicle.npcDriver) &&
+    return [...fleetById.values()].filter((vehicle) => vehicle.service?.kind !== 'police' &&
+      (vehicle.seats?.length > 1 || vehicle.npcDriver) &&
       distance(vehicle.x, vehicle.y, pedestrian.x, pedestrian.y) <= seatRules.boardingRange(vehicle))
       .sort((a, b) => Number(Boolean(b.driver)) - Number(Boolean(a.driver)) ||
         distance(a.x, a.y, pedestrian.x, pedestrian.y) - distance(b.x, b.y, pedestrian.x, pedestrian.y))[0];
@@ -2106,6 +2128,16 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
+    if (full) for (const call of policeCalls) {
+      if (call.status === 'unreachable' || call.status === 'busy') continue;
+      const x = left + call.x * scale, y = top + call.y * scale;
+      if (x < -8 || y < -8 || x > mapWidth + 8 || y > mapHeight + 8) continue;
+      ctx.strokeStyle = '#86aeff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, tau);
+      ctx.stroke();
+    }
     if (full && transportServices) {
       const points = transportServices.lines.flatMap((line) => line.stops);
       const order = transportServices.job?.order;
@@ -2898,6 +2930,21 @@
   function updateHud() {
     const { topSpeedKph, gearCount } = carModels[selectedCar];
     const actor = activeActor();
+    localPoliceCall = policeCalls.reduce((best, call) => {
+      const away = distance(call.x, call.y, actor.x, actor.y);
+      return away <= 3000 && (!best || away < distance(best.x, best.y, actor.x, actor.y)) ? call : best;
+    }, null);
+    policeStatus.hidden = !localPoliceCall;
+    if (localPoliceCall) {
+      const label = policeLabels[localPoliceCall.status] + ' · ' + localPoliceCall.area;
+      policeStatus.title = label;
+      policeStatus.setAttribute('aria-label', label + ' · показать на карте');
+      const signature = localPoliceCall.id + ':' + localPoliceCall.status;
+      if (signature !== lastPoliceStatus) {
+        lastPoliceStatus = signature;
+        showActivityNotice(label);
+      }
+    }
     const mounted = playerMode === 'transport';
     const flying = mounted && (actor.type === 'plane' || actor.type === 'helicopter');
     const speed = Math.round(Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit * 3.6);
@@ -3172,6 +3219,13 @@
   byId('resetButton').addEventListener('click', () => { resetToStart(); canvas.focus(); });
   byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
   seatButton.addEventListener('click', toggleSeatMenu);
+  policeStatus.addEventListener('click', () => {
+    if (!localPoliceCall) return;
+    setMap(true);
+    overviewView.zoom = Math.max(32, overviewView.zoom);
+    panMap(localPoliceCall.x, localPoliceCall.y);
+    redrawOverview();
+  });
   servicesButton.addEventListener('click', () => {
     if (!servicesMenu.hidden) return closeServices();
     closeSeatMenu();

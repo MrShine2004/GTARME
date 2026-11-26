@@ -57,8 +57,12 @@
   z-index: 6;
 }
 
-#seatButton[hidden], #servicesButton[hidden] {
+#seatButton[hidden], #servicesButton[hidden], #policeStatus[hidden] {
   display: none;
+}
+
+#policeStatus {
+  color: #86aeff;
 }
 
 @media (pointer: coarse) {

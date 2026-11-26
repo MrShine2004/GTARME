@@ -220,7 +220,7 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   const walker = { ...player(district.spawn.x), y: district.spawn.y, mode: 'foot' };
   let movingNpc;
   for (let i = 0; i < 35 && !movingNpc; i++) {
-    movingNpc = (await snapshot(walker)).vehicles.find((v) => v.traffic && v.npcDriver && v.speed > 6);
+    movingNpc = (await snapshot(walker)).vehicles.find((v) => v.traffic && v.npcDriver && v.speed > 6 && v.model !== 'vaz2107');
     if (!movingNpc) await delay(120);
   }
   assert(movingNpc, 'server simulates a moving NPC car near the start');
@@ -254,5 +254,20 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
   const witnessView = await snapshot({ ...rear, ...forward(takenCar, 2), mode: 'foot' });
   assert.equal(witnessView.vehicles.find((v) => v.id === movingNpc.id).driver, walker.id);
   assert(witnessView.npcReactions.some((npc) => npc.id === movingNpc.npcDriver));
+  let dispatch;
+  const witness = { ...rear, ...forward(takenCar, 2), mode: 'foot' };
+  const atWheel = { ...walker, x: takenCar.x, y: takenCar.y, angle: takenCar.angle, mode: 'car', vehicleId: takenCar.id };
+  for (let step = 0; step < 42 && !dispatch; step++) {
+    const snapshots = await Promise.all([snapshot(atWheel), snapshot(witness)]);
+    const call = snapshots[0].policeCalls.find((item) => item.id === movingNpc.npcDriver);
+    const other = snapshots[1].policeCalls.find((item) => item.id === movingNpc.npcDriver);
+    if (call?.status === 'dispatched' && other?.status === 'dispatched') {
+      assert.equal(call.unit, other.unit);
+      assert.equal(call.area, other.area);
+      assert(snapshots.every((snapshot) => snapshot.vehicles.some((v) => v.id === call.unit && v.service.kind === 'police')));
+      dispatch = call;
+    } else await delay(200);
+  }
+  assert(dispatch, 'both clients observe the same dispatch after an NPC report');
 
 });
