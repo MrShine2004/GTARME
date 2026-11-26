@@ -35,6 +35,7 @@
   <script src="river-transport.js" defer></script>
   <script src="world-actors.js" defer></script>
   <script src="races.js" defer></script>
+  <script src="survival-view.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -75,6 +76,7 @@
         <kbd>M</kbd>
       </button>
       <button id="raceButton" class="tool-button panel" type="button" title="Гонки с игроками">Гонки</button>
+      <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
       <div class="navigation-footer">
         <a id="weatherStatus" class="map-attribution" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" title="Погода от Open-Meteo">Погода: загрузка</a>
         <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
@@ -281,6 +283,16 @@
         </fieldset>
       </div>
     </dialog>
+    <aside id="survivalMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Зомби-выживание" hidden>
+      <p id="survivalStatus" aria-live="polite"></p>
+      <div id="survivalLobby">
+        <button id="survivalJoin" type="button">Общая сессия</button>
+        <button id="survivalCreate" type="button">Закрытая сессия</button>
+        <label>Код группы <input id="survivalCode" autocomplete="off" maxlength="8"></label>
+        <button id="survivalJoinCode" type="button">Войти по коду</button>
+      </div>
+      <button id="survivalLeave" type="button" hidden>Выйти из сессии</button>
+    </aside>
     <aside id="seatMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Места в транспорте" hidden></aside>
     <aside id="servicesMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Маршруты и доставка" hidden></aside>
   </main>

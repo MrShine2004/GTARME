@@ -8,7 +8,7 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { sites } = require('../fleet-sites.json');
 
-test('Node routes, player snapshots, and exclusive shared vehicle ownership', { timeout: 40000 }, async (t) => {
+test('Node routes, shared vehicles, and cooperative survival for multiple clients', { timeout: 100000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
   delete env.GOOGLE_MAPS_PERMITTED;
@@ -269,5 +269,45 @@ test('Node routes, player snapshots, and exclusive shared vehicle ownership', { 
     } else await delay(200);
   }
   assert(dispatch, 'both clients observe the same dispatch after an NPC report');
+
+  const survivors = [player(500), player(510)];
+  const coop = (guest, move, action, code) => snapshot({ ...guest, survivalMove: move,
+    ...(action ? { survivalCommand: { id: randomUUID(), action, code } } : {}),
+  });
+  let views = [(await coop(survivors[0], {}, 'create')).survival];
+  views.push((await coop(survivors[1], {}, 'join', views[0].code)).survival);
+  assert.equal(views[1].team.length, 2);
+  assert(!(await snapshot(player(500))).players.some((actor) => survivors.some((guest) => guest.id === actor.id)));
+  const shelter = views[0].buildings[0];
+  async function approach(point, radius) {
+    for (let tick = 0; tick < 85; tick++) {
+      const moves = views.map(({ self }) => {
+        const x = point.x - self.x, y = point.y - self.y, range = Math.hypot(x, y);
+        return range > radius ? { x: x / range, y: y / range, run: true } : {};
+      });
+      if (moves.every((move) => !move.x && !move.y)) return;
+      views = (await Promise.all(survivors.map((guest, index) => coop(guest, moves[index])))).map((r) => r.survival);
+      await delay(110);
+    }
+    assert.fail('both clients reach the destination');
+  }
+  await approach(shelter.door, 1.8);
+  views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'use')))).map((r) => r.survival);
+  assert(views.every(({ self }) => self.inside === shelter.id));
+  await approach({ x: 2, y: 3.35 }, 0.36);
+  views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'use')))).map((r) => r.survival);
+  assert.deepEqual(views.map(({ self }) => self.ammo).sort((a, b) => a - b), [12, 29]);
+  assert(views.every(({ searched }) => searched.includes(shelter.id + ':0')));
+  let observedWave = false;
+  for (let tick = 0; tick < 135 && !observedWave; tick++) {
+    views = (await Promise.all(survivors.map((guest) => coop(guest, {})))).map((r) => r.survival);
+    if (views.every(({ wave }) => wave === 1)) {
+      assert.deepEqual(views[0].zombies.map(({ id }) => id), views[1].zombies.map(({ id }) => id));
+      observedWave = true;
+    } else await delay(240);
+  }
+  assert(observedWave, 'clients share the first wave');
+  await coop(survivors[0], {}, 'leave');
+  assert.equal((await coop(survivors[1], {})).survival.team.length, 1);
 
 });

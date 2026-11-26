@@ -9,6 +9,7 @@ const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
+const Survival = require('./survival.cjs');
 const NpcTransport = require('./npc-transport.cjs');
 const TransportServices = require('./transport-services.cjs');
 const PoliceDispatch = require('./police-dispatch.cjs');
@@ -36,6 +37,8 @@ if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback
 const root = path.join(__dirname, 'dist');
 
 const players = new Map();
+const survival = new Survival();
+const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
 const races = new RaceRooms();
 const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
 const npc = new NpcTransport(fleet);
@@ -69,6 +72,7 @@ function prunePlayers(now) {
   for (const [id, player] of players) {
     if (now - player.updated > 5000) {
       players.delete(id);
+      survival.leave(id);
       fleet.disconnect(id, now);
       services.forget(id);
     }
@@ -81,7 +85,7 @@ function prunePlayers(now) {
 
 function activePlayers(now) {
   prunePlayers(now);
-  return [...players].map(([id, { updated, respawnAt, sessionToken, ...player }]) => ({ id, ...fleet.present(id, player) }));
+  return [...overworld()].map(([id, { updated, respawnAt, sessionToken, ...player }]) => ({ id, ...fleet.present(id, player) }));
 }
 
 function acceptShots(data, now) {
@@ -95,7 +99,7 @@ function acceptShots(data, now) {
     let target = null;
     let nearestAlong = 32;
     for (const [id, player] of players) {
-      if (id === data.id || player.mode !== 'foot' || player.health <= 0) continue;
+      if (id === data.id || survival.membership.has(id) || player.mode !== 'foot' || player.health <= 0) continue;
       const dx = player.x - shot.x;
       const dy = player.y - shot.y;
       const along = dx * cosine + dy * sine;
@@ -130,10 +134,14 @@ function multiplayerSnapshot(now = Date.now()) {
 setInterval(() => {
   const now = Date.now();
   prunePlayers(now);
-  fleet.tick(players, now);
+  fleet.tick(overworld(), now);
 }, 1000).unref();
 
-setInterval(() => npc.update(players, Date.now()), 80).unref();
+setInterval(() => {
+  const now = Date.now();
+  npc.update(overworld(), now);
+  survival.tick(now);
+}, 80).unref();
 
 const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
 const subnet = ipv4Bits(host) & mask;
@@ -209,10 +217,21 @@ const server = http.createServer((request, response) => {
           };
           const room = races.membership.get(data.id);
           const locked = room && ['countdown', 'running'].includes(room.stage) && !room.members.get(data.id)?.finishedAt;
+          const wasSurviving = survival.membership.has(data.id);
+          const coop = survival.sync(data.id, data, now, !room && !fleet.byDriver.has(data.id) && !fleet.byPassenger.has(data.id));
+          if (coop) {
+            if (!wasSurviving) {
+              fleet.disconnect(data.id, now);
+              services.forget(data.id);
+            }
+            players.set(data.id, player);
+            response.end(JSON.stringify({ survival: coop, worldTime: now }));
+            return;
+          }
           fleet.sync(data.id, player, data, previous, now, locked);
           services.sync(data.id, data, now, locked);
           players.set(data.id, player);
-          fleet.tick(players, now);
+          fleet.tick(overworld(), now);
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, players, now);
           response.end(JSON.stringify({ ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),

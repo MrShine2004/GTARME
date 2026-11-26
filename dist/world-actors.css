@@ -65,6 +65,23 @@
   color: #86aeff;
 }
 
+#survivalButton {
+  width: 100%;
+  min-height: 1.8rem;
+  margin-block: 0.25rem 0;
+}
+
+#survivalCode {
+  width: 7em;
+}
+
+.is-survival #raceButton,
+.is-survival #resetButton,
+.is-survival #rescueButton,
+.is-survival .keyboard-guide {
+  display: none;
+}
+
 @media (pointer: coarse) {
   .world-actors-panel { bottom: clamp(155px, 25vh, 220px); }
 }
