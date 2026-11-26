@@ -75,6 +75,13 @@
   width: 7em;
 }
 
+#survivalLobby > label:has(select) {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block: 0.35rem;
+}
+
 #inventoryButton { width: 100%; margin-top: 0.25rem; }
 #inventoryButton[hidden] { display: none; }
 #survivalInventory { width: min(20rem, calc(100vw - 2rem)); max-height: 55vh; overflow: auto; }

@@ -49,7 +49,8 @@
   function exterior(ctx, world, paintPedestrian) {
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
-    ctx.strokeRect(world.origin.x - 230, world.origin.y - 230, 460, 460);
+    const { left, right, top, bottom } = world.bounds;
+    ctx.strokeRect(left, top, right - left, bottom - top);
     for (const building of world.buildings) {
       if (world.revealed.includes(building.id)) interior(ctx, world, building);
       else marker(ctx, building.door, building.name, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');

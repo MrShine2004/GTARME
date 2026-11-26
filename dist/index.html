@@ -27,6 +27,7 @@
   <script src="weather.js" defer></script>
   <script src="weather-view.js" defer></script>
   <script src="survival-items.js" defer></script>
+  <script src="survival-scenarios.js" defer></script>
   <script src="surface-weather.js" defer></script>
   <script src="driving-physics.js" defer></script>
   <script src="world-actors-data.js" defer></script>
@@ -290,6 +291,8 @@
     <aside id="survivalMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Зомби-выживание" hidden>
       <p id="survivalStatus" aria-live="polite"></p>
       <div id="survivalLobby">
+        <label>Место старта <select id="survivalRegion"></select></label>
+        <label>Сложность <select id="survivalDifficulty"></select></label>
         <button id="survivalJoin" type="button">Общая сессия</button>
         <button id="survivalCreate" type="button">Закрытая сессия</button>
         <label>Код группы <input id="survivalCode" autocomplete="off" maxlength="8"></label>

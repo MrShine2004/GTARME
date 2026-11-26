@@ -953,6 +953,18 @@
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
+  const survivalRegion = byId('survivalRegion');
+  const survivalDifficulty = byId('survivalDifficulty');
+  const scenarios = window.SurvivalScenarios;
+  for (const [select, choices] of [[survivalRegion, scenarios.locations.map(({ id, label }) => [id, label])],
+    [survivalDifficulty, Object.entries(scenarios.difficulty).map(([id, choice]) => [id, choice.label])]]) {
+    for (const [id, label] of choices) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = label;
+      select.append(option);
+    }
+  }
   const inventoryButton = byId('inventoryButton');
   const inventoryPanel = byId('survivalInventory');
   const inventorySelect = byId('inventoryItem');
@@ -1031,7 +1043,8 @@
       survivalStatus.textContent = 'Выйдите из общего транспорта или завершите гонку.';
       return;
     }
-    survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code, item };
+    survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code, item,
+      ...(!code && ['join', 'create'].includes(action) ? { region: survivalRegion.value, level: survivalDifficulty.value } : {}) };
   }
 
   function survivalGoal() {
@@ -3187,8 +3200,11 @@
     byId('survivalLobby').hidden = Boolean(survivalWorld);
     byId('survivalLeave').hidden = !survivalWorld;
     updateInventory();
-    if (survivalWorld && !survivalMenu.hidden) survivalStatus.textContent = survivalWorld.code === 'public' ?
-      survivalGoal() : `Код группы ${survivalWorld.code} · ${survivalGoal()}`;
+    if (survivalWorld && !survivalMenu.hidden) {
+      const { code, location, level } = survivalWorld;
+      const visibility = code === 'public' ? 'Общая сессия' : `Код группы ${code}`;
+      survivalStatus.textContent = `${location} · ${scenarios.difficulty[level].label} · ${visibility} · ${survivalGoal()}`;
+    }
     updateSeatMenu();
     updateServices();
     const road = roadUnder(actor.x, actor.y);
@@ -3450,7 +3466,7 @@
     setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;
     survivalButton.setAttribute('aria-expanded', String(!survivalMenu.hidden));
-    if (!survivalWorld) survivalStatus.textContent = 'В Козьмодемьянске выжившие — только игроки. Ищите припасы, укрепляйте укрытия и держитесь вместе.';
+    if (!survivalWorld) survivalStatus.textContent = 'Выжившие — только игроки. Ищите припасы, укрепляйте укрытия и держитесь вместе.';
   });
   byId('survivalJoin').addEventListener('click', () => requestSurvival('join'));
   byId('survivalCreate').addEventListener('click', () => requestSurvival('create'));

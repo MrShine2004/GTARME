@@ -6,6 +6,33 @@ const Survival = require('../survival.cjs');
 const { buildingsIn } = require('../building-geometry.cjs');
 const { toWorld, rotation } = require('../dist/room-geometry.js');
 
+test('regional starts use real covered streets and preserve the host difficulty', () => {
+  const service = new Survival();
+  const join = (id, action, region, level, code) => service.sync(id, {
+    survivalCommand: { id, action, region, level, code },
+  }, 10000, true);
+  const city = join('city', 'create', 'yoshkar', 'hard');
+  const town = join('town', 'join', 'kozmo', 'normal');
+  const village = join('village', 'join', 'yelasy', 'easy');
+  assert.deepEqual([city.location, town.location, village.location], ['Йошкар-Ола', 'Козьмодемьянск', 'Еласы']);
+  const guest = join('guest', 'join', 'yelasy', 'easy', city.code);
+  assert.equal(guest.level, 'hard');
+  assert.equal(guest.layout, city.layout);
+  assert.deepEqual(guest.origin, city.origin);
+  assert.equal(guest.team.length, 2);
+  assert.equal(village.team.length, 1);
+  assert.equal(join('bad', 'create', 'uncovered', 'normal'), null);
+  for (const state of [city, town, village]) {
+    assert(state.buildings.length >= 25);
+    const { x, y } = state.origin;
+    assert(x > state.bounds.left && x < state.bounds.right);
+    assert(y > state.bounds.top && y < state.bounds.bottom);
+    const room = service.membership.get(state.self.id);
+    assert(room.area.dry(x, y));
+  }
+  assert(city.next < town.next && town.next < village.next);
+});
+
 test('survival items are shared, use real slots and affect stamina, injuries and cold exposure', () => {
   const service = new Survival(() => ({ weather: { temperature: -7, windSpeed: 5 } }));
   let now = 10000;
