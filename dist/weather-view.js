@@ -7,6 +7,26 @@
   const radians = Math.PI / 180;
   const cap = (value) => Math.max(0, Math.min(1, value));
   const wrap = (value, span) => ((value % span) + span) % span;
+  const regionalTime = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+
+  function clock(startTime, startTick) {
+    let anchorTime = startTime, anchorTick = startTick;
+    let synchronized = false;
+    const now = (tick) => anchorTime + tick - anchorTick;
+    function observe(serverTime, sent, received) {
+      const latency = received - sent;
+      if (!Number.isFinite(serverTime) || latency < 0 || latency > 4000) return;
+      const estimated = serverTime + latency / 2;
+      const actual = now(received);
+      const adjustment = Math.max(0, received - anchorTick) * 0.10;
+      anchorTime = synchronized ? actual + Math.max(-adjustment, Math.min(adjustment, estimated - actual)) : estimated;
+      anchorTick = received;
+      synchronized = true;
+    }
+    return { now, observe };
+  }
 
   function daylight(time, latitude, longitude) {
     const date = new Date(time);
@@ -78,5 +98,5 @@
     return { paint };
   }
 
-  return { create, daylight };
+  return { create, daylight, clock, formatTime: (time) => regionalTime.format(time) };
 });

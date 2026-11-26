@@ -2,7 +2,7 @@
   'use strict';
 
   const refreshInterval = 15 * 60 * 1000;
-  const fields = 'temperature_2m,rain,showers,snowfall,snow_depth,weather_code,wind_speed_10m,wind_direction_10m';
+  const fields = 'temperature_2m,rain,showers,snowfall,snow_depth,weather_code,wind_speed_10m,wind_direction_10m,cloud_cover';
   const neutral = Object.freeze({ label: 'Погода недоступна', wet: 0, snow: 0, ice: 0, windX: 0, windY: 0, windSpeed: 0 });
   const cap = (value, max = 1) => Math.min(max, Math.max(0, value));
 
@@ -21,36 +21,54 @@
     return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, ice, windSpeed: wind,
       rainVisual: cap(rain * 0.9 + (fallingRain ? 0.26 : 0)),
       snowVisual: cap((data.snowfall || 0) * 1.8 + (fallingSnow ? 0.28 : 0)),
-      fogVisual: code === 45 || code === 48 ? 0.64 : 0, cloudVisual: code <= 3 ? code / 3 : 0.9,
+      fogVisual: code === 45 || code === 48 ? 0.64 : 0,
+      cloudVisual: Number.isFinite(data.cloud_cover) ? cap(data.cloud_cover / 100) : code <= 3 ? code / 3 : 0.9,
       windX: -Math.sin(angle) * wind, windY: Math.cos(angle) * wind };
   }
 
-  function create(district, onChange) {
+  function cell(latitude, longitude) {
+    latitude = Math.round(latitude * 12) / 12;
+    longitude = Math.round(longitude * 8) / 8;
+    return { latitude, longitude, key: `${latitude}:${longitude}` };
+  }
+
+  async function fetchWeather(region, fetchData = fetch) {
+    const { latitude, longitude } = region;
+    const query = new URLSearchParams({ latitude, longitude, current: fields, wind_speed_unit: 'ms' });
+    const response = await fetchData(`https://api.open-meteo.com/v1/forecast?${query}`, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error('Weather service unavailable');
+    return decode((await response.json()).current);
+  }
+
+  function create(grid, onChange) {
     const cache = new Map();
     let active = neutral;
     let lastCheck = -Infinity;
     let running = false;
+    let sharedSample = '';
+    function accept(sample) {
+      const key = sample ? `${sample.key}:${sample.observed}:${sample.stale}` : 'unavailable';
+      if (sharedSample === key) return;
+      sharedSample = key;
+      active = sample?.weather || neutral;
+      if (sample?.stale) active = { ...active, label: `${active.label} · сохранено` };
+      onChange(active);
+    }
     function update(now, x, y) {
       if (running || now - lastCheck < 15000 || document.hidden) return;
       lastCheck = now;
-      const bounds = district.geoBounds;
-      const latitude = Math.round((bounds.north - y / district.height * (bounds.north - bounds.south)) * 12) / 12;
-      const longitude = Math.round((bounds.west + x / district.width * (bounds.east - bounds.west)) * 8) / 8;
-      const key = `${latitude}:${longitude}`;
+      const { lat, lon } = grid.toGeo(x, y);
+      const region = cell(lat, lon);
+      const { key } = region;
       const cached = cache.get(key);
       if (cached && now < cached.expires) {
         if (active !== cached.weather) onChange(active = cached.weather);
         return;
       }
-      const query = new URLSearchParams({ latitude, longitude, current: fields, wind_speed_unit: 'ms' });
       running = true;
-      fetch(`https://api.open-meteo.com/v1/forecast?${query}`, { signal: AbortSignal.timeout(8000) })
-        .then((response) => {
-          if (!response.ok) throw new Error('Weather service unavailable');
-          return response.json();
-        })
-        .then(({ current }) => {
-          active = decode(current);
+      fetchWeather(region)
+        .then((conditions) => {
+          active = conditions;
           cache.set(key, { weather: active, expires: performance.now() + refreshInterval });
           if (cache.size > 48) cache.delete(cache.keys().next().value);
           onChange(active);
@@ -62,10 +80,10 @@
         })
         .finally(() => { running = false; });
     }
-    return { update, get current() { return active; } };
+    return { accept, update, get current() { return active; } };
   }
 
-  const api = { create, decode };
+  const api = { create, decode, cell, fetchWeather, refreshInterval };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DriveWeather = api;
 })();

@@ -852,12 +852,14 @@
   const car = { x: 0, y: 0, angle: 0, ...stoppedCar };
   const pedestrian = { x: 0, y: 0, angle: 0 };
   const weatherStatus = byId('weatherStatus');
-  const weather = window.DriveWeather.create(district, (conditions) => {
+  const weather = window.DriveWeather.create(geoGrid, (conditions) => {
     weatherStatus.textContent = conditions.label;
     weatherStatus.title = conditions.windSpeed ? `Ветер ${Math.round(conditions.windSpeed)} м/с · Open-Meteo` : 'Погода от Open-Meteo';
   });
   const atmosphere = window.WeatherView.create(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-  let worldClockOffset = 0;
+  const worldClock = window.WeatherView.clock(Date.now(), performance.now());
+  const timeLabel = byId('worldTime');
+  let displayedMinute;
   let playerMode = 'car';
   let playerHealth = 3;
   let playerScore = 0;
@@ -994,7 +996,7 @@
 
   function survivalGoal() {
     const { phase, wave, next, zombies } = survivalWorld;
-    if (phase === 'prepare') return `Подготовка к волне ${wave + 1} · ${Math.max(0, Math.ceil((next - Date.now() - worldClockOffset) / 1000))} с`;
+    if (phase === 'prepare') return `Подготовка к волне ${wave + 1} · ${Math.max(0, Math.ceil((next - worldClock.now(performance.now())) / 1000))} с`;
     if (phase === 'wave') return `Волна ${wave} · заражённых ${zombies.length}`;
     return 'Группа погибла';
   }
@@ -2963,6 +2965,7 @@
       const moveInSurvival = !mapOpen && !settingsOpen && survivalMenu.hidden && inventoryPanel.hidden;
       try {
         const parked = personalCar?.pose || car;
+        const sent = performance.now();
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           id: multiplayerId, sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, shots: shotBatch,
@@ -2981,7 +2984,8 @@
         }) });
         if (!sendResponse.ok) throw new Error('offline');
         const data = await sendResponse.json();
-        if (Number.isFinite(data.worldTime)) worldClockOffset = data.worldTime - Date.now();
+        worldClock.observe(data.worldTime, sent, performance.now());
+        weather.accept(data.weather);
         receiveSurvival(data.survival, pendingSurvival);
         if (data.survival) {
           panel.classList.toggle('is-online', true);
@@ -3198,7 +3202,7 @@
       passenger.angle += Math.atan2(Math.sin(difference), Math.cos(difference)) * blend;
     }
     const focus = activeActor();
-    weather.update(now, focus.x, focus.y);
+    if (location.protocol === 'file:') weather.update(now, focus.x, focus.y);
     groundWeather.update(dt, focus.x, focus.y, weather.current);
     const loading = !pendingDeparture && !detailAround(focus);
     if (loading !== detailsLoading) {
@@ -3221,9 +3225,16 @@
       }
     }
     paintScene(dt);
+    const worldTime = worldClock.now(now);
+    const minute = Math.floor(worldTime / 60000);
+    if (displayedMinute !== minute) {
+      displayedMinute = minute;
+      timeLabel.textContent = window.WeatherView.formatTime(worldTime);
+      timeLabel.dateTime = new Date(worldTime).toISOString();
+    }
     if (!mapOpen) {
       const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
-      const sun = window.WeatherView.daylight(Date.now() + worldClockOffset, lat, lon);
+      const sun = window.WeatherView.daylight(worldTime, lat, lon);
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, weather.current, sun);
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);

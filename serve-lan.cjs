@@ -14,7 +14,8 @@ const NpcTransport = require('./npc-transport.cjs');
 const TransportServices = require('./transport-services.cjs');
 const PoliceDispatch = require('./police-dispatch.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
-const { isWater } = require('./world-geography.cjs');
+const { district, isWater } = require('./world-geography.cjs');
+const conditionsAt = require('./world-weather.cjs').create(district);
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const hosted = !hostArgument && Boolean(process.env.PORT);
@@ -225,7 +226,8 @@ const server = http.createServer((request, response) => {
               services.forget(data.id);
             }
             players.set(data.id, player);
-            response.end(JSON.stringify({ survival: coop, worldTime: now }));
+            response.end(JSON.stringify({ survival: coop, worldTime: now,
+              weather: conditionsAt(coop.origin.x, coop.origin.y, now) }));
             return;
           }
           fleet.sync(data.id, player, data, previous, now, locked);
@@ -235,7 +237,7 @@ const server = http.createServer((request, response) => {
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, players, now);
           response.end(JSON.stringify({ ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
-            services: services.snapshot(data.id, player), race }));
+            services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now) }));
         } catch { response.writeHead(400).end(); }
       });
       return;

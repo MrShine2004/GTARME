@@ -282,6 +282,12 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 
 .navigation-footer .map-attribution { margin-left: auto; }
 .navigation-footer #weatherStatus { margin-left: 0; }
+.navigation-footer time {
+  align-self: center;
+  color: var(--ink);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
 
 kbd {
   display: inline-grid;

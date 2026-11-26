@@ -3,8 +3,49 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { decode } = require('../dist/weather.js');
-const { daylight, create } = require('../dist/weather-view.js');
+const { daylight, create, clock, formatTime } = require('../dist/weather-view.js');
+const worldWeather = require('../world-weather.cjs');
 const surface = require('../dist/surface-weather.js');
+
+test('the shared clock advances at real speed and slews through changing network delays', () => {
+  const midnight = Date.UTC(2026, 11, 20, 21);
+  const running = clock(midnight - 30000, 0);
+  running.observe(midnight, 100, 200);
+  assert.equal(running.now(200), midnight + 50);
+  assert.equal(formatTime(running.now(200)), '00:00');
+  const followingDay = running.now(200 + 86400000);
+  assert.equal(followingDay - running.now(200), 86400000);
+  assert.equal(formatTime(followingDay), '00:00');
+  const before = running.now(299);
+  running.observe(midnight - 200, 230, 300);
+  assert(Math.abs(running.now(300) - before) < 15);
+  assert.equal(running.now(1300) - running.now(300), 1000);
+});
+
+test('nearby players share one weather request and keep its last sample during outages', async () => {
+  let now = 10_000;
+  let calls = 0;
+  const weather = decode({ temperature_2m: 6, weather_code: 3, wind_speed_10m: 2, wind_direction_10m: 0, cloud_cover: 51 });
+  const conditions = worldWeather.create({
+    width: 10000, height: 10000, geoBounds: { north: 57, south: 56, west: 46, east: 47 },
+  }, { wallTime: () => now, load: async () => {
+    if (calls++) throw new Error('Weather service offline');
+    return weather;
+  } });
+  const flush = () => new Promise(setImmediate);
+  assert.equal(conditions(0, 0), null);
+  assert.equal(conditions(1, 1), null);
+  await flush();
+  assert.equal(calls, 1);
+  assert.deepEqual(conditions(0, 0), conditions(1, 1));
+  assert.equal(conditions(1, 1).weather.cloudVisual, 0.51);
+  now += 15 * 60 * 1000;
+  assert.equal(conditions(0, 0).stale, true);
+  await flush();
+  assert.equal(conditions(0, 0).weather, weather);
+  assert.equal(conditions(-100, 0), null);
+  assert.equal(calls, 2);
+});
 
 test('daylight follows the coordinates and season using the same UTC time', () => {
   const summer = Date.UTC(2026, 5, 21, 8, 50);
