@@ -1,5 +1,10 @@
 'use strict';
 
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[FATAL ERROR] Необработанный Promise:', reason);
+  process.exit(1);
+});
+
 // Глобальный отлов ошибок, чтобы Layero показала их в логах
 process.on('uncaughtException', (err) => {
   console.error('[FATAL ERROR] Необработанная ошибка:', err);
@@ -62,21 +67,38 @@ if (!fs.existsSync(root)) {
 }
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
-const players = new Map();
-const save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
-const survival = new Survival(conditionsAt, { save });
-let closing = false;
-const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
-const races = new RaceRooms();
-const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
-const npc = new NpcTransport(fleet);
-fleet.npc = npc;
-const services = new TransportServices(npc);
-npc.services = services;
-const police = new PoliceDispatch(npc);
-npc.police = police;
-const worldShots = new Map();
-const processedShots = new Map();
+try {
+  const players = new Map();
+  console.log('[BOOT] Создаем save...');
+  const save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
+  
+  console.log('[BOOT] Инициализируем Survival...');
+  const survival = new Survival(conditionsAt, { save });
+  
+  let closing = false;
+  const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
+  
+  console.log('[BOOT] Инициализируем RaceRooms...');
+  const races = new RaceRooms();
+  
+  console.log('[BOOT] Инициализируем Fleet...');
+  const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
+  
+  console.log('[BOOT] Инициализируем NpcTransport...');
+  const npc = new NpcTransport(fleet);
+  fleet.npc = npc;
+  
+  console.log('[BOOT] Инициализируем TransportServices...');
+  const services = new TransportServices(npc);
+  npc.services = services;
+  
+  console.log('[BOOT] Инициализируем PoliceDispatch...');
+  const police = new PoliceDispatch(npc);
+  npc.police = police;
+  
+  const worldShots = new Map();
+  const processedShots = new Map();
+
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
@@ -165,18 +187,21 @@ function multiplayerSnapshot(now = Date.now()) {
   return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now };
 }
 
-setInterval(() => {
-  const now = Date.now();
-  prunePlayers(now);
-  fleet.tick(overworld(), now);
-}, 1000).unref();
+console.log('[BOOT] Запускаем таймеры...');
+  setInterval(() => {
+    const now = Date.now();
+    prunePlayers(now);
+    fleet.tick(overworld(), now);
+  }, 1000).unref();
 
-setInterval(() => {
-  const now = Date.now();
-  npc.update(overworld(), now);
-  if (!closing) save?.tick(survival.rooms, now);
-}, 80).unref();
-setInterval(() => survival.tick(Date.now()), 33).unref();
+  setInterval(() => {
+    const now = Date.now();
+    npc.update(overworld(), now);
+    if (!closing) save?.tick(survival.rooms, now);
+  }, 80).unref();
+  
+  setInterval(() => survival.tick(Date.now()), 33).unref();
+
 
 const loopback = !isCloud && host === '127.0.0.1';
 let mask = 0;
@@ -343,6 +368,9 @@ const server = http.createServer((request, response) => {
       if (failure && failure.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(failure.message);
     });
   });
+} catch (err) {
+  console.error('[FATAL ERROR] Ошибка при инициализации:', err);
+  process.exit(1);
 });
 
 server.on('error', (error) => {
