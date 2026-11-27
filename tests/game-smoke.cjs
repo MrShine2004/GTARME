@@ -138,7 +138,8 @@ game.reset();
 
 let readyTiles = 4;
 game.drivingSatellite.setMap({ layers: { each: (visit) => visit({ getTileStatus: () => ({ readyTileNumber: readyTiles, totalTileNumber: 4 }) }) } });
-const tileClock = performance.now();
+// Integral timestamps keep the exact 1,800 ms boundary independent of rounding.
+const tileClock = Math.ceil(performance.now());
 game.drivingSatellite.check(tileClock + 100);
 assert.equal(game.drivingSatellite.active, false);
 game.drivingSatellite.check(tileClock + 500);
