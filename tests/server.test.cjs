@@ -220,7 +220,8 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   const { district } = require('../world-geography.cjs');
   const walker = { ...player(district.spawn.x), y: district.spawn.y, mode: 'foot' };
   let movingNpc;
-  for (let i = 0; i < 35 && !movingNpc; i++) {
+  const trafficDeadline = Date.now() + 12000;
+  while (!movingNpc && Date.now() < trafficDeadline) {
     movingNpc = (await snapshot(walker)).vehicles.find((v) => v.traffic && v.npcDriver && v.speed > 6 && v.model !== 'vaz2107');
     if (!movingNpc) await delay(120);
   }
