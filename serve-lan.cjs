@@ -1,5 +1,11 @@
 'use strict';
 
+// Глобальный отлов ошибок, чтобы Layero показала их в логах
+process.on('uncaughtException', (err) => {
+  console.error('[FATAL ERROR] Необработанная ошибка:', err);
+  process.exit(1);
+});
+
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -19,24 +25,42 @@ const { district, isWater } = require('./world-geography.cjs');
 const conditionsAt = require('./world-weather.cjs').create(district);
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
-const hosted = !hostArgument && Boolean(process.env.PORT);
-const adapters = Object.values(os.networkInterfaces()).flat().filter((address) => address.family === 'IPv4' && !address.internal);
-const privateAddresses = [...new Set(adapters.map(({ address }) => address)
-  .filter((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)))];
-if (hostArgument === '--lan' && privateAddresses.length !== 1) {
-  console.error('Choose your LAN IPv4 address and pass it explicitly:', privateAddresses.join(', ') || 'no private IPv4 address found');
-  process.exit(1);
+const isCloud = Boolean(process.env.PORT);
+
+let host, port;
+
+if (isCloud) {
+  // Режим Layero (облако)
+  host = '0.0.0.0';
+  port = Number(process.env.PORT);
+  console.log(`[BOOT] Облачный режим Layero. Слушаем: ${host}:${port}`);
+} else {
+  // Локальный режим (Radmin VPN / LAN)
+  const adapters = Object.values(os.networkInterfaces()).flat().filter((address) => address.family === 'IPv4' && !address.internal);
+  const privateAddresses = [...new Set(adapters.map(({ address }) => address)
+    .filter((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)))];
+  
+  if (hostArgument === '--lan' && privateAddresses.length !== 1) {
+    console.error('Choose your LAN IPv4 address and pass it explicitly:', privateAddresses.join(', ') || 'no private IPv4 address found');
+    process.exit(1);
+  }
+  
+  host = hostArgument === '--lan' ? privateAddresses[0] : (hostArgument || '127.0.0.1');
+  port = Number(portArgument);
+  console.log(`[BOOT] Локальный режим. Слушаем: ${host}:${port}`);
 }
-const host = hosted ? '0.0.0.0' : hostArgument === '--lan' ? privateAddresses[0] : hostArgument;
-const port = Number(hosted ? process.env.PORT : portArgument);
-const loopback = !hosted && host === '127.0.0.1';
-const adapter = adapters.find(({ address }) => address === host);
-if ((!hosted && !loopback && !adapter) || !Number.isInteger(port) || (!(loopback && port === 0) && (port < 1024 || port > 65535))) {
-  console.error('Usage: node serve-lan.cjs <local IPv4 address | --lan> [port]');
+
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  console.error(`[FATAL] Неверный порт: ${port}`);
   process.exit(1);
 }
 
-const root = path.join(__dirname, 'dist');
+// Layero ищет статику в public. Добавляем фолбэк на dist.
+let root = path.join(__dirname, 'public');
+if (!fs.existsSync(root)) {
+  root = path.join(__dirname, 'dist');
+}
+console.log(`[BOOT] Папка со статикой: ${root}`);
 
 const players = new Map();
 const save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
@@ -154,11 +178,18 @@ setInterval(() => {
 }, 80).unref();
 setInterval(() => survival.tick(Date.now()), 33).unref();
 
-const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
-const subnet = ipv4Bits(host) & mask;
+const loopback = !isCloud && host === '127.0.0.1';
+let mask = 0;
+let subnet = 0;
+
+if (!isCloud) {
+  const adapter = Object.values(os.networkInterfaces()).flat().find(({ address }) => address === host);
+  mask = loopback ? 0xffffffff : (adapter ? ipv4Bits(adapter.netmask) : 0);
+  subnet = ipv4Bits(host) & mask;
+}
 
 const server = http.createServer((request, response) => {
-  if (!hosted) {
+  if (!isCloud) {
     const remote = request.socket.remoteAddress;
     if (!net.isIPv4(remote) || (ipv4Bits(remote) & mask) !== subnet) {
       response.writeHead(403).end();
@@ -332,6 +363,6 @@ if (save) {
 
 server.listen(port, host, () => {
   const boundPort = server.address().port;
-  const base = hosted ? `listening on ${boundPort}` : `http://${host}:${boundPort}/`;
+  const base = isCloud ? `[SUCCESS] Layero: Слушаем порт ${boundPort}` : `http://${host}:${boundPort}/`;
   console.log(base);
 });
