@@ -10,6 +10,7 @@ const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const near = ({ x, y }, radius) => ({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
 const profileDigest = (key) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) ?
   createHash('sha256').update(key, 'hex').digest('hex') : null;
 const tabIdentity = (id, token) => typeof token === 'string' && /^[a-f0-9]{48}$/.test(token) ?
@@ -81,8 +82,7 @@ function nearestWindow(room, actor) {
   if (actor.vehicle) return null;
   const { area } = room;
   const at = coordinates(area, actor);
-  const buildings = actor.inside ? [area.byBuilding.get(actor.inside)] :
-    area.buildings.filter(({ door }) => distance(at, door) <= 9);
+  const buildings = actor.inside ? [area.byBuilding.get(actor.inside)] : area.nearDoors(near(at, 2));
   let best = null, nearest = 1.65;
   for (const building of buildings) {
     if (!actor.inside && toLocal(building, at.x, at.y).y < building.height) continue;
@@ -112,7 +112,7 @@ function move(area, actor, dx, dy) {
 const inOpening = (room, x) => Math.abs(x - room.width / 2) <= 0.74 / room.scale;
 
 function walk(member, dx, dy, closed = new Set(), area = areaFor('kozmo')) {
-  const { byBuilding, dry, buildings } = area;
+  const { byBuilding, dry } = area;
   const room = byBuilding.get(member.inside);
   const from = room ? toWorld(room, member.x, member.y) : member;
   const next = { x: from.x + dx, y: from.y + dy };
@@ -125,7 +125,7 @@ function walk(member, dx, dy, closed = new Set(), area = areaFor('kozmo')) {
     move(area, member, local.x - member.x, local.y - member.y);
     return;
   }
-  for (const building of buildings) {
+  for (const building of area.nearDoors(near(next, 4))) {
     if (closed.has(building.id) || distance(next, building.door) > 4) continue;
     const start = toLocal(building, from.x, from.y);
     const end = toLocal(building, next.x, next.y);
@@ -274,7 +274,7 @@ class Survival {
       member.ack = { id: command.id, message: this.interact(room, member, command, now) };
     }
     this.seatMembers(room);
-    return this.snapshot(room, member, data.survivalLayout !== room.area.id + '-facades-2');
+    return this.snapshot(room, member, data.survivalLayout !== room.area.layout);
   }
 
   seatMembers(room) {
@@ -314,10 +314,10 @@ class Survival {
       return 'Ставни открыты.';
     }
     const { area } = room;
-    const { byBuilding, buildings } = area;
+    const { byBuilding } = area;
     const building = byBuilding.get(member.inside);
     const nearDoor = building && distance(member, doorIn(building)) < 1.65;
-    const doorway = nearDoor ? building : !building && buildings.find((site) =>
+    const doorway = nearDoor ? building : !building && area.nearDoors(near(member, 2)).find((site) =>
       Math.hypot(member.x - site.door.wallX, member.y - site.door.wallY) <= 1.7);
     if (command.action === 'door' && doorway) {
       room.noises.set(member.id, { x: member.x, y: member.y, inside: member.inside, range: 7, until: now + 1000 });
@@ -489,7 +489,7 @@ class Survival {
 
   direct(z, target, dt, room) {
     const { area } = room;
-    const { shapes, dry } = area;
+    const { dry } = area;
     const heading = Math.atan2(target.y - z.y, target.x - z.x);
     const step = Math.min(dt * (1.55 + difficulty[room.level].alert * 0.6), distance(z, target));
     if (!(step > 0)) return;
@@ -502,7 +502,7 @@ class Survival {
       if (distance(before, z) > step * 0.45) break;
     }
     if (!z.inside && !visible(area, z, target) && (!z.detour || distance(z, z.detour) < 1.3 || distance(before, z) < step * 0.3)) {
-      const obstacle = shapes.filter(({ bounds }) => z.x >= bounds.left - 7 && z.x <= bounds.right + 7 &&
+      const obstacle = area.nearbyShapes(near(z, 7)).filter(({ bounds }) => z.x >= bounds.left - 7 && z.x <= bounds.right + 7 &&
         z.y >= bounds.top - 7 && z.y <= bounds.bottom + 7).sort((a, b) =>
         distance(z, { x: a.bounds.left, y: a.bounds.top }) - distance(z, { x: b.bounds.left, y: b.bounds.top }))[0];
       if (obstacle) {
@@ -604,7 +604,7 @@ class Survival {
     const observable = (actor) => actor === self || inView(area, self, actor) && sees(room, self, actor);
     const team = [...room.members.values()].filter(observable);
     const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
-    const revealed = self.inside ? [self.inside] : buildings.filter((building) =>
+    const revealed = self.inside ? [self.inside] : area.nearDoors(near(self, 9)).filter((building) =>
       observable({ ...doorIn(building), inside: building.id }) || building.windows.some((shutter) =>
         room.openWindows.has(shutter.id) && observable({ x: shutter.x, y: building.height - 0.9, inside: building.id })))
       .map(({ id }) => id);
@@ -623,7 +623,7 @@ class Survival {
         .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage }) =>
           ({ id, x, y, angle, speed, reverse: motion.speed < -0.1, type, model, color, driver, seats, locked,
             condition: Math.round(condition), fuel: Math.round(fuel), ramp, cage })),
-      ...(includeBuildings ? { buildings } : {}), layout: area.id + '-facades-2',
+      ...(includeBuildings ? { buildings } : {}), layout: area.layout,
       searched: [...room.searched.keys()], closed: [...room.closed], fortifications: Object.fromEntries(room.boards), origin,
       openWindows: [...room.openWindows], nearbyWindow: nearestWindow(room, self)?.id,
       ground: room.ground.filter((p) => p.inside === self.inside && distance(p, self) <= 30 && visible(area, self, p)),

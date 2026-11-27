@@ -28,8 +28,9 @@ const geometry = (area, pose, model) => {
     const dx = along * model.lengthM / meters, dy = cross * model.widthM / meters;
     const x = pose.x + cos * dx - sin * dy, y = pose.y + sin * dx + cos * dy;
     if (area.dry(x, y)) continue;
-    const building = area.shapes.find(({ bounds: b, rings }) => x >= b.left && x <= b.right &&
-      y >= b.top && y <= b.bottom && containsBuilding(rings, x, y));
+    const building = area.buildingAt ? area.buildingAt(x, y) :
+      area.shapes.find(({ bounds: b, rings }) => x >= b.left && x <= b.right &&
+        y >= b.top && y <= b.bottom && containsBuilding(rings, x, y));
     if (building) {
       const normal = physics.polygonNormal(building.rings, x, y);
       if (normal) return normal;
@@ -208,6 +209,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
 }
 
 function surfaceAt(area, x, y) {
+  if (area.roadSurface) return area.roadSurface(x, y);
   for (const route of area.corridors) {
     const halfWidth = route.width / 2 + 0.5;
     for (let n = 1; n < route.length; n++) {

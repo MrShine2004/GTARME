@@ -107,7 +107,10 @@
 .is-survival #raceButton,
 .is-survival #resetButton,
 .is-survival #rescueButton,
-.is-survival .keyboard-guide {
+.is-survival .keyboard-guide,
+.is-survival .map-actions,
+.is-survival .map-driving-legend,
+.game:not(.is-survival) .map-survival-legend {
   display: none;
 }
 

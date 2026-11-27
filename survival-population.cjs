@@ -52,7 +52,10 @@ function hordeRoutes(area) {
 function seedPopulation(room) {
   const { area, level } = room;
   hordeRoutes(area);
-  const count = Math.ceil((4 + area.population ** 0.28 * 2) * difficulty[level].density);
+  const { left, right, top, bottom } = area.box;
+  const size = Math.sqrt((right - left) * (bottom - top)) / 460;
+  const cover = Math.min(1.55, 1 + (size - 1) * 0.35);
+  const count = Math.min(160, Math.ceil((4 + area.population ** 0.28 * 2) * difficulty[level].density * cover));
   const rooms = area.buildings.filter(({ door }) => distance(area.origin, door) > 33);
   const roads = area.corridors.flatMap((route) => route.filter((_, i) => i % 4 === 0));
   const candidates = [];

@@ -7,7 +7,7 @@ const { difficulty, locations } = require('./dist/survival-scenarios.js');
 const items = require('./dist/survival-items.js');
 const { models } = require('./dist/car-models.js');
 const { stopped, riding, exitFor } = require('./survival-transport.cjs');
-const { drySegment } = require('./survival-population.cjs');
+const { drySegment, coordinates } = require('./survival-population.cjs');
 
 const maxRooms = 24;
 const maxBytes = 4 * 1024 * 1024;
@@ -143,6 +143,7 @@ function readCharacter(area, data, now) {
 function writeRoom(room, now) {
   return {
     code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
+    layout: room.area.layout,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
     migrationIndex: room.migrationIndex,
     hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
@@ -159,6 +160,14 @@ function writeRoom(room, now) {
 
 function readRoom(room, data, now) {
   const { area } = room;
+  const newResidents = [];
+  if (!data.layout && area.formerBounds && data.phase !== 'lost') {
+    const { left, right, top, bottom } = area.formerBounds;
+    for (const resident of room.zombies) {
+      const { x, y } = coordinates(area, resident);
+      if (x < left || x > right || y < top || y > bottom) newResidents.push(resident);
+    }
+  }
   const containers = new Set(area.buildings.flatMap((building) => building.stores.map((_, index) => `${building.id}:${index}`)));
   const windows = new Set(area.buildings.flatMap((building) => (building.windows || []).map(({ id }) => id)));
   room.searched = new Map(limit(data.searched, containers.size).filter((key) => containers.has(key)).map((key) => [key, true]));
@@ -195,6 +204,10 @@ function readRoom(room, data, now) {
   room.fleet.vehicles = vehicles;
   room.initialResidents = Math.max(data.initialResidents, room.zombies.filter((z) => z.resident).length);
   room.serial = Math.max(integer(data.serial, 1e9) ? data.serial : 0, ...zombies.keys());
+  for (const z of newResidents.slice(0, maxZombies - Math.max(room.initialResidents, room.zombies.length))) {
+    room.zombies.push({ ...z, id: ++room.serial });
+    room.initialResidents++;
+  }
   room.migrationIndex = integer(data.migrationIndex, 1e9) ? data.migrationIndex : 0;
   room.nextHorde = now + (finite(data.hordeIn, 600000) ? data.hordeIn : 300000);
   room.nextWanderer = now + (finite(data.wandererIn, 600000) ? data.wandererIn : 95000);

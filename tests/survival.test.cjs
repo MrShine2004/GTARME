@@ -5,6 +5,39 @@ const test = require('node:test');
 const Survival = require('../survival.cjs');
 const { buildingsIn } = require('../building-geometry.cjs');
 const { toWorld, rotation } = require('../dist/room-geometry.js');
+const { areaFor } = require('../survival-areas.cjs');
+const { rayBuilding } = require('../dist/geography.js');
+
+test('the larger districts preserve their starter shelter and check the same real walls farther out', () => {
+  const known = [
+    ['kozmo', 1040, 152, 'mari-el:buildings-288'],
+    ['yoshkar', 1200, 184, 'mari-el:osm-way-158008776-0'],
+    ['yelasy', 880, 136, 'mari-el:buildings-3960'],
+  ];
+  for (const [id, width, count, first] of known) {
+    const area = areaFor(id);
+    assert.equal(area.box.right - area.box.left, width);
+    assert.equal(area.buildings.length, count);
+    assert.equal(area.buildings[0].id, first);
+    const outskirts = area.buildings.find((building) => Math.hypot(building.door.x - area.origin.x, building.door.y - area.origin.y) > 320);
+    assert(outskirts);
+    const walker = { ...outskirts.door, inside: null };
+    for (let i = 0; i < 14; i++) Survival.walk(walker, -outskirts.door.nx * 0.17, -outskirts.door.ny * 0.17, new Set(), area);
+    assert.equal(walker.inside, outskirts.id);
+    const { x, y } = outskirts.door;
+    for (let angle = 0; angle < 2 * Math.PI; angle += 0.19) {
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      let nearest = null;
+      for (const { rings } of area.shapes) {
+        const hit = rayBuilding(rings, x, y, dx, dy, nearest ?? 78);
+        if (hit !== null) nearest = hit;
+      }
+      assert.equal(area.wall(x, y, angle, 78), nearest);
+    }
+    const sample = area.corridors[0][3];
+    assert.notEqual(area.roadSurface(sample.x, sample.y), 'grass');
+  }
+});
 
 test('regional starts use real covered streets and preserve the host difficulty', () => {
   const service = new Survival();

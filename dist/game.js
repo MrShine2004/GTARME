@@ -2451,10 +2451,18 @@
       paintFerryRoutes(ctx, scale);
       if (full) paintBoundary(ctx, scale);
     }
+    if (survivalWorld) {
+      const zone = survivalWorld.bounds;
+      ctx.fillStyle = '#d69c4420';
+      ctx.strokeStyle = '#f1bd76';
+      ctx.lineWidth = 1.6 / scale;
+      ctx.fillRect(zone.left, zone.top, zone.right - zone.left, zone.bottom - zone.top);
+      ctx.strokeRect(zone.left, zone.top, zone.right - zone.left, zone.bottom - zone.top);
+    }
 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
-    worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
+    if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     if (full) for (const call of policeCalls) {
       if (call.status === 'unreachable' || call.status === 'busy') continue;
       const x = left + call.x * scale, y = top + call.y * scale;
@@ -2465,7 +2473,7 @@
       ctx.arc(x, y, 7, 0, tau);
       ctx.stroke();
     }
-    if (full && transportServices) {
+    if (full && !survivalWorld && transportServices) {
       const points = transportServices.lines.flatMap((line) => line.stops);
       const order = transportServices.job?.order;
       if (order) points.push(order.drop);
@@ -2476,9 +2484,9 @@
         ctx.fillRect(x - 3, y - 3, 6, 6);
       }
     }
-    races.drawMap(ctx, transform, full);
+    if (!survivalWorld) races.drawMap(ctx, transform, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
-    if (full && selectedSpawn) {
+    if (full && !survivalWorld && selectedSpawn) {
       const x = left + selectedSpawn.x * scale;
       const y = top + selectedSpawn.y * scale;
       ctx.fillStyle = '#f2bd7860';
@@ -2516,6 +2524,14 @@
     ctx.stroke();
     ctx.fill();
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (survivalWorld) {
+      for (const ally of survivalWorld.team) {
+        if (ally.id === survivalWorld.self.id || ally.vehicle && ally.vehicle === survivalWorld.self.vehicle) continue;
+        const building = ally.inside && survivalWorld.buildings.find(({ id }) => id === ally.inside);
+        const point = building ? window.RoomGeometry.toWorld(building, ally.x, ally.y) : ally;
+        paintPlayerMapMarker(ctx, left + point.x * scale, top + point.y * scale, ally.angle, '#b4cf78', 4.2);
+      }
+    }
     for (const player of multiplayerPlayers.values()) {
       const x = left + player.x * scale;
       const y = top + player.y * scale;
@@ -2583,7 +2599,8 @@
     const box = overview.getBoundingClientRect();
     const oldScale = mapTransform(box.width, box.height, true).scale;
     if (oldScale <= 0) return;
-    const zoom = clamp(overviewView.zoom * factor, 1, 128);
+    const maxZoom = survivalWorld ? 512 : 128;
+    const zoom = clamp(overviewView.zoom * factor, 1, maxZoom);
     if (zoom === overviewView.zoom) return;
     if (zoom === 1) {
       fitDistrict();
@@ -2591,12 +2608,12 @@
     }
     const offsetX = point ? point.x - box.width / 2 : 0;
     const offsetY = point ? point.y - box.height / 2 : 0;
-    const fromFit = !googleOnly && overviewView.zoom === 1 && !point;
+    const fromFit = !survivalWorld && !googleOnly && overviewView.zoom === 1 && !point;
     const focus = fromFit ? pickedPlace() || car : overviewView;
     const nextScale = oldScale * zoom / overviewView.zoom;
     overviewView.zoom = zoom;
     mapZoomOut.disabled = false;
-    mapZoomIn.disabled = zoom >= 128;
+    mapZoomIn.disabled = zoom >= maxZoom;
     panMap(focus.x + offsetX * (1 / oldScale - 1 / nextScale),
       focus.y + offsetY * (1 / oldScale - 1 / nextScale));
   }
@@ -2755,6 +2772,7 @@
   }
 
   function pickMapPoint(point) {
+    if (survivalWorld) return;
     const box = overview.getBoundingClientRect();
     const transform = mapTransform(box.width, box.height, true);
     if (transform.scale <= 0) return;
@@ -2924,7 +2942,16 @@
       mapPanel.hidden = !nextOpen;
       if (nextOpen) closeMapButton.focus();
     }
-    if (nextOpen) redrawOverview();
+    if (nextOpen && survivalWorld) {
+      const zone = survivalWorld.bounds;
+      const screen = overview.getBoundingClientRect();
+      const base = mapTransform(screen.width, screen.height, true).scale / overviewView.zoom;
+      const fitted = Math.min(screen.width / (zone.right - zone.left), screen.height / (zone.bottom - zone.top));
+      overviewView.zoom = base > 0 ? clamp(fitted * 0.80 / base, 1, 512) : 1;
+      mapZoomOut.disabled = overviewView.zoom === 1;
+      mapZoomIn.disabled = overviewView.zoom === 512;
+      panMap((zone.left + zone.right) / 2, (zone.top + zone.bottom) / 2);
+    } else if (nextOpen) redrawOverview();
     else {
       overviewImageryView = null;
       mapSatellite.reset();
