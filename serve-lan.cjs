@@ -1,13 +1,12 @@
 'use strict';
 
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('[FATAL ERROR] Необработанный Promise:', reason);
-  process.exit(1);
-});
-
 // Глобальный отлов ошибок, чтобы Layero показала их в логах
 process.on('uncaughtException', (err) => {
   console.error('[FATAL ERROR] Необработанная ошибка:', err);
+  process.exit(1);
+});
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[FATAL ERROR] Необработанный Promise:', reason);
   process.exit(1);
 });
 
@@ -18,6 +17,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
+
+console.log('[BOOT] Загрузка локальных модулей...');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 const Survival = require('./survival.cjs');
@@ -28,6 +29,7 @@ const PoliceDispatch = require('./police-dispatch.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { district, isWater } = require('./world-geography.cjs');
 const conditionsAt = require('./world-weather.cjs').create(district);
+console.log('[BOOT] Модули успешно загружены.');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const isCloud = Boolean(process.env.PORT);
@@ -35,12 +37,10 @@ const isCloud = Boolean(process.env.PORT);
 let host, port;
 
 if (isCloud) {
-  // Режим Layero (облако)
   host = '0.0.0.0';
   port = Number(process.env.PORT);
   console.log(`[BOOT] Облачный режим Layero. Слушаем: ${host}:${port}`);
 } else {
-  // Локальный режим (Radmin VPN / LAN)
   const adapters = Object.values(os.networkInterfaces()).flat().filter((address) => address.family === 'IPv4' && !address.internal);
   const privateAddresses = [...new Set(adapters.map(({ address }) => address)
     .filter((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)))];
@@ -60,44 +60,29 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(1);
 }
 
-// Layero ищет статику в public. Добавляем фолбэк на dist.
 let root = path.join(__dirname, 'public');
 if (!fs.existsSync(root)) {
   root = path.join(__dirname, 'dist');
 }
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
-try {
-  const players = new Map();
-  console.log('[BOOT] Создаем save...');
-  const save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
-  
-  console.log('[BOOT] Инициализируем Survival...');
-  const survival = new Survival(conditionsAt, { save });
-  
-  let closing = false;
-  const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
-  
-  console.log('[BOOT] Инициализируем RaceRooms...');
-  const races = new RaceRooms();
-  
-  console.log('[BOOT] Инициализируем Fleet...');
-  const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
-  
-  console.log('[BOOT] Инициализируем NpcTransport...');
-  const npc = new NpcTransport(fleet);
-  fleet.npc = npc;
-  
-  console.log('[BOOT] Инициализируем TransportServices...');
-  const services = new TransportServices(npc);
-  npc.services = services;
-  
-  console.log('[BOOT] Инициализируем PoliceDispatch...');
-  const police = new PoliceDispatch(npc);
-  npc.police = police;
-  
-  const worldShots = new Map();
-  const processedShots = new Map();
+// --- ИНИЦИАЛИЗАЦИЯ ---
+console.log('[BOOT] Инициализация переменных и систем...');
+const players = new Map();
+const save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
+const survival = new Survival(conditionsAt, { save });
+let closing = false;
+const overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
+const races = new RaceRooms();
+const fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
+const npc = new NpcTransport(fleet);
+fleet.npc = npc;
+const services = new TransportServices(npc);
+npc.services = services;
+const police = new PoliceDispatch(npc);
+npc.police = police;
+const worldShots = new Map();
+const processedShots = new Map();
 
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -187,21 +172,19 @@ function multiplayerSnapshot(now = Date.now()) {
   return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now };
 }
 
-console.log('[BOOT] Запускаем таймеры...');
-  setInterval(() => {
-    const now = Date.now();
-    prunePlayers(now);
-    fleet.tick(overworld(), now);
-  }, 1000).unref();
+console.log('[BOOT] Запуск таймеров...');
+setInterval(() => {
+  const now = Date.now();
+  prunePlayers(now);
+  fleet.tick(overworld(), now);
+}, 1000).unref();
 
-  setInterval(() => {
-    const now = Date.now();
-    npc.update(overworld(), now);
-    if (!closing) save?.tick(survival.rooms, now);
-  }, 80).unref();
-  
-  setInterval(() => survival.tick(Date.now()), 33).unref();
-
+setInterval(() => {
+  const now = Date.now();
+  npc.update(overworld(), now);
+  if (!closing) save?.tick(survival.rooms, now);
+}, 80).unref();
+setInterval(() => survival.tick(Date.now()), 33).unref();
 
 const loopback = !isCloud && host === '127.0.0.1';
 let mask = 0;
@@ -213,6 +196,7 @@ if (!isCloud) {
   subnet = ipv4Bits(host) & mask;
 }
 
+console.log('[BOOT] Создание HTTP-сервера...');
 const server = http.createServer((request, response) => {
   if (!isCloud) {
     const remote = request.socket.remoteAddress;
@@ -368,13 +352,10 @@ const server = http.createServer((request, response) => {
       if (failure && failure.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(failure.message);
     });
   });
-} catch (err) {
-  console.error('[FATAL ERROR] Ошибка при инициализации:', err);
-  process.exit(1);
 });
 
 server.on('error', (error) => {
-  console.error(error.message);
+  console.error('[SERVER ERROR]', error.message);
   process.exitCode = 1;
 });
 
@@ -389,8 +370,9 @@ if (save) {
   process.once('SIGTERM', shutdown);
 }
 
+console.log('[BOOT] Попытка запустить сервер...');
 server.listen(port, host, () => {
   const boundPort = server.address().port;
-  const base = isCloud ? `[SUCCESS] Layero: Слушаем порт ${boundPort}` : `http://${host}:${boundPort}/`;
+  const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort}` : `http://${host}:${boundPort}/`;
   console.log(base);
 });
