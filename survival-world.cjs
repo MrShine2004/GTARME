@@ -66,6 +66,24 @@ const buildingAt = (x, y) => [...buildingsIn(square(x, y))].find(({ rings }) => 
 const dry = (x, y) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
   (!isWater(x, y) || Boolean(roadAt(x, y, true))) && !buildingAt(x, y);
 
+function spawnAt(point) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+      point.x < 0 || point.x > box.right || point.y < 0 || point.y > box.bottom) return null;
+  roadAt ||= roads();
+  const safe = (x, y) => dry(x, y) && dry(x - 0.6, y) && dry(x + 0.6, y) && dry(x, y - 0.6) && dry(x, y + 0.6);
+  if (safe(point.x, point.y)) return { x: point.x, y: point.y, angle: 0 };
+  // Snap short distances off roofs, riverbanks and other obstacles.
+  for (const radius of [2, 5, 10, 18, 30, 48, 72, 110, 165]) {
+    for (let sector = 0; sector < 24; sector++) {
+      const angle = sector * Math.PI / 12;
+      const x = point.x + Math.cos(angle) * radius;
+      const y = point.y + Math.sin(angle) * radius;
+      if (safe(x, y)) return { x, y, angle };
+    }
+  }
+  return null;
+}
+
 function roomRectangle(room) {
   const left = 0.035, top = 0.035, right = room.width - left, bottom = room.height - top;
   const samples = [[left, top], [right, top], [left, bottom], [right, bottom]];
@@ -182,4 +200,4 @@ function onWorld(start) {
     byBuilding: { get, has: (id) => Boolean(get(id)) }, roadSurface: (x, y) => roadAt(x, y) || 'grass' };
 }
 
-module.exports = { onWorld };
+module.exports = { onWorld, spawnAt };

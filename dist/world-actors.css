@@ -78,6 +78,9 @@
 #survivalMenu summary { cursor: pointer; }
 #survivalMenu details label { display: grid; gap: 0.25rem; margin-block: 0.35rem; }
 #survivalMenu details input { width: 100%; font: inherit; }
+#survivalMapPick[hidden], #survivalClearSpawn[hidden] { display: none; }
+#mapPanel.is-survival-picker .travel-controls,
+#mapPanel.is-survival-picker .spawn-controls:not(#survivalMapPick) { display: none; }
 
 #survivalLobby > label:has(select) {
   display: flex;

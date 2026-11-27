@@ -2,7 +2,7 @@
 
 const { createHash, randomBytes } = require('node:crypto');
 const { areaFor } = require('./survival-areas.cjs');
-const { onWorld } = require('./survival-world.cjs');
+const { onWorld, spawnAt } = require('./survival-world.cjs');
 const { difficulty } = require('./dist/survival-scenarios.js');
 const { daylight } = require('./dist/weather-view.js');
 const { seedPopulation, migrations, coordinates, streamResidents, supplyCount } = require('./survival-population.cjs');
@@ -259,14 +259,17 @@ class Survival {
         if (!canJoin) { deny('busy'); return null; }
         if (!profile && (resumed || command.profileKey !== undefined)) { deny('invalid'); return null; }
         if (profile && this.activeProfiles.has(profile)) { deny('online'); return null; }
+        const key = profile || tabIdentity(id, data.sessionToken);
+        const custom = !resumed && command.spawn !== undefined;
+        const spawn = custom ? spawnAt(command.spawn) : null;
+        if (custom && !spawn) { deny('spawn'); return null; }
         room = resumed ? [...this.rooms.values()].filter((entry) => entry.characters.has(profile))
           .sort((a, b) => b.characters.get(profile).last - a.characters.get(profile).last)[0] : this.openRoom(command, now);
         if (!room) { deny('missing'); return null; }
         if (room.members.size >= 6) { deny('full'); return null; }
         if (room.phase === 'lost' && !resumed) { deny('lost'); return null; }
-        const key = profile || tabIdentity(id, data.sessionToken);
         const origin = room.publicRoom && !resumed ? areaFor(command.region)?.origin || room.area.origin : room.area.origin;
-        const character = room.characters.get(key) || newMember(id, origin, now);
+        const character = room.characters.get(key) || newMember(id, spawn || origin, now);
         Object.assign(character, { id, key, profile, last: now });
         room.members.set(id, character);
         room.characters.delete(key);

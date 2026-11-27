@@ -974,6 +974,14 @@
   let survivalProfile = readTab(profileTab);
   const survivalRegion = byId('survivalRegion');
   const survivalDifficulty = byId('survivalDifficulty');
+  const survivalMapPick = byId('survivalMapPick');
+  const survivalMapPickStatus = byId('survivalMapPickStatus');
+  const survivalMapConfirm = byId('survivalMapConfirm');
+  const survivalSpawnStatus = byId('survivalSpawnStatus');
+  const survivalClearSpawn = byId('survivalClearSpawn');
+  let choosingSurvivalSpawn = false;
+  let survivalSpawnCandidate = null;
+  let survivalSpawn = null;
   const scenarios = window.SurvivalScenarios;
   for (const [select, choices] of [[survivalRegion, scenarios.locations.map(({ id, label }) => [id, label])],
     [survivalDifficulty, Object.entries(scenarios.difficulty).map(([id, choice]) => [id, choice.label])]]) {
@@ -1098,6 +1106,7 @@
       options = { ...options, profileKey };
     }
     survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code, item, ...options,
+      ...(survivalSpawn && ['join', 'create'].includes(action) ? { spawn: survivalSpawn } : {}),
       ...(!code && ['join', 'create'].includes(action) ? { region: survivalRegion.value, level: survivalDifficulty.value } : {}) };
   }
 
@@ -1132,6 +1141,7 @@
         const errors = { busy: 'Выйдите из общего транспорта или завершите гонку.',
           online: 'Персонаж уже в игре. Закройте другую вкладку и повторите через несколько секунд.',
           invalid: 'Проверьте код персонажа.', full: 'Сессия заполнена.', lost: 'Группа погибла.',
+          spawn: 'Рядом с отметкой нет проходимой суши. Выберите другое место на карте.',
           missing: pending.action === 'resume' ? 'Сохранение персонажа на этом сервере не найдено.' : 'Сессия не найдена.' };
         survivalStatus.textContent = errors[error] || 'Сессия недоступна.';
       }
@@ -1139,6 +1149,7 @@
     }
     const entering = !survivalWorld;
     if (entering) {
+      setSurvivalSpawn(null);
       gameRoot.classList.add('is-survival');
       byId('gameModeLabel').textContent = 'Зомби-выживание';
       document.title = 'Марий Эл · Зомби-выживание';
@@ -2487,9 +2498,10 @@
     }
     if (!survivalWorld) races.drawMap(ctx, transform, full);
     paintScale(ctx, scale, mapWidth, mapHeight, full);
-    if (full && !survivalWorld && selectedSpawn) {
-      const x = left + selectedSpawn.x * scale;
-      const y = top + selectedSpawn.y * scale;
+    const markedSpawn = choosingSurvivalSpawn ? survivalSpawnCandidate : selectedSpawn;
+    if (full && !survivalWorld && markedSpawn) {
+      const x = left + markedSpawn.x * scale;
+      const y = top + markedSpawn.y * scale;
       ctx.fillStyle = '#f2bd7860';
       ctx.strokeStyle = '#ffcb8e';
       ctx.lineWidth = 1.7;
@@ -2785,6 +2797,14 @@
     const radius = clamp(15 / scale, 27, 1250);
     const clicked = place && scale < 0.022 ? place.place : { x, y };
     const valid = clicked.x >= 0 && clicked.y >= 0 && clicked.x <= width && clicked.y <= height;
+    if (choosingSurvivalSpawn) {
+      survivalSpawnCandidate = valid ? { x: clicked.x, y: clicked.y } : null;
+      survivalMapConfirm.disabled = !survivalSpawnCandidate;
+      survivalMapPickStatus.textContent = valid ? 'Точка отмечена. Сервер проверит, где можно встать рядом.' :
+        'Поставьте отметку внутри карты.';
+      redrawOverview();
+      return;
+    }
     if (races.isPicking()) {
       races.pickPoint(valid ? travelPosition(clicked, [radius]) : null);
       redrawOverview();
@@ -2954,6 +2974,12 @@
       panMap(focus.x, focus.y);
     } else if (nextOpen) redrawOverview();
     else {
+      if (choosingSurvivalSpawn) {
+        choosingSurvivalSpawn = false;
+        survivalSpawnCandidate = null;
+        mapPanel.classList.remove('is-survival-picker');
+        survivalMapPick.hidden = true;
+      }
       overviewImageryView = null;
       mapSatellite.reset();
       overviewOnline = false;
@@ -3392,9 +3418,9 @@
     }
     updateInventory();
     if (survivalWorld && !survivalMenu.hidden) {
-      const { code, location, level } = survivalWorld;
+      const { code, level } = survivalWorld;
       const visibility = code === 'public' ? 'Общая сессия' : `Код группы ${code}`;
-      survivalStatus.textContent = `Старт группы: ${location} · ${scenarios.difficulty[level].label} · ${visibility} · ${survivalGoal()}`;
+      survivalStatus.textContent = `${scenarios.difficulty[level].label} · ${visibility} · ${survivalGoal()}`;
     }
     updateSeatMenu();
     updateServices();
@@ -3683,6 +3709,32 @@
   byId('resetButton').addEventListener('click', () => { resetToStart(); canvas.focus(); });
   byId('vehicleToggle').addEventListener('click', () => { toggleVehicleMode(); canvas.focus(); });
   seatButton.addEventListener('click', toggleSeatMenu);
+  function setSurvivalSpawn(point) {
+    survivalSpawn = point;
+    survivalSpawnStatus.hidden = survivalClearSpawn.hidden = !point;
+    if (!point) return;
+    const nearby = closestPlace(point.x, point.y)?.name;
+    survivalSpawnStatus.textContent = nearby ? `Точка на карте возле «${nearby}»` : 'Своя точка на карте';
+  }
+  byId('survivalChooseSpawn').addEventListener('click', () => {
+    if (survivalWorld || settingsOpen) return;
+    choosingSurvivalSpawn = true;
+    survivalSpawnCandidate = survivalSpawn;
+    survivalMapPick.hidden = false;
+    survivalMapConfirm.disabled = !survivalSpawnCandidate;
+    survivalMapPickStatus.textContent = survivalSpawnCandidate ? 'Можно передвинуть отметку.' : 'Отметьте точку на карте.';
+    mapPanel.classList.add('is-survival-picker');
+    setMap(true);
+    if (survivalSpawnCandidate) panMap(survivalSpawnCandidate.x, survivalSpawnCandidate.y);
+  });
+  survivalMapConfirm.addEventListener('click', () => {
+    if (!survivalSpawnCandidate) return;
+    setSurvivalSpawn(survivalSpawnCandidate);
+    setMap(false);
+    byId('survivalChooseSpawn').focus();
+  });
+  survivalClearSpawn.addEventListener('click', () => setSurvivalSpawn(null));
+  survivalRegion.addEventListener('change', () => setSurvivalSpawn(null));
   survivalButton.addEventListener('click', () => {
     setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;

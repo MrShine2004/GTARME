@@ -211,6 +211,10 @@
             <p id="spawnStatus" role="status">Выберите точку на карте</p>
             <button id="spawnButton" class="action-button" type="button" disabled>Стартовать здесь</button>
           </div>
+          <div id="survivalMapPick" class="spawn-controls" hidden>
+            <p id="survivalMapPickStatus" role="status">Отметьте точку на карте.</p>
+            <button id="survivalMapConfirm" class="action-button" type="button" disabled>Выбрать точку старта</button>
+          </div>
         </div>
         <div class="overview-wrap">
           <div id="satelliteOverview" class="satellite-world" aria-hidden="true"></div>
@@ -297,6 +301,9 @@
       <div id="survivalLobby">
         <button id="survivalResume" type="button" hidden>Продолжить персонажа</button>
         <label>Место старта <select id="survivalRegion"></select></label>
+        <button id="survivalChooseSpawn" type="button" aria-haspopup="dialog">Выбрать на карте</button>
+        <button id="survivalClearSpawn" type="button" hidden>Сбросить точку</button>
+        <p id="survivalSpawnStatus" hidden></p>
         <label>Сложность <select id="survivalDifficulty"></select></label>
         <button id="survivalJoin" type="button">Общая сессия</button>
         <button id="survivalCreate" type="button">Закрытая сессия</button>

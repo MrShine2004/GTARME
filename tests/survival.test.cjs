@@ -8,7 +8,39 @@ const { toWorld, rotation } = require('../dist/room-geometry.js');
 const { areaFor } = require('../survival-areas.cjs');
 const { rayBuilding } = require('../dist/geography.js');
 const { district } = require('../world-geography.cjs');
+const { spawnAt } = require('../survival-world.cjs');
 const { coordinates, streamResidents, supplyCount } = require('../survival-population.cjs');
+
+test('map spawn supports public and private sessions and cannot move a connected character', () => {
+  const service = new Survival();
+  const place = district.settlements.find(({ name }) => name === 'Медведево');
+  const point = spawnAt(place);
+  assert(point);
+  const enter = (id, action, spawn, code, deny) => service.sync(id, {
+    survivalCommand: { id: action + id, action, spawn, code },
+  }, 10000, true, deny);
+  const outside = { x: district.width + 100, y: 20 };
+  let issue;
+  assert.equal(enter('invalid', 'create', outside, undefined, (reason) => { issue = reason; }), null);
+  assert.equal(issue, 'spawn');
+  assert.equal(service.rooms.size, 0);
+  const first = enter('map-player', 'join', point);
+  assert.deepEqual([first.self.x, first.self.y], [point.x, point.y]);
+  assert(Math.hypot(first.self.x - first.origin.x, first.self.y - first.origin.y) > 10000);
+  const other = enter('map-player', 'create', district.spawn);
+  assert.deepEqual([other.self.x, other.self.y], [point.x, point.y]);
+  const privateRoom = enter('host', 'create', point);
+  const guest = enter('guest', 'join', district.spawn, privateRoom.code);
+  assert.equal(guest.code, privateRoom.code);
+  assert.deepEqual([guest.self.x, guest.self.y], [district.spawn.x, district.spawn.y]);
+  const area = service.membership.get('host').area;
+  const building = area.nearDoors({ left: point.x - 100, top: point.y - 100, right: point.x + 100, bottom: point.y + 100 })[0];
+  assert(building);
+  const roof = toWorld(building, building.width / 2, building.height / 2);
+  assert(!area.dry(roof.x, roof.y));
+  const snapped = spawnAt(roof);
+  assert(snapped && area.dry(snapped.x, snapped.y));
+});
 
 function combatTestRooms(room) {
   const { byBuilding, nearDoors } = room.area;
