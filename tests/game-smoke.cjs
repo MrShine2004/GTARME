@@ -340,4 +340,28 @@ assert.equal(game.survivalPace(), 'walk', 'seats ignore the on-foot stance');
 game.receiveSurvival(null);
 game.setSurvivalForControls({ gait: 'walk' });
 assert.equal(game.survivalPace(), 'walk', 'leaving survival clears toggled crouch');
-console.log(`Game smoke OK: driving, controls, settings, map, ferry and touch (${Math.round(ready + firstFrames)} ms startup)`);
+const gains = [];
+const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; } });
+const audioNode = () => ({ connect(node) { return node; }, start() {}, frequency: param(), Q: param() });
+const mixer = window.GameAudio.create({
+  sampleRate: 48000, currentTime: 0, destination: {},
+  createBuffer: (channels, size) => ({ getChannelData: () => new Float32Array(size) }),
+  createBiquadFilter: audioNode, createOscillator: audioNode, createBufferSource: audioNode,
+  createGain() {
+    const node = { ...audioNode(), gain: param() };
+    gains.push(node.gain);
+    return node;
+  },
+});
+const soundFrame = { dt: 1 / 60, volume: 1, speed: 8, footSpeed: 0, windSpeed: 10, windLevel: 1, surface: 'pavement' };
+mixer.update({ ...soundFrame, type: 'car' });
+assert(gains[1].value > 0, 'car has an active engine voice');
+mixer.update({ ...soundFrame, type: 'mountainbike' });
+assert.equal(gains[1].value, 0, 'mountain bike turns the engine voice off');
+assert(gains[3].value > 0, 'mountain bike has its own rolling sound');
+mixer.update({ ...soundFrame, type: null, windLevel: 0 });
+assert.equal(gains[1].value + gains[3].value + gains[4].value, 0, 'no vehicle voice on foot and wind is independently adjustable');
+assert.equal(window.GameAudio.surface('asphalt', { slush: 0.3 }, false), 'slush');
+assert.equal(window.GameAudio.surface('asphalt', { snow: 0.8 }, true), 'floor');
+
+console.log(`Game smoke OK: driving, controls, settings, map, ferry, touch and audio (${Math.round(ready + firstFrames)} ms startup)`);

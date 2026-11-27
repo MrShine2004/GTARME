@@ -177,7 +177,10 @@ function generate(shape, id) {
     if (profile === profiles.home && count >= 3 && houseSeed % 23 === 0) {
       const cabinet = best.stores[2];
       Object.assign(cabinet, { label: 'Охотничий шкаф', shotgun: 1, shells: 4, ammo: 6 });
+    } else if (profile === profiles.home && count >= 2 && houseSeed % 19 === 0) {
+      Object.assign(best.stores[1], { pistol: 1, ammo: 8 });
     }
+    if (profile === profiles.home && count >= 4 && houseSeed % 9 === 0) best.stores[3].binoculars = 1;
   }
   return best;
 }

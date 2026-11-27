@@ -149,17 +149,41 @@
     ctx.restore();
   }
 
-  function drawTree(ctx, x, y, size, variant = 0) {
+  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0) {
     const style = Math.abs(Math.trunc(variant));
-    const [dark, middle, light] = treeColors[style % treeColors.length];
+    const evergreen = style % 3 === 0;
+    const bare = !evergreen && (season === 'winter' || snow > 0.38);
+    const colors = !evergreen && season === 'autumn' ? ['#4d3a29', '#845635', '#c89545'] : treeColors[style % treeColors.length];
+    const [dark, middle, light] = colors;
     const offset = style % 2 === 0 ? 1 : -1;
 
     ctx.save();
     oval(ctx, x + size * 0.31, y + size * 0.4, size * 1.04, size * 0.91, 'rgba(12, 28, 35, .32)');
+    if (bare) {
+      ctx.strokeStyle = '#453c35';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(0.23, size * 0.095);
+      ctx.beginPath();
+      for (let i = 0; i < 7; i++) {
+        const heading = i * 0.89 + style;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(heading) * size * 0.62, y + Math.sin(heading) * size * 0.62);
+        ctx.lineTo(x + Math.cos(heading + 0.15) * size * 0.90, y + Math.sin(heading + 0.15) * size * 0.90);
+      }
+      ctx.stroke();
+      oval(ctx, x, y, Math.max(0.46, size * 0.16), Math.max(0.46, size * 0.16), '#302c27');
+      ctx.restore();
+      return;
+    }
     oval(ctx, x, y, size * 0.96, size, dark);
     oval(ctx, x - size * 0.12, y - size * 0.17, size * 0.78, size * 0.78, middle);
     oval(ctx, x + size * 0.36 * offset, y + size * 0.10, size * 0.51, size * 0.53, middle);
     oval(ctx, x - size * 0.23, y - size * 0.30, size * 0.50, size * 0.44, light);
+    if (snow > 0.12) {
+      ctx.globalAlpha = Math.min(0.8, snow);
+      oval(ctx, x - size * 0.18, y - size * 0.27, size * 0.59, size * 0.43, '#d4e2dd');
+      ctx.globalAlpha = 1;
+    }
     const foliage = [
       [-0.55, -0.12, 0.14], [-0.32, 0.38, 0.12], [-0.08, -0.54, 0.13],
       [0.20, -0.30, 0.11], [0.45, 0.40, 0.13], [0.62, -0.08, 0.10],

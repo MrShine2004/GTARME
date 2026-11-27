@@ -14,6 +14,8 @@
   const mapButton = byId('mapButton');
   const closeMapButton = byId('closeMapButton');
   const soundButton = byId('soundButton');
+  const audioVolume = byId('audioVolume');
+  const windVolume = byId('windVolume');
   const speedValue = byId('speedValue');
   const speedDial = speedValue.closest('.dashboard');
   const gearValue = byId('gearValue');
@@ -731,20 +733,26 @@
       if (satelliteOverlay) paintBuildingFootprint(ctx, building, satelliteOverlays.buildings);
       else paintBuilding(ctx, building);
     }
+    return scene;
+  }
+
+  function paintTrees(bounds, satellite) {
+    if (satellite && !satelliteOverlays.trees) return;
     const nearby = [];
-    if (!satelliteOverlay || satelliteOverlays.trees) {
-      for (let treeRow = Math.max(0, row - 1); treeRow <= Math.min(tileRows - 1, row + 1); treeRow++) {
-        for (let treeColumn = Math.max(0, column - 1); treeColumn <= Math.min(tileColumns - 1, column + 1); treeColumn++) {
-          for (const tree of treesForTile(treeColumn, treeRow)) {
-            if (tree.x + tree.size + 3 >= x && tree.x - tree.size <= x + tileSize && tree.y + tree.size + 3 >= y && tree.y - tree.size <= y + tileSize) nearby.push(tree);
-          }
+    const { left, top, right, bottom } = bounds;
+    for (let row = rowAt(top - 18); row <= rowAt(bottom + 18); row++) {
+      for (let column = columnAt(left - 18); column <= columnAt(right + 18); column++) {
+        for (const tree of treesForTile(column, row)) {
+          if (tree.x + tree.size >= left && tree.x - tree.size <= right &&
+              tree.y + tree.size >= top && tree.y - tree.size <= bottom) nearby.push(tree);
         }
       }
     }
-    if (satelliteOverlay) ctx.globalAlpha = 0.76;
-    for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(ctx, tree.x, tree.y, tree.size, tree.variant);
-    if (satelliteOverlay) ctx.globalAlpha = 1;
-    return scene;
+    const time = new Date(worldClock.now(lastFrame || performance.now()));
+    const month = time.getUTCMonth();
+    const season = month <= 2 || month === 11 ? 'winter' : month >= 8 && month <= 10 ? 'autumn' : 'green';
+    const snow = weather.current.snow || 0;
+    for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow);
   }
 
   function sceneTile(column, row, satelliteOverlay = false) {
@@ -912,6 +920,8 @@
   let ratio = 1;
   let audio = null;
   let muted = true;
+  let soundPosition = null;
+  let soundWalking = 0;
   let selectedStart = district.spawn;
   let crossing = null;
   const ferryRoutes = [];
@@ -952,6 +962,7 @@
   let survivalCommand = null;
   let survivalFireAt = 0;
   const survivalPoses = new Map();
+  const survivorMotion = new Map();
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
@@ -972,7 +983,7 @@
     } catch {}
   }
   let survivalProfile = readTab(profileTab);
-  const survivalRegion = byId('survivalRegion');
+  const gameMenu = byId('gameMenu');
   const survivalDifficulty = byId('survivalDifficulty');
   const survivalMapPick = byId('survivalMapPick');
   const survivalMapPickStatus = byId('survivalMapPickStatus');
@@ -983,19 +994,18 @@
   let survivalSpawnCandidate = null;
   let survivalSpawn = null;
   const scenarios = window.SurvivalScenarios;
-  for (const [select, choices] of [[survivalRegion, scenarios.locations.map(({ id, label }) => [id, label])],
-    [survivalDifficulty, Object.entries(scenarios.difficulty).map(([id, choice]) => [id, choice.label])]]) {
-    for (const [id, label] of choices) {
-      const option = document.createElement('option');
-      option.value = id;
-      option.textContent = label;
-      select.append(option);
-    }
+  for (const [id, { label }] of Object.entries(scenarios.difficulty)) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = label;
+    survivalDifficulty.append(option);
   }
   const inventoryButton = byId('inventoryButton');
   const windowButton = byId('survivalWindow');
   const inventoryPanel = byId('survivalInventory');
-  const inventorySelect = byId('inventoryItem');
+  const inventoryGrid = byId('inventoryGrid');
+  const inventorySourceGrid = byId('inventorySourceGrid');
+  let inventorySelection;
   const paceLabel = byId('survivalPace');
   const paceName = byId('survivalPaceName');
   const touchPace = byId('touchSurvivalPace');
@@ -1029,6 +1039,7 @@
   }
 
   function equippedWeapon(self) {
+    if (self.optics) return 'Бинокль';
     if (!self.weapon) return 'Без оружия';
     const item = survivalItems[self.weapon];
     const gear = self.equipment[self.weapon];
@@ -1050,22 +1061,32 @@
   function updateInventory() {
     const self = survivalWorld?.self;
     inventoryButton.hidden = !self;
+    const down = byId('survivalDown');
+    down.hidden = !self || self.health > 0;
+    if (!down.hidden) {
+      byId('survivalDownText').textContent = survivalWorld.phase === 'lost' ?
+        'Группа погибла. Можно выйти в меню и начать новую сессию.' :
+        'Вы без сознания. Напарник рядом может поднять вас аптечкой.';
+    }
     if (!self) return setInventory(false);
     if (inventoryPanel.hidden) return;
     const carried = Object.entries(self.inventory);
-    const signature = JSON.stringify(carried);
+    if (!self.inventory[inventorySelection]) inventorySelection = carried[0]?.[0];
+    const source = survivalWorld.container;
+    const signature = JSON.stringify([carried, inventorySelection, source, self.health > 0]);
     if (signature !== inventorySignature) {
       inventorySignature = signature;
-      const selected = inventorySelect.value;
-      inventorySelect.replaceChildren(...carried.map(([item, count]) => {
-        const option = document.createElement('option');
-        option.value = item;
-        option.textContent = `${survivalItems[item].label} ×${count}`;
-        return option;
-      }));
-      if (self.inventory[selected]) inventorySelect.value = selected;
+      inventoryGrid.replaceChildren(...carried.map(([item, count]) => inventorySlot(item, count, false)),
+        ...Array.from({ length: Math.max(0, self.slots - carried.length) }, () => document.createElement('span')));
+      byId('inventorySource').hidden = !source;
+      if (source) {
+        const entries = Object.entries(source.items);
+        byId('inventorySourceTitle').textContent = source.label;
+        byId('inventorySourceEmpty').hidden = Boolean(entries.length);
+        inventorySourceGrid.replaceChildren(...entries.map(([item, count]) => inventorySlot(item, count, true)));
+      }
     }
-    const values = { Weapon: equippedWeapon(self), Coat: self.coat ? 'Зимняя куртка' : 'Лёгкая одежда',
+    const values = { Weapon: equippedWeapon(self), Coat: self.coat ? 'Зимняя куртка' : self.baseLayer ? 'Тёплая одежда' : 'Лёгкая одежда',
       Weight: `${carried.length}/${self.slots} · ${self.weight.toFixed(1)}/${self.capacity} кг`,
       Fed: `${Math.round(self.needs.fed)}%`, Thirst: `${Math.round(self.needs.thirst)}%`,
       Warmth: `${Math.round(self.needs.warmth)}%`, Stamina: `${Math.round(self.needs.stamina)}%`,
@@ -1074,12 +1095,13 @@
       const value = byId('inventory' + field);
       if (value.textContent !== text) value.textContent = text;
     }
-    const item = inventorySelect.value;
+    const item = inventorySelection;
     byId('inventoryDrop').disabled = byId('inventoryGive').disabled = !self.inventory[item] || !self.health || Boolean(self.vehicle);
     const use = byId('inventoryUse');
     use.hidden = !survivalItems[item]?.use;
     use.disabled = self.health === 0 || (item === 'kits' && self.health === 3 && !self.needs.wounds);
-    const useLabel = item === self.weapon ? 'Убрать' : item === 'jacket' && self.coat ? 'Снять' : survivalItems[item]?.use;
+    const useLabel = item && (item === self.weapon || item === 'binoculars' && self.optics) ? 'Убрать' :
+      item === 'jacket' && self.coat ? 'Снять' : survivalItems[item]?.use;
     if (useLabel && use.textContent !== useLabel) use.textContent = useLabel;
     const reload = byId('inventoryReload');
     const weapon = survivalItems[self.weapon]?.weapon;
@@ -1091,6 +1113,26 @@
     byId('inventoryFortify').disabled = !self.boards || self.health === 0 || !room ||
       Math.hypot(self.x - room.width / 2, self.y - (room.height - 0.9)) >= 1.65 ||
       (survivalWorld.fortifications[room.id] || 0) >= 6;
+  }
+
+  function inventorySlot(item, count, source) {
+    const slot = document.createElement('button');
+    const title = survivalItems[item].label;
+    const number = document.createElement('strong');
+    slot.type = 'button';
+    slot.title = source ? `Взять ${title}` : title;
+    slot.textContent = title;
+    number.textContent = `×${count}`;
+    slot.append(number);
+    if (source) {
+      slot.setAttribute('aria-label', `Взять ${title}, ${count}`);
+      slot.disabled = survivalWorld.self.health <= 0;
+      slot.addEventListener('click', () => requestSurvival('loot', null, item));
+    } else {
+      slot.setAttribute('aria-pressed', String(item === inventorySelection));
+      slot.addEventListener('click', () => { inventorySelection = item; updateInventory(); });
+    }
+    return slot;
   }
   const gameRoot = document.querySelector('main');
 
@@ -1107,7 +1149,7 @@
     }
     survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code, item, ...options,
       ...(survivalSpawn && ['join', 'create'].includes(action) ? { spawn: survivalSpawn } : {}),
-      ...(!code && ['join', 'create'].includes(action) ? { region: survivalRegion.value, level: survivalDifficulty.value } : {}) };
+      ...(!code && ['join', 'create'].includes(action) ? { level: survivalDifficulty.value } : {}) };
   }
 
   function survivalGoal() {
@@ -1123,6 +1165,7 @@
       if (survivalWorld) {
         survivalWorld = null;
         survivalPoses.clear();
+        survivorMotion.clear();
         walkingStance = 'walk';
         gameRoot.classList.remove('is-survival');
         byId('gameModeLabel').textContent = 'Свободная поездка';
@@ -1179,6 +1222,23 @@
     if (!state.buildings) state.buildings = survivalWorld?.buildings || [];
     if (!state.vehicles) state.vehicles = [];
     survivalWorld = state;
+    if (pending?.action === 'inspect' && state.self.ack?.id === pending.id && state.container) setInventory(true);
+    const stamp = performance.now();
+    const people = [...state.team.filter((actor) => actor.id !== state.self.id), ...state.zombies, state.self];
+    const visibleIds = new Set(people.map(({ id }) => id));
+    for (const id of survivorMotion.keys()) if (!visibleIds.has(id)) survivorMotion.delete(id);
+    for (const actor of people) {
+      const former = survivorMotion.get(actor.id);
+      if (!former || former.inside !== actor.inside || Boolean(former.vehicle) !== Boolean(actor.vehicle) ||
+          distance(former.toX, former.toY, actor.x, actor.y) > 3) {
+        survivorMotion.set(actor.id, { ...actor, toX: actor.x, toY: actor.y, fromX: actor.x, fromY: actor.y,
+          stamp, duration: 1, step: 0, speed: 0 });
+      } else if (former.toX !== actor.x || former.toY !== actor.y || former.speed > 0) {
+        const duration = clamp(stamp - former.stamp, 30, 82);
+        const speed = distance(former.toX, former.toY, actor.x, actor.y) * 1000 / duration;
+        Object.assign(former, { fromX: former.x, fromY: former.y, toX: actor.x, toY: actor.y, stamp, duration, speed });
+      }
+    }
     const streamed = new Set(state.vehicles.map(({ id }) => id));
     for (const id of survivalPoses.keys()) if (!streamed.has(id)) survivalPoses.delete(id);
     for (const vehicle of state.vehicles) if (!survivalPoses.has(vehicle.id)) {
@@ -1186,11 +1246,34 @@
     }
     const room = state.buildings.find((site) => site.id === state.self.inside);
     const outside = room ? window.RoomGeometry.toWorld(room, state.self.x, state.self.y) : state.self;
-    Object.assign(pedestrian, { x: outside.x, y: outside.y });
     if (entering) {
+      Object.assign(pedestrian, { x: outside.x, y: outside.y });
       Object.assign(camera, { x: outside.x, y: outside.y });
       pedestrian.angle = state.self.angle;
     }
+  }
+
+  function animateSurvivors(now) {
+    for (const actor of survivorMotion.values()) {
+      const progress = clamp((now - actor.stamp) / actor.duration, 0, 1);
+      const x = actor.fromX + (actor.toX - actor.fromX) * progress;
+      const y = actor.fromY + (actor.toY - actor.fromY) * progress;
+      actor.step += distance(actor.x, actor.y, x, y) * 4.8;
+      actor.x = x;
+      actor.y = y;
+    }
+    const self = survivalWorld.self;
+    if (!self.vehicle) {
+      const pose = survivorMotion.get(self.id) || self;
+      const room = survivalWorld.buildings.find(({ id }) => id === self.inside);
+      Object.assign(pedestrian, room ? window.RoomGeometry.toWorld(room, pose.x, pose.y) : { x: pose.x, y: pose.y });
+    }
+  }
+
+  function drawSurvivor(actor) {
+    const pose = survivorMotion.get(actor.id);
+    return { ...actor, x: pose?.x ?? actor.x, y: pose?.y ?? actor.y, step: pose?.step || 0,
+      moving: Boolean(pose?.speed), angle: actor.id === survivalWorld.self.id ? pedestrian.angle : actor.angle };
   }
   const policeLabels = { received: 'Вызов принят', dispatched: 'Экипаж в пути', arrived: 'Экипаж прибыл',
     busy: 'Все экипажи заняты', unreachable: 'Нет доступного подъезда' };
@@ -1664,7 +1747,7 @@
   }
 
   function toggleVehicleMode() {
-    if (survivalWorld) return requestSurvival('use');
+    if (survivalWorld) return requestSurvival('inspect');
     if (playerHealth <= 0 || vehicleCommand) return;
     closeSeatMenu();
     if (passenger) {
@@ -1693,8 +1776,11 @@
     }
     if (playerMode === 'car') {
       if (crossing) return;
+      if (Math.hypot(car.speed, car.drift) > 0.25) {
+        showActivityNotice('Остановите машину, чтобы выйти.');
+        return;
+      }
       finishDrift();
-      Object.assign(car, stoppedCar);
       const sideX = -Math.sin(car.angle) * 3.1;
       const sideY = Math.cos(car.angle) * 3.1;
       const candidates = [1, -1].map((side) => ({ x: car.x + sideX * side, y: car.y + sideY * side }));
@@ -1749,6 +1835,7 @@
   }
 
   function fireWeapon(angle = pedestrian.angle) {
+    if (gameMenu.open || !inventoryPanel.hidden || !survivalMenu.hidden) return;
     if (survivalWorld) {
       if (performance.now() < survivalFireAt || !survivalWorld.self.health || survivalWorld.self.vehicle) return;
       if (survivalWorld.self.reloading) return;
@@ -1976,7 +2063,7 @@
     const baseZoom = clamp(center / 130, 5, 8.15);
     const focus = activeActor();
     const altitude = focus.altitude || 0;
-    const desiredZoom = baseZoom * [0.66, 1, 1.38][camera.mode] / (1 + altitude / 80);
+    const desiredZoom = baseZoom * [0.66, 1, 1.38][camera.mode] * (survivalWorld?.self.optics ? 0.60 : 1) / (1 + altitude / 80);
     const zoom = googleType() ? Math.min(desiredZoom, googleDriving.maximumScale(focus.x, focus.y)) : desiredZoom;
     const motion = 1 - Math.exp(-dt * 5);
     const forward = clamp((focus.speed || 0) * 0.68, -8, 26 + altitude * 0.29);
@@ -2032,13 +2119,22 @@
       view.restore();
     }
     groundWeather.paint(view, bounds);
+    paintTrees(bounds, online || googleOnly || photo.length > 0);
     if (survivalWorld) {
       window.SurvivalView.exterior(view, survivalWorld, paintPedestrian, (vehicle) => {
         const pose = { ...vehicle, ...survivalPoses.get(vehicle.id) };
         if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' });
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
-      }, bounds);
+      }, bounds, drawSurvivor);
+      const range = survivalWorld.self.sight;
+      if (Number.isFinite(range)) {
+        const shade = view.createRadialGradient(focus.x, focus.y, range * 0.75, focus.x, focus.y, range + 9);
+        shade.addColorStop(0, 'rgba(12,20,23,0)');
+        shade.addColorStop(1, 'rgba(12,20,23,0.97)');
+        view.fillStyle = shade;
+        view.fillRect(left, top, endX - left, endY - top);
+      }
       return;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
@@ -2147,27 +2243,53 @@
     view.beginPath();
     view.ellipse(-0.08, 0.18, 0.46, 0.34, 0, 0, tau);
     view.fill();
-    view.strokeStyle = '#171d21';
-    view.lineWidth = 0.25;
+    const variant = String(person.id || color).split('').reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
+    const gait = person.moving ? Math.sin(person.step || 0) * (person.gait === 'run' ? 0.25 : 0.16) : 0;
+    view.strokeStyle = person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
+    view.lineWidth = 0.16;
     view.lineCap = 'round';
     view.beginPath();
-    view.moveTo(0.12, -0.13);
-    view.lineTo(0.93, -0.13);
+    view.moveTo(-0.10, -0.14);
+    view.lineTo(-0.39 + gait, -0.19);
+    view.moveTo(-0.10, 0.14);
+    view.lineTo(-0.39 - gait, 0.19);
     view.stroke();
-    view.fillStyle = '#29353b';
+    view.fillStyle = person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : color;
     view.beginPath();
-    view.ellipse(-0.12, 0.04, 0.33, 0.25, 0, 0, tau);
+    view.ellipse(-0.07, 0, person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
     view.fill();
-    view.fillStyle = color;
+    const hands = person.held ? 0.48 : person.zombie ? 0.31 : 0.02;
+    view.strokeStyle = person.zombie ? '#9d9a72' : '#caa482';
     view.beginPath();
-    view.arc(0.04, -0.23, 0.19, 0, tau);
-    view.fill();
-    view.fillStyle = '#f2d7b4';
+    view.moveTo(-0.04, -0.19);
+    view.lineTo(hands + gait * 0.45, -0.32);
+    view.moveTo(-0.04, 0.19);
+    view.lineTo(hands - gait * 0.45, 0.32);
+    view.stroke();
+    view.fillStyle = person.zombie ? '#a3ab7b' : ['#e7c29b', '#c3956d', '#bc8761'][variant % 3];
     view.beginPath();
-    view.arc(0.23, 0, 0.13, 0, tau);
+    view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
     view.fill();
-    view.fillStyle = '#f6cf77';
-    view.fillRect(0.7, -0.18, 0.4, 0.1);
+    if (!person.zombie && person.held) {
+      view.fillStyle = '#23272c';
+      if (person.held === 'binoculars') {
+        view.fillRect(0.35, -0.19, 0.32, 0.13);
+        view.fillRect(0.35, 0.06, 0.32, 0.13);
+      } else {
+        const length = { pistol: 0.25, shotgun: 0.88, hammer: 0.44, knife: 0.38, boards: 0.68 }[person.held];
+        if (length) {
+          view.fillStyle = person.held === 'knife' ? '#dde3e4' : person.held === 'boards' ? '#b78048' : '#272b2a';
+          view.fillRect(0.42, -0.095, length, 0.13);
+          if (person.held === 'hammer') view.fillRect(0.76, -0.23, 0.13, 0.37);
+        } else {
+          const color = { water: '#669cbe', food: '#c3956d', kits: '#f1ecd8', fuel: '#af4e3e' }[person.held];
+          if (color) {
+            view.fillStyle = color;
+            view.fillRect(0.36, -0.14, 0.27, 0.28);
+          }
+        }
+      }
+    }
     view.restore();
     const health = person === pedestrian ? playerHealth : person.health;
     if (Number.isFinite(health)) {
@@ -3219,7 +3341,7 @@
       const actor = activeActor();
       const shotBatch = pendingShots.slice();
       const pendingSurvival = survivalCommand;
-      const moveInSurvival = !mapOpen && !settingsOpen && survivalMenu.hidden && inventoryPanel.hidden;
+      const moveInSurvival = !mapOpen && !settingsOpen && !gameMenu.open && survivalMenu.hidden && inventoryPanel.hidden;
       const pace = survivalPace(moveInSurvival);
       try {
         const parked = personalCar?.pose || car;
@@ -3305,7 +3427,7 @@
       } finally { busy = false; }
     };
     sync();
-    multiplayerTimer = window.setInterval(sync, 50);
+    multiplayerTimer = window.setInterval(sync, 33);
     window.addEventListener('pagehide', () => window.clearInterval(multiplayerTimer), { once: true });
   }
 
@@ -3314,16 +3436,7 @@
     if (!muted && !audio) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (Audio) {
-        const context = new Audio();
-        const wave = context.createOscillator();
-        const filter = context.createBiquadFilter();
-        const volume = context.createGain();
-        wave.type = 'sawtooth';
-        filter.type = 'lowpass';
-        volume.gain.value = 0;
-        wave.connect(filter).connect(volume).connect(context.destination);
-        wave.start();
-        audio = { context, wave, filter, volume };
+        audio = window.GameAudio.create(new Audio());
       } else muted = true;
     }
     if (!muted && audio?.context.state === 'suspended') audio.context.resume().catch(() => {});
@@ -3331,9 +3444,41 @@
     soundButton.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
   }
 
+  function updateSound(dt, actor) {
+    if (!audio) return;
+    const self = survivalWorld?.self;
+    const indoor = Boolean(self?.inside);
+    const type = self ? self.vehicle && (actor.type || 'car') :
+      playerMode === 'foot' || crossing ? null : playerMode === 'car' ? 'car' : actor.type || 'car';
+    const speed = Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit;
+    const travel = soundPosition ? distance(actor.x, actor.y, soundPosition.x, soundPosition.y) * metersPerUnit : 0;
+    soundPosition = { x: actor.x, y: actor.y };
+    soundWalking += ((travel < 2 ? travel / Math.max(dt, 0.001) : 0) - soundWalking) * (1 - Math.exp(-dt * 12));
+    let remote;
+    if (!type && !indoor) {
+      let closest = 28;
+      const sources = self ? survivalWorld.vehicles.filter((vehicle) => vehicle.driver) : multiplayerPlayers.values();
+      for (const source of sources) {
+        const engine = self ? source.type : source.mode === 'car' ? 'car' : source.transport;
+        if (!window.GameAudio.motorized(engine) || source.mode === 'passenger') continue;
+        const gap = distance(actor.x, actor.y, source.x, source.y);
+        if (gap >= closest) continue;
+        closest = gap;
+        remote = { type: engine, speed: Math.abs(source.speed || source.vehicleSpeed || 0),
+          level: 0.24 * (1 - gap / 28) ** 2 };
+      }
+    }
+    audio.update({ dt, type, speed, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
+      gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
+      surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
+      windSpeed: weather.current.windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
+      volume: muted || mapOpen || settingsOpen || gameMenu.open || document.hidden ? 0 : Number(audioVolume.value) / 100 });
+  }
+
   function updateHud() {
     const { topSpeedKph, gearCount } = carModels[selectedCar];
     const actor = activeActor();
+    gameRoot.classList.toggle('is-on-foot', survivalWorld ? !survivalWorld.self.vehicle : playerMode === 'foot');
     localPoliceCall = policeCalls.reduce((best, call) => {
       const away = distance(call.x, call.y, actor.x, actor.y);
       return away <= 3000 && (!best || away < distance(best.x, best.y, actor.x, actor.y)) ? call : best;
@@ -3388,13 +3533,11 @@
     const hint = passenger ? shuttle ? `Шаттл · ${shuttle.atStop ? shuttle.atStop + ' · E выйти' : 'следующая — ' + shuttle.next}` :
       `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
       ? `${actor.controls} · E — выйти`
-      : playerMode === 'foot'
-      ? `Пешком · WASD/стрелки — движение · мышь — направление · Shift — бежать · E — взаимодействовать · ♥ ${playerHealth}`
-      : `E выйти · Shift N₂O · клик/«Огонь» — лазертаг пешком · ♥ ${playerHealth}`;
+      : playerMode === 'foot' ? `Пешком · ♥ ${playerHealth}` : '';
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     const score = ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
-    const survivalHint = drivingSurvival ? 'Q места и состояние · E выйти после остановки' :
-      survivalWorld ? `${equippedWeapon(survivalWorld.self)} · E поиск/посадка · F дверь · I инвентарь · R перезарядка` : '';
+    const survivalHint = drivingSurvival ? 'Q — места в машине' :
+      survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · ${survivalHint}` :
       `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
@@ -3430,12 +3573,6 @@
       lastStreet = street;
       locationValue.textContent = street;
     }
-    if (audio) {
-      const currentTime = audio.context.currentTime;
-      audio.wave.frequency.setTargetAtTime(37 + speed * 0.47 + (action('up') ? 12 : 0) + (nitroActive ? 16 : 0), currentTime, 0.09);
-      audio.filter.frequency.setTargetAtTime(105 + speed * 1.3, currentTime, 0.11);
-      audio.volume.gain.setTargetAtTime(muted || mapOpen || settingsOpen || crossing || document.hidden ? 0 : 0.042 + speed * 0.0002, currentTime, 0.09);
-    }
     updateFerryPrompt();
     byId('resetButton').disabled = races.teleportLocked();
     const rescueButton = byId('rescueButton');
@@ -3466,6 +3603,7 @@
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
     if (survivalWorld) {
+      animateSurvivors(now);
       for (const vehicle of survivalWorld.vehicles) {
         const pose = survivalPoses.get(vehicle.id);
         const blend = 1 - Math.exp(-dt * 18);
@@ -3493,7 +3631,7 @@
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');
     }
-    const paused = mapOpen || settingsOpen || races.isDialogOpen() ||
+    const paused = mapOpen || settingsOpen || gameMenu.open || races.isDialogOpen() ||
       (vehicleCommand && vehicleCommand.request.action !== 'takeover') || detailsLoading;
     if (!canDrive()) nitroActive = false;
     if (!paused) {
@@ -3509,6 +3647,7 @@
       }
     }
     paintScene(dt);
+    updateSound(dt, activeActor());
     const worldTime = worldClock.now(now);
     const minute = Math.floor(worldTime / 60000);
     if (displayedMinute !== minute) {
@@ -3531,8 +3670,19 @@
   }
 
   function canDrive() {
-    return playerMode === 'car' && !detailsLoading && !vehicleCommand && !crossing && !mapOpen && !settingsOpen && !races.isDialogOpen() && !races.waitingForStart();
+    return playerMode === 'car' && !detailsLoading && !vehicleCommand && !crossing && !mapOpen && !settingsOpen &&
+      !gameMenu.open && !races.isDialogOpen() && !races.waitingForStart();
   }
+
+  function changeCamera(direction) {
+    camera.mode = clamp(camera.mode + direction, 0, 2);
+  }
+
+  canvas.addEventListener('wheel', (event) => {
+    if (mapOpen || settingsOpen || !inventoryPanel.hidden || !event.deltaY) return;
+    event.preventDefault();
+    changeCamera(event.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -3581,6 +3731,14 @@
       return;
     }
     if (event.code === 'Escape' && !seatMenu.hidden) closeSeatMenu();
+    else if (event.code === 'Escape' && !event.repeat) {
+      if (!survivalMenu.hidden) {
+        survivalMenu.hidden = true;
+        survivalButton.setAttribute('aria-expanded', 'false');
+      } else gameMenu.open = !gameMenu.open;
+      return;
+    }
+    if (gameMenu.open) return;
     if (event.code === 'KeyE' && !event.repeat) {
       event.preventDefault();
       toggleVehicleMode();
@@ -3591,8 +3749,8 @@
     if (event.code === 'KeyF' && !event.repeat) boardFerry();
     if (event.code === 'KeyG' && !event.repeat) setDrift(!driftToggle.checked);
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
-    if (event.code === 'Equal' || event.code === 'NumpadAdd') camera.mode = Math.min(2, camera.mode + 1);
-    if (event.code === 'Minus' || event.code === 'NumpadSubtract') camera.mode = Math.max(0, camera.mode - 1);
+    if (event.code === 'Equal' || event.code === 'NumpadAdd') changeCamera(1);
+    if (event.code === 'Minus' || event.code === 'NumpadSubtract') changeCamera(-1);
     if (!codeActions[event.code]) return;
     if (event.code === 'Space' && document.activeElement?.matches('button')) return;
     event.preventDefault();
@@ -3606,7 +3764,7 @@
     document.querySelectorAll('.is-pressed').forEach((button) => button.classList.remove('is-pressed'));
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && audio) audio.volume.gain.setTargetAtTime(0, audio.context.currentTime, 0.05);
+    if (document.hidden) audio?.silence();
   });
 
   touchPace.addEventListener('click', () => {
@@ -3711,8 +3869,11 @@
   seatButton.addEventListener('click', toggleSeatMenu);
   function setSurvivalSpawn(point) {
     survivalSpawn = point;
-    survivalSpawnStatus.hidden = survivalClearSpawn.hidden = !point;
-    if (!point) return;
+    survivalClearSpawn.hidden = !point;
+    if (!point) {
+      survivalSpawnStatus.textContent = 'Старт по умолчанию — Козьмодемьянск.';
+      return;
+    }
     const nearby = closestPlace(point.x, point.y)?.name;
     survivalSpawnStatus.textContent = nearby ? `Точка на карте возле «${nearby}»` : 'Своя точка на карте';
   }
@@ -3734,8 +3895,8 @@
     byId('survivalChooseSpawn').focus();
   });
   survivalClearSpawn.addEventListener('click', () => setSurvivalSpawn(null));
-  survivalRegion.addEventListener('change', () => setSurvivalSpawn(null));
   survivalButton.addEventListener('click', () => {
+    gameMenu.open = false;
     setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;
     survivalButton.setAttribute('aria-expanded', String(!survivalMenu.hidden));
@@ -3778,12 +3939,12 @@
   inventoryButton.addEventListener('click', () => setInventory(inventoryPanel.hidden));
   windowButton.addEventListener('click', () => requestSurvival('window'));
   byId('inventoryClose').addEventListener('click', () => setInventory(false));
-  inventorySelect.addEventListener('change', updateInventory);
-  byId('inventoryUse').addEventListener('click', () => requestSurvival('use-item', null, inventorySelect.value));
+  byId('survivalDownLeave').addEventListener('click', () => requestSurvival('leave'));
+  byId('inventoryUse').addEventListener('click', () => requestSurvival('use-item', null, inventorySelection));
   byId('inventoryReload').addEventListener('click', () => requestSurvival('reload'));
   byId('inventoryFortify').addEventListener('click', () => requestSurvival('fortify'));
-  byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, inventorySelect.value));
-  byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, inventorySelect.value));
+  byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, inventorySelection));
+  byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, inventorySelection));
   policeStatus.addEventListener('click', () => {
     if (!localPoliceCall) return;
     setMap(true);
@@ -3801,7 +3962,14 @@
   });
   byId('rescueButton').addEventListener('click', rescueToRoad);
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
-  settingsButton.addEventListener('click', () => setSettings(true));
+  for (const slider of [audioVolume, windVolume]) {
+    const key = 'hm-' + slider.id;
+    const remembered = readPreference(key);
+    if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));
+    slider.addEventListener('input', () => storePreference(key, slider.value));
+  }
+  settingsButton.addEventListener('click', () => { gameMenu.open = false; setSettings(true); });
+  byId('raceButton').addEventListener('click', () => { gameMenu.open = false; });
   closeSettingsButton.addEventListener('click', () => setSettings(false));
   settingsPanel.addEventListener('cancel', (event) => {
     event.preventDefault();
@@ -3832,8 +4000,8 @@
     redrawOverview();
   });
   ferryButton.addEventListener('click', boardFerry);
-  byId('zoomInButton')?.addEventListener('click', () => { camera.mode = Math.min(2, camera.mode + 1); canvas.focus(); });
-  byId('zoomOutButton')?.addEventListener('click', () => { camera.mode = Math.max(0, camera.mode - 1); canvas.focus(); });
+  byId('zoomInButton').addEventListener('click', () => changeCamera(1));
+  byId('zoomOutButton').addEventListener('click', () => changeCamera(-1));
   window.addEventListener('resize', resize);
   window.addEventListener('resize', () => {
     redrawOverview();

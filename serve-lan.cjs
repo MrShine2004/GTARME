@@ -144,9 +144,9 @@ setInterval(() => {
 setInterval(() => {
   const now = Date.now();
   npc.update(overworld(), now);
-  survival.tick(now);
   if (!closing) save?.tick(survival.rooms, now);
 }, 80).unref();
+setInterval(() => survival.tick(Date.now()), 33).unref();
 
 const mask = loopback ? 0xffffffff : hosted ? 0 : ipv4Bits(adapter.netmask);
 const subnet = ipv4Bits(host) & mask;

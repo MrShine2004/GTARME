@@ -99,12 +99,32 @@
   font-size: .77rem;
 }
 #touchSurvivalPace[hidden], #touchBrake[hidden] { display: none; }
-#survivalInventory { width: min(20rem, calc(100vw - 2rem)); max-height: 55vh; overflow: auto; }
+#survivalInventory { width: min(28rem, calc(100vw - 2rem)); max-width: none; max-height: min(72vh, 41rem); overflow: auto; }
 #survivalInventory dl { margin: 0 0 0.5rem; }
 #survivalInventory dl div { display: flex; justify-content: space-between; gap: 1.25rem; padding-block: 0.18rem; }
 #survivalInventory dd { margin: 0; font-variant-numeric: tabular-nums; }
-#survivalInventory label { display: grid; gap: 0.25rem; }
-#inventoryItem { width: 100%; padding: 0.25rem; font: inherit; }
+.inventory-heading { display: flex; justify-content: space-between; align-items: start; }
+.inventory-heading h2, #inventorySource h3 { margin: 0 0 0.2rem; }
+.inventory-heading span, .equipment-slots small { color: #abc4c4; }
+.equipment-slots { display: flex; gap: 0.55rem; margin: 0.55rem 0; }
+.equipment-slots > div { display: grid; place-content: center; text-align: center; gap: 0.25rem; width: 6.5rem; aspect-ratio: 1; padding: 0.45rem; border: 1px solid #55716e; border-radius: 0.35rem; }
+.equipment-slots small { font-size: .73rem; }
+.inventory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+.inventory-grid > * { aspect-ratio: 1; min-width: 0; margin: 0; border-radius: .35rem; }
+.inventory-grid > span { border: 1px dashed #577178; background: #101e23; }
+.inventory-grid button { display: grid; align-content: center; justify-items: center; gap: .15rem; padding: .2rem; overflow-wrap: anywhere; font-size: clamp(.64rem, 1.6vw, .81rem); }
+.inventory-grid button[aria-pressed=true] { background: #445047; border-color: #ffd08f; }
+.inventory-grid button strong { color: #ffd197; }
+.inventory-actions button:disabled { opacity: .42; }
+#inventorySource, .inventory-needs { margin-top: .65rem; padding-top: .6rem; border-top: 1px solid #53696e; }
+.game-menu { padding: .24rem .12rem; }
+.game-menu summary { display: flex; justify-content: space-between; padding: .45rem .25rem; cursor: pointer; }
+.game-menu-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem; }
+.game-menu .tool-button { width: 100%; min-height: 2rem; margin: 0 !important; font-size: .75rem; }
+.game-menu p { margin: .25rem 0; font-size: .76rem; line-height: 1.45; }
+.game .game-heading h1, .game .game-region, .game .keyboard-guide { display: none; }
+.game .game-mode { margin-bottom: 0; }
+.is-on-foot .dashboard-middle, .is-on-foot .handling-bars { display: none; }
 .inventory-actions { display: flex; flex-wrap: wrap; margin-top: 0.35rem; }
 
 .is-survival #raceButton,

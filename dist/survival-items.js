@@ -16,4 +16,5 @@
   knife: { label: 'Кухонный нож', kg: 0.24, use: 'Экипировать', weapon: { range: 1.12, delay: 370, damage: 0.75, wear: 6, spread: 0.35, noise: 3 } },
   scrap: { label: 'Металлолом', kg: 0.65 },
   fuel: { label: 'Канистра топлива', kg: 2.1 },
+  binoculars: { label: 'Бинокль', kg: 0.55, use: 'Взять в руки', optics: 2 },
 }));

@@ -217,6 +217,9 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   send('second', 'join', { code: joined.code });
   const room = service.membership.get('first');
   const a = room.members.get('first'), b = room.members.get('second');
+  Object.assign(a, { water: 1, ammo: 12, pistol: 1 });
+  a.gear.pistol = { rounds: 8, condition: 100 };
+  Object.assign(b, { water: 1, food: 1 });
   assert.equal(send('first', 'give', { item: 'water' }).self.inventory.water, undefined);
   assert.equal(send('second', 'use-item', { item: 'water' }).self.inventory.water, 1);
   assert.equal(send('second', 'use-item', { item: 'food' }).self.needs.fed, 100);
@@ -276,7 +279,7 @@ test('guns require the right ammunition and melee condition remains with transfe
   assert.equal(fired.shots.length, 5);
   assert.equal(fired.self.equipment.shotgun.rounds, 1);
   assert.equal(fired.self.inventory.shells, 4);
-  assert.equal(fired.self.inventory.ammo, 38);
+  assert.equal(fired.self.inventory.ammo, 26);
   assert.equal(target.health, 0);
   const behindCrate = { id: 802, x: 2, y: 0.8, health: 2, inside: store.id };
   room.zombies.push(behindCrate);
@@ -301,6 +304,56 @@ test('guns require the right ammunition and melee condition remains with transfe
   assert.equal(send('first', 'drop', { item: 'knife' }).self.weapon, null);
   Object.assign(b, { x: 5, y: 5, inside: home.id });
   assert.equal(send('second', 'use').self.equipment.knife.condition, 94);
+});
+
+test('a survivor starts in weather-appropriate clothes and can load a found pistol', () => {
+  const service = new Survival(() => ({ weather: { temperature: -9 } }));
+  let now = 30000, serial = 0;
+  const send = (action, options = {}, elapsed = 0) => service.sync('survivor', {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, now += elapsed, true);
+  const { self } = send('create');
+  assert.equal(self.baseLayer, true);
+  assert.equal(self.weapon, null);
+  assert.deepEqual(self.inventory, {});
+  assert.match(send('reload').self.ack.message, /Экипируйте/);
+  const actor = service.membership.get('survivor').members.get('survivor');
+  Object.assign(actor, { pistol: 1, shells: 3 });
+  actor.gear.pistol = { rounds: 0, condition: 100 };
+  send('use-item', { item: 'pistol' });
+  assert.match(send('reload').self.ack.message, /Нет подходящих/);
+  actor.ammo = 5;
+  assert.equal(send('reload').self.reloading, true);
+  const reloaded = service.sync('survivor', {}, now + 1150, true).self;
+  assert.equal(reloaded.equipment.pistol.rounds, 5);
+  assert.equal(reloaded.inventory.ammo, undefined);
+  assert.equal(reloaded.inventory.shells, 3);
+});
+
+test('binoculars extend directional sight without exposing targets behind walls', () => {
+  const service = new Survival();
+  const command = (action, item) => service.sync('observer', {
+    survivalCommand: { id: action + (item || ''), action, item },
+  }, 30000, true);
+  command('create');
+  const room = service.membership.get('observer');
+  const actor = room.members.get('observer');
+  actor.angle = 0;
+  actor.visibility = 1;
+  actor.binoculars = 1;
+  let wall = false;
+  room.area = { ...room.area, wall: () => wall ? 20 : null };
+  const target = { ...actor, id: 840, x: actor.x + 90, inside: null, health: 2 };
+  room.zombies = [target];
+  assert(!service.snapshot(room, actor).zombies.length);
+  const equipped = command('use-item', 'binoculars');
+  assert(equipped.self.optics);
+  assert.equal(equipped.zombies[0].id, target.id);
+  wall = true;
+  assert(!service.snapshot(room, actor).zombies.length);
+  wall = false;
+  actor.angle = Math.PI;
+  assert(!service.snapshot(room, actor).zombies.length);
 });
 
 test('players share a real-map shelter and sound can draw a resident through a barricade', () => {
@@ -342,12 +395,12 @@ test('players share a real-map shelter and sound can draw a resident through a b
   assert(!service.snapshot(room, observer).team.some(({ id }) => id === b.id));
   room.closed.delete(building.id);
   for (const actor of [a, b]) Object.assign(actor, { x: 2, y: 3.3 });
-  assert.equal(request('alpha', 'use').self.ammo, 29);
-  assert.equal(request('beta', 'use').self.ammo, 12);
-  assert.equal(request('alpha', 'give', { item: 'ammo' }).self.ammo, 28);
-  assert.equal(service.sync('beta', {}, now, true).self.ammo, 13);
-  assert.equal(request('alpha', 'drop', { item: 'ammo' }).self.ammo, 27);
-  assert.equal(request('beta', 'use').self.ammo, 14);
+  assert.equal(request('alpha', 'use').self.ammo, 17);
+  assert.equal(request('beta', 'use').self.ammo, 0);
+  assert.equal(request('alpha', 'give', { item: 'ammo' }).self.ammo, 16);
+  assert.equal(service.sync('beta', {}, now, true).self.ammo, 1);
+  assert.equal(request('alpha', 'drop', { item: 'ammo' }).self.ammo, 15);
+  assert.equal(request('beta', 'use').self.ammo, 2);
   assert.equal(service.sync('alpha', {}, now, true).ground.length, 0);
   Object.assign(a, { x: 7, y: 3.3 });
   assert.equal(request('alpha', 'use').self.boards, 2);
@@ -359,6 +412,8 @@ test('players share a real-map shelter and sound can draw a resident through a b
   assert.equal(request('alpha', 'use').team.find((m) => m.id === 'beta').health, 2);
 
   const zombie = { id: 800, ...door, inside: null, attack: 0, health: 2, resident: true };
+  Object.assign(a, { pistol: 1, weapon: 'pistol' });
+  a.gear.pistol = { rounds: 8, condition: 100 };
   room.zombies = [zombie];
   room.closed.add(building.id);
   assert.equal(request('alpha', 'fire').zombies.length, 0, 'closed walls withhold infected coordinates');

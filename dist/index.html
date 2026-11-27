@@ -23,6 +23,7 @@
   <script src="car-models.js" defer></script>
   <script src="vehicle-seats.js" defer></script>
   <script src="art.js" defer></script>
+  <script src="game-audio.js" defer></script>
   <script src="traffic.js" defer></script>
   <script src="weather.js" defer></script>
   <script src="weather-view.js" defer></script>
@@ -78,8 +79,23 @@
         Карта Марий Эл
         <kbd>M</kbd>
       </button>
-      <button id="raceButton" class="tool-button panel" type="button" title="Гонки с игроками">Гонки</button>
-      <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
+      <details id="gameMenu" class="game-menu">
+        <summary>Меню <kbd>Esc</kbd></summary>
+        <div class="game-menu-actions">
+          <button id="raceButton" class="tool-button panel" type="button">Гонки</button>
+          <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
+          <button id="settingsButton" class="tool-button panel" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
+          <button id="soundButton" class="tool-button panel" type="button" title="Звук игры (V)" aria-label="Включить звук" aria-pressed="false">Звук</button>
+          <button id="zoomOutButton" class="tool-button panel" type="button" title="Колесо или −">Камера −</button>
+          <button id="zoomInButton" class="tool-button panel" type="button" title="Колесо или +">Камера +</button>
+        </div>
+        <details>
+          <summary>Управление</summary>
+          <p><kbd>WASD</kbd> движение · <kbd>E</kbd> взаимодействие · <kbd>M</kbd> карта</p>
+          <p>В транспорте <kbd>Пробел</kbd> тормоз. Пешком <kbd>Shift</kbd> бег.</p>
+          <p>В выживании <kbd>I</kbd> рюкзак · <kbd>F</kbd> дверь · <kbd>C</kbd> присесть · <kbd>R</kbd> перезарядка.</p>
+        </details>
+      </details>
       <button id="inventoryButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalInventory" aria-keyshortcuts="I" hidden>Инвентарь</button>
       <button id="survivalWindow" class="tool-button panel" type="button" aria-keyshortcuts="G" hidden>Открыть ставни</button>
       <span id="survivalPace" class="survival-pace" hidden><span id="survivalPaceName"></span><span class="survival-pace-keys"> · Shift бег · X тише · C присесть</span></span>
@@ -115,12 +131,6 @@
       <button id="policeStatus" class="tool-button panel" type="button" aria-label="Показать вызов полиции на карте" hidden>●</button>
       <button id="rescueButton" class="tool-button panel" type="button" title="Воскреситься на ближайшей дороге (T)" aria-label="Воскреситься на ближайшей дороге" aria-keyshortcuts="T">
         <span class="rescue-icon" aria-hidden="true">↗</span>
-      </button>
-      <button id="soundButton" class="tool-button panel" type="button" title="Звук двигателя" aria-label="Включить звук" aria-pressed="false">
-        <span class="sound-icon" aria-hidden="true"><i></i></span>
-      </button>
-      <button id="settingsButton" class="tool-button panel" type="button" title="Настройки поездки" aria-label="Настройки поездки" aria-controls="settingsPanel" aria-expanded="false">
-        <span class="settings-icon" aria-hidden="true">⚙︎</span>
       </button>
     </section>
 
@@ -246,9 +256,15 @@
     <dialog id="settingsPanel" class="map-overlay" aria-labelledby="settingsHeading" hidden>
       <div class="settings-dialog panel">
         <header class="settings-header">
-          <h2 id="settingsHeading">Настройки поездки</h2>
+          <h2 id="settingsHeading">Настройки</h2>
           <button id="closeSettingsButton" class="tool-button panel" type="button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
         </header>
+        <label class="setting-row">Общая громкость
+          <input id="audioVolume" type="range" min="0" max="100" value="85">
+        </label>
+        <label class="setting-row">Громкость ветра
+          <input id="windVolume" type="range" min="0" max="100" value="70">
+        </label>
         <div class="setting-row">
           <label for="carColor">Цвет кузова</label>
           <input id="carColor" type="color" value="#25282b">
@@ -300,10 +316,9 @@
       <p id="survivalStatus" aria-live="polite"></p>
       <div id="survivalLobby">
         <button id="survivalResume" type="button" hidden>Продолжить персонажа</button>
-        <label>Место старта <select id="survivalRegion"></select></label>
-        <button id="survivalChooseSpawn" type="button" aria-haspopup="dialog">Выбрать на карте</button>
+        <button id="survivalChooseSpawn" type="button" aria-haspopup="dialog">Выбрать старт на карте</button>
         <button id="survivalClearSpawn" type="button" hidden>Сбросить точку</button>
-        <p id="survivalSpawnStatus" hidden></p>
+        <p id="survivalSpawnStatus">Старт по умолчанию — Козьмодемьянск.</p>
         <label>Сложность <select id="survivalDifficulty"></select></label>
         <button id="survivalJoin" type="button">Общая сессия</button>
         <button id="survivalCreate" type="button">Закрытая сессия</button>
@@ -323,25 +338,41 @@
       <button id="survivalLeave" type="button" hidden>Выйти из сессии</button>
     </aside>
     <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь выживания" hidden>
-      <dl>
-        <div><dt>В руках</dt><dd id="inventoryWeapon"></dd></div>
-        <div><dt>Одежда</dt><dd id="inventoryCoat"></dd></div>
-        <div><dt>Рюкзак</dt><dd id="inventoryWeight"></dd></div>
-        <div><dt>Сытость</dt><dd id="inventoryFed"></dd></div>
-        <div><dt>Запас воды</dt><dd id="inventoryThirst"></dd></div>
-        <div><dt>Тепло</dt><dd id="inventoryWarmth"></dd></div>
-        <div><dt>Выносливость</dt><dd id="inventoryStamina"></dd></div>
-        <div><dt>Ранения</dt><dd id="inventoryWounds"></dd></div>
-      </dl>
-      <label>Предмет <select id="inventoryItem"></select></label>
+      <header class="inventory-heading">
+        <div><h2>Рюкзак</h2><span id="inventoryWeight"></span></div>
+        <button id="inventoryClose" type="button" aria-label="Закрыть инвентарь">Закрыть</button>
+      </header>
+      <div class="equipment-slots" aria-label="Оснащение">
+        <div><small>В руках</small><span id="inventoryWeapon"></span></div>
+        <div><small>Одежда</small><span id="inventoryCoat"></span></div>
+      </div>
+      <div id="inventoryGrid" class="inventory-grid" aria-label="Ячейки рюкзака"></div>
       <div class="inventory-actions">
         <button id="inventoryUse" type="button" hidden>Использовать</button>
         <button id="inventoryReload" type="button" hidden>Перезарядить</button>
         <button id="inventoryFortify" type="button" hidden>Укрепить дверь</button>
         <button id="inventoryDrop" type="button">Выложить</button>
         <button id="inventoryGive" type="button">Передать</button>
-        <button id="inventoryClose" type="button">Закрыть</button>
       </div>
+      <section id="inventorySource" hidden>
+        <h3 id="inventorySourceTitle"></h3>
+        <div id="inventorySourceGrid" class="inventory-grid" aria-label="Предметы в контейнере"></div>
+        <p id="inventorySourceEmpty" hidden>Пусто.</p>
+      </section>
+      <details class="inventory-needs">
+        <summary>Состояние персонажа</summary>
+        <dl>
+          <div><dt>Сытость</dt><dd id="inventoryFed"></dd></div>
+          <div><dt>Запас воды</dt><dd id="inventoryThirst"></dd></div>
+          <div><dt>Тепло</dt><dd id="inventoryWarmth"></dd></div>
+          <div><dt>Выносливость</dt><dd id="inventoryStamina"></dd></div>
+          <div><dt>Ранения</dt><dd id="inventoryWounds"></dd></div>
+        </dl>
+      </details>
+    </aside>
+    <aside id="survivalDown" class="world-actors-panel world-actors-dialogue seat-menu" aria-live="polite" hidden>
+      <p id="survivalDownText"></p>
+      <button id="survivalDownLeave" type="button">Выйти из сессии</button>
     </aside>
     <aside id="seatMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Места в транспорте" hidden></aside>
     <aside id="servicesMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Маршруты и доставка" hidden></aside>

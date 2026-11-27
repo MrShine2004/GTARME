@@ -290,6 +290,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
       if (!member.fuel || target.fuel >= 92) return 'Нужна канистра и место в баке.';
       member.fuel--;
       target.fuel = Math.min(100, target.fuel + 28);
+      member.using = { item: 'fuel', until: now + 720 };
       rememberVehicle(fleet, target);
       return 'Топливо добавлено.';
     }
@@ -299,6 +300,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
     member.scrap--;
     member.gear.hammer.condition = Math.max(0, member.gear.hammer.condition - 4);
     target.condition = Math.min(100, target.condition + 30);
+    member.using = { item: 'hammer', until: now + 720 };
     rememberVehicle(fleet, target);
     return 'Машина отремонтирована.';
   }

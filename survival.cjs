@@ -44,6 +44,38 @@ function takeItem(member, item, count, gear) {
   if (items[item].weapon) member.gear[item] = gear || { rounds: 0, condition: 100 };
 }
 
+function containerAt(building, member) {
+  if (!building || member.vehicle || member.health <= 0) return null;
+  const index = building.stores.findIndex((store) => distance(member, store) <= 1.65);
+  return index < 0 ? null : { key: building.id + ':' + index, store: building.stores[index] };
+}
+
+function contents(room, { key, store }) {
+  if (room.searched.has(key)) return {};
+  return room.stock.get(key) || Object.fromEntries(itemKeys.map((type) =>
+    [type, supplyCount(room, key + ':' + type, store[type] || 0)]));
+}
+
+function takeLoot(room, member, container, requested) {
+  const { key } = container;
+  const stock = contents(room, container);
+  let taken = 0;
+  for (const type of requested) {
+    const count = Math.min(stock[type] || 0, fits(member, type));
+    if (!count) continue;
+    takeItem(member, type, count);
+    stock[type] -= count;
+    taken += count;
+  }
+  const remaining = Object.values(stock).some(Boolean);
+  if (!remaining) {
+    room.stock.delete(key);
+    room.searched.set(key, true);
+  } else if (taken) room.stock.set(key, stock);
+  return taken ? 'Припасы добавлены в инвентарь.' : remaining ?
+    'Предмет недоступен или в рюкзаке нет места.' : 'Контейнер уже пуст.';
+}
+
 function finishReload(member, now) {
   if (!member.reload || now < member.reload.at) return;
   const { item } = member.reload;
@@ -79,12 +111,16 @@ function sees(room, a, b) {
   const { area } = room;
   if (a.inside === b.inside) {
     const light = b.visibility ?? a.visibility ?? room.visibility;
-    return distance(a, b) <= (a.inside ? 18 : 62 * light) && visible(area, a, b);
+    return distance(a, b) <= (a.inside ? 18 : 62 * light * viewOptics(a)) && visible(area, a, b);
   }
   if (a.inside && b.inside) return false;
   const building = area.byBuilding.get(a.inside || b.inside);
   return canSeeAcross(building, a, b, { doorOpen: !room.closed.has(building.id), openWindows: room.openWindows },
     (from, to) => visible(area, from, to));
+}
+
+function viewOptics(actor) {
+  return actor.optics && actor.health > 0 && !actor.vehicle ? items[actor.optics]?.optics || 1 : 1;
 }
 
 function nearestWindow(room, actor) {
@@ -109,7 +145,7 @@ function inView(area, viewer, target) {
   const from = coordinates(area, viewer), to = coordinates(area, target);
   if (distance(from, to) < 3 || !Number.isFinite(viewer.angle)) return true;
   const direction = Math.atan2(to.y - from.y, to.x - from.x);
-  return Math.cos(direction - viewer.angle) >= -0.28;
+  return Math.cos(direction - viewer.angle) >= (viewOptics(viewer) > 1 ? 0.78 : -0.28);
 }
 
 function move(area, actor, dx, dy) {
@@ -147,10 +183,12 @@ function walk(member, dx, dy, closed = new Set(), area = areaFor('kozmo')) {
   move(area, member, dx, dy);
 }
 
-function newMember(id, origin, now) {
+function newMember(id, origin, now, temperature) {
+  const month = new Date(now).getUTCMonth();
+  const baseLayer = Number.isFinite(temperature) ? temperature < 9 : month <= 3 || month >= 9;
   return { ...Object.fromEntries(itemKeys.map((item) => [item, 0])),
-    id, ...origin, inside: null, health: 3, pistol: 1, ammo: 12, water: 1, food: 1, last: now, lastShot: -Infinity,
-    weapon: 'pistol', gear: { pistol: { rounds: 8, condition: 100 } }, reload: null,
+    id, ...origin, inside: null, health: 3, last: now, lastShot: -Infinity, baseLayer,
+    weapon: null, gear: {}, reload: null,
     needs: { thirst: 96, fed: 94, warmth: 95, stamina: 100, wounds: 0 }, coat: false, move: { x: 0, y: 0 } };
 }
 
@@ -166,7 +204,7 @@ function sustain(member, dt, conditions) {
   needs.thirst = Math.max(0, needs.thirst - dt * (running ? 0.075 : 0.037));
   needs.fed = Math.max(0, needs.fed - dt * (running ? 0.04 : 0.017));
   const temperature = conditions?.temperature ?? 12;
-  const exposed = (member.inside ? Math.max(12, temperature + 10) : temperature) + (member.coat ? 11 : 0) -
+  const exposed = (member.inside ? Math.max(12, temperature + 10) : temperature) + (member.coat ? 11 : member.baseLayer ? 6 : 0) -
     (member.inside ? 0 : (conditions?.rainVisual || 0) * 5 + (conditions?.windSpeed || 0) * 0.4);
   const warmthRate = Math.max(-0.26, Math.min(0.22, (exposed - 7) * 0.014));
   needs.warmth = Math.max(0, Math.min(100, needs.warmth + dt * warmthRate));
@@ -272,7 +310,8 @@ class Survival {
         if (room.members.size >= 6) { deny('full'); return null; }
         if (room.phase === 'lost' && !resumed) { deny('lost'); return null; }
         const origin = room.publicRoom && !resumed ? areaFor(command.region)?.origin || room.area.origin : room.area.origin;
-        const character = room.characters.get(key) || newMember(id, spawn || origin, now);
+        const start = spawn || origin;
+        const character = room.characters.get(key) || newMember(id, start, now, this.conditionsAt(start.x, start.y, now)?.weather?.temperature);
         Object.assign(character, { id, key, profile, last: now });
         room.members.set(id, character);
         room.characters.delete(key);
@@ -322,7 +361,7 @@ class Survival {
     if (['join', 'create'].includes(command.action)) return 'Сессия выживания открыта.';
     if (room.phase === 'lost') return 'Группа погибла.';
     if (member.health <= 0) return 'Дождитесь помощи напарника.';
-    if (command.action === 'ride' || member.vehicle && command.action === 'use') {
+    if (command.action === 'ride' || member.vehicle && ['use', 'inspect'].includes(command.action)) {
       return transport.interactVehicle(room, member, command.item || 'quick', command.vehicleId, command.seat, now) || 'Рядом нет подходящего транспорта.';
     }
     if (member.vehicle && !['use-item', 'heal'].includes(command.action)) return 'Сначала выйдите из машины.';
@@ -336,6 +375,11 @@ class Survival {
     const { area } = room;
     const { byBuilding } = area;
     const building = byBuilding.get(member.inside);
+    if (command.action === 'loot') {
+      const container = containerAt(building, member);
+      if (!container || container.key !== member.container || !Object.hasOwn(items, command.item)) return 'Подойдите к открытому контейнеру.';
+      return takeLoot(room, member, container, [command.item]);
+    }
     const nearDoor = building && distance(member, doorIn(building)) < 1.65;
     const doorway = nearDoor ? building : !building && area.nearDoors(near(member, 2)).find((site) =>
       Math.hypot(member.x - site.door.wallX, member.y - site.door.wallY) <= 1.7);
@@ -368,20 +412,29 @@ class Survival {
         member.weapon = null;
         member.reload = null;
       }
+      if (member.optics === item) member.optics = null;
       if (item === 'jacket' && !member.jacket) member.coat = false;
       return command.action === 'give' ? 'Предмет передан.' : 'Предмет оставлен на земле.';
     }
     if (command.action === 'use-item' && Object.hasOwn(items, item) && member[item] > 0) {
       if (items[item].weapon) {
+        member.optics = null;
         if (member.weapon !== item) member.reload = null;
         member.weapon = member.weapon === item ? null : item;
         if (!member.weapon) member.reload = null;
         return member.weapon ? `${items[item].label}: экипировано.` : 'Оружие убрано.';
       }
+      if (items[item].optics) {
+        member.weapon = null;
+        member.reload = null;
+        member.optics = member.optics === item ? null : item;
+        return member.optics ? 'Бинокль в руках.' : 'Бинокль убран.';
+      }
       if (item === 'food' || item === 'water') {
         const need = item === 'food' ? 'fed' : 'thirst';
         if (member.needs[need] >= 99) return item === 'food' ? 'Вы сыты.' : 'Вы не испытываете жажды.';
         member[item]--;
+        member.using = { item, until: now + 720 };
         member.needs[need] = Math.min(100, member.needs[need] + (item === 'food' ? 35 : 45));
         return item === 'food' ? 'Вы поели.' : 'Вы выпили воду.';
       }
@@ -390,11 +443,12 @@ class Survival {
         return member.coat ? 'Куртка надета.' : 'Куртка снята.';
       }
     }
-    if (command.action === 'use') {
+    if (command.action === 'use' || command.action === 'inspect') {
       const ally = [...room.members.values()].find((other) => other !== member && other.health <= 0 &&
         member.inside === other.inside && distance(member, other) < 1.85);
       if (ally && member.kits) {
         member.kits--;
+        member.using = { item: 'kits', until: now + 720 };
         ally.health = 2;
         ally.needs.wounds = 1;
         return 'Напарник снова на ногах.';
@@ -410,36 +464,20 @@ class Survival {
       }
       const ride = transport.interactVehicle(room, member, 'quick', null, null, now);
       if (ride) return ride;
-      if (building) {
-        const slot = building.stores.findIndex((item) => distance(member, item) <= 1.65);
-        const key = building.id + ':' + slot;
-        if (slot >= 0) {
-          if (room.searched.has(key)) return 'Контейнер уже пуст.';
-          const stock = room.stock.get(key) || Object.fromEntries(itemKeys.map((type) =>
-            [type, supplyCount(room, key + ':' + type, building.stores[slot][type] || 0)]));
-          let taken = 0;
-          for (const type of itemKeys) {
-            const count = Math.min(stock[type], fits(member, type));
-            if (count) takeItem(member, type, count);
-            stock[type] -= count;
-            taken += count;
-          }
-          const remaining = Object.values(stock).some(Boolean);
-          if (!remaining) {
-            room.stock.delete(key);
-            room.searched.set(key, true);
-          } else if (taken) {
-            room.stock.set(key, stock);
-          }
-          return taken ? 'Припасы добавлены в инвентарь.' :
-            remaining ? 'В инвентаре нет места.' : 'Контейнер уже пуст.';
-        }
+      const container = containerAt(building, member);
+      if (container) {
+        if (command.action === 'use') return takeLoot(room, member, container, itemKeys);
+        member.container = container.key;
+        if (Object.values(contents(room, container)).some(Boolean)) return 'Выберите предмет.';
+        room.searched.set(container.key, true);
+        return 'Контейнер уже пуст.';
       }
       return ally ? 'Для подъёма напарника нужна аптечка.' : 'Подойдите к контейнеру или напарнику.';
     }
     if ((command.action === 'heal' || command.action === 'use-item' && item === 'kits') && member.kits &&
         (member.health < 3 || member.needs.wounds)) {
       member.kits--;
+      member.using = { item: 'kits', until: now + 720 };
       member.health = 3;
       member.needs.wounds = 0;
       return 'Здоровье восстановлено.';
@@ -448,6 +486,7 @@ class Survival {
       const count = room.boards.get(building.id) || 0;
       if (count >= 6) return 'Дверь уже укреплена.';
       member.boards--;
+      member.using = { item: 'boards', until: now + 720 };
       room.boards.set(building.id, Math.min(6, count + (member.gear.hammer?.condition ? 4 : 3)));
       return 'Дверь укреплена.';
     }
@@ -462,7 +501,9 @@ class Survival {
     if (!weapon) return 'Экипируйте оружие в инвентаре.';
     const gear = member.gear[member.weapon];
     if (action === 'reload') {
-      if (!weapon.ammo || gear.rounds === weapon.magazine || member.reload) return '';
+      if (!weapon.ammo) return 'Этот предмет не перезаряжается.';
+      if (member.reload) return 'Перезарядка уже идёт.';
+      if (gear.rounds >= weapon.magazine) return 'Магазин полный.';
       if (!member[weapon.ammo]) return 'Нет подходящих патронов.';
       member.reload = { item: member.weapon, at: now + weapon.reload };
       return 'Перезарядка.';
@@ -612,12 +653,20 @@ class Survival {
         if (vehicle.speed > 0.9) noises.push({ x: vehicle.x, y: vehicle.y, inside: null, range: Math.min(32, 8 + vehicle.speed * 2) });
       }
       const positions = living.map((member) => coordinates(area, member));
-      streamResidents(room, positions);
-      room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
-        (now >= z.expires || z.route && z.waypoint >= z.route.length) &&
-        positions.every((point) => distance(point, coordinates(area, z)) > 76)));
-      migrations(room, living, now);
-      updateZombies(room, living, noises, now, dt, this.zombieHooks);
+      if (!(room.nextPopulation > now)) {
+        room.nextPopulation = now + 200;
+        streamResidents(room, positions);
+        room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
+          (now >= z.expires || z.route && z.waypoint >= z.route.length) &&
+          positions.every((point) => distance(point, coordinates(area, z)) > 76)));
+        migrations(room, living, now);
+      }
+      const zombieStep = Math.min(0.15, (now - (room.lastZombieStep ?? now - dt * 1000)) / 1000);
+      if (!(room.nextZombieStep > now)) {
+        room.nextZombieStep = now + 62;
+        room.lastZombieStep = now;
+        updateZombies(room, living, noises, now, zombieStep, this.zombieHooks);
+      }
     }
   }
 
@@ -625,7 +674,9 @@ class Survival {
     const { area } = room;
     const { origin } = area;
     const at = coordinates(area, self);
-    const entity = ({ id, x, y, angle, inside, health, gait, vehicle, seat }) => ({ id, x, y, angle, inside, health, gait, vehicle, seat });
+    const entity = ({ id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using }) =>
+      ({ id, x, y, angle, inside, health, gait, vehicle, seat,
+        held: using?.until > room.last ? using.item : optics || weapon || null, coat, baseLayer });
     const observable = (actor) => actor === self || inView(area, self, actor) && sees(room, self, actor);
     const team = [...room.members.values()].filter(observable);
     const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
@@ -645,17 +696,24 @@ class Survival {
       at.y >= room.settled.top && at.y <= room.settled.bottom;
     const local = room.zombies.filter((z) => z.resident && (inStart && !z.block || distance(coordinates(area, z), at) <= 160));
     const stateBuildings = new Set([...area.nearDoors(near(at, 28)).map(({ id }) => id), ...revealed, self.inside]);
+    const container = containerAt(area.byBuilding.get(self.inside), self);
+    const open = container?.key === self.container && container ? {
+      key: container.key, label: container.store.label,
+      items: Object.fromEntries(Object.entries(contents(room, container)).filter(([, count]) => count > 0)),
+    } : null;
     const nearbyWindows = new Set([...stateBuildings].filter(Boolean)
       .flatMap((id) => area.byBuilding.get(id)?.windows.map((shutter) => shutter.id) || []));
     return { code: room.publicRoom ? 'public' : room.code, phase: room.phase, started: room.started,
       location: area.label, level: room.level, bounds: area.box, openWorld: true, mapFocus: { x: at.x, y: at.y },
       population: { total: inStart ? room.initialResidents : local.length, residents: local.filter((z) => z.health > 0).length },
       self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
+        sight: self.inside ? 18 : 62 * (self.visibility ?? 1) * viewOptics(self),
+        optics: viewOptics(self) > 1,
         weight: weight(self), capacity, slots, coat: self.coat, weapon: self.weapon,
         equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => [item, { ...gear }])),
         reloading: Boolean(self.reload),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
-      crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
+      crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable), container: open,
       vehicles: room.fleet.snapshot(self.id, coordinates(area, self)).vehicles
         .filter((vehicle) => vehicle.id === self.vehicle || !self.inside && observable({ ...vehicle, inside: null }))
         .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage }) =>

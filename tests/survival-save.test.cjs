@@ -159,8 +159,8 @@ test('a character requires its own proof and keeps its position, gear and needs 
   const building = start.buildings[0];
   const actor = room.members.get('first');
   Object.assign(actor, { x: building.width / 2, y: building.height - 0.9, angle: 1.2,
-    inside: building.id, food: 0, ammo: 7, jacket: 1, coat: true, health: 2 });
-  actor.gear.pistol.rounds = 3;
+    inside: building.id, food: 0, ammo: 7, jacket: 1, coat: true, health: 2, pistol: 1, weapon: 'pistol' });
+  actor.gear.pistol = { rounds: 3, condition: 100 };
   Object.assign(actor.needs, { warmth: 82, thirst: 36, wounds: 1 });
   send(server, 'first', 'leave', undefined, stamp);
   assert.equal(send(server, 'unrelated', 'resume', stranger, stamp), null);
@@ -246,9 +246,9 @@ test('a partly looted container shares only its remainder and stays empty after 
   const position = { x: slot.x, y: slot.y + (slot.y > building.height / 2 ? -1.05 : 1.05), inside: building.id };
   const key = building.id + ':' + index;
   const actor = room.members.get('first');
-  Object.assign(actor, position, { ammo: 465 });
+  Object.assign(actor, position, { ammo: 610 });
   assert.match(first.interact(room, actor, { action: 'use' }, stamp), /Припасы/);
-  assert.equal(actor.food, 2);
+  assert.equal(actor.food, 1);
   assert.equal(room.stock.get(key).food, 1);
   assert.equal(room.stock.get(key).water, 2);
   assert(await firstSave.flush(first.rooms, stamp));
@@ -259,8 +259,8 @@ test('a partly looted container shares only its remainder and stays empty after 
   const guest = shared.members.get('second');
   Object.assign(guest, position);
   assert.match(second.interact(shared, guest, { action: 'use' }, stamp), /Припасы/);
-  assert.equal(guest.food, 2);
-  assert.equal(guest.water, 3);
+  assert.equal(guest.food, 1);
+  assert.equal(guest.water, 2);
   assert(shared.searched.has(key));
   assert(await secondSave.flush(second.rooms, stamp));
 
@@ -269,6 +269,6 @@ test('a partly looted container shares only its remainder and stays empty after 
   const late = depleted.members.get('third');
   Object.assign(late, position);
   assert.equal(third.interact(depleted, late, { action: 'use' }, stamp), 'Контейнер уже пуст.');
-  assert.equal(late.food, 1);
-  assert.equal(late.water, 1);
+  assert.equal(late.food, 0);
+  assert.equal(late.water, 0);
 });

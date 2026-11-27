@@ -14,7 +14,7 @@
     ctx.fillText(label, point.x, point.y - 1.2);
   }
 
-  function actors(ctx, world, paintPedestrian) {
+  function actors(ctx, world, paintPedestrian, renderActor) {
     const project = (actor, localAngle) => {
       if (!actor.inside) return actor;
       const room = world.buildings.find((building) => building.id === actor.inside);
@@ -23,11 +23,12 @@
     };
     for (const actor of world.team) {
       if (actor.vehicle) continue;
-      if (actor.health > 0) paintPedestrian(project(actor), actor.id === world.self.id ? '#52add1' : '#b4cf78');
-      else marker(ctx, project(actor), 'Нужна помощь', '#ffd092');
+      const pose = project(renderActor(actor));
+      if (actor.health > 0) paintPedestrian(pose, actor.id === world.self.id ? '#52add1' : '#b4cf78');
+      else marker(ctx, pose, world.phase === 'lost' ? 'Погиб' : 'Нужна аптечка', '#ffd092');
     }
     for (const actor of world.zombies) {
-      paintPedestrian(project(actor, true), '#8d5439');
+      paintPedestrian({ ...project(renderActor(actor), true), zombie: true }, '#8d5439');
     }
     for (const shot of world.shots) {
       if (shot.inside !== world.self.inside) continue;
@@ -45,7 +46,7 @@
     }
   }
 
-  function exterior(ctx, world, paintPedestrian, paintVehicle, bounds) {
+  function exterior(ctx, world, paintPedestrian, paintVehicle, bounds, renderActor) {
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
     const { left, right, top, bottom } = world.bounds;
@@ -68,7 +69,7 @@
       marker(ctx, point, `${window.SurvivalItems[item.item].label} ×${item.count}`, '#f3cc88');
     }
     for (const vehicle of world.vehicles) paintVehicle(vehicle);
-    actors(ctx, world, paintPedestrian);
+    actors(ctx, world, paintPedestrian, renderActor);
   }
 
   function useRoomTransform(ctx, building) {
