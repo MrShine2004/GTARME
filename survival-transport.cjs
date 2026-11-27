@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const Fleet = require('./fleet.cjs');
 const { district } = require('./world-geography.cjs');
 const { models } = require('./dist/car-models.js');
@@ -20,10 +21,13 @@ const localCars = {
 };
 const utilityCars = new Set(['niva', 'duster']);
 const worldCars = ['vaz2107', 'vaz2109', 'niva', 'granta', 'vesta', 'duster', 'logan', 'focus', 'rio', 'solaris', 'octavia'];
-const worldLimit = 48;
+const districtCell = 512;
+const loadRange = 320;
+const keepRange = 950;
+const roadsideMargin = 24;
 const parkingCells = new Map();
 for (const [index, point] of parking.entries()) {
-  const key = `${Math.floor(point.x / 512)}:${Math.floor(point.y / 512)}`;
+  const key = `${Math.floor(point.x / districtCell)}:${Math.floor(point.y / districtCell)}`;
   if (!parkingCells.has(key)) parkingCells.set(key, []);
   parkingCells.get(key).push(index);
 }
@@ -132,6 +136,8 @@ function readySites(area, random) {
 function createTransport(area, now, { random = Math.random } = {}) {
   const sites = readySites(area, random);
   const fleet = new Fleet({ sites, width: district.width, height: district.height, exitClear: (p) => area.dry(p.x, p.y) });
+  fleet.discovered = new Map();
+  fleet.loadedCells = new Set();
   for (const site of sites) fleet.spawn(site, now);
   const candidates = sites.filter(({ type, model, findIndex }) => findIndex >= 3 && (type === 'van' || utilityCars.has(model)));
   const equipped = candidates.length && random() < 0.78 ? choose(random, candidates) : null;
@@ -174,51 +180,86 @@ function seedSite(room, id) {
   return hash >>> 0;
 }
 
-function stockTransport(room, at, now) {
+function districtSites(room, col, row, key) {
   const { area, fleet } = room;
-  if (!area.nearRoads || now < (fleet.nextWorldStock || 0) || !at.length) return;
-  fleet.nextWorldStock = now + 2400;
+  const left = col * districtCell, top = row * districtCell;
+  const center = { x: left + districtCell / 2, y: top + districtCell / 2 };
+  const sites = (parkingCells.get(key) || []).map((index) => worldSite(area, `survival:parking:${index}`));
+  const roads = area.nearRoads(center, districtCell / 2);
+  const hasTrackParking = seedSite(room, key) % 3 === 0;
+  for (const { id, bridge, kind, length } of roads) {
+    if (bridge || /motorway|trunk|_link/.test(kind) || length < 20 ** 2) continue;
+    if (kind === 'track' && !hasTrackParking) continue;
+    for (const spot of [1, 2, 3]) for (const side of [0, 1]) {
+      const site = worldSite(area, `survival:road:${id}:${spot}:${side}`);
+      if (site.x > left + roadsideMargin && site.x < left + districtCell - roadsideMargin &&
+          site.y > top + roadsideMargin && site.y < top + districtCell - roadsideMargin) sites.push(site);
+    }
+  }
+  const ranked = sites.map((site) => {
+    const seed = seedSite(room, site.id);
+    return { site, seed, score: distance(site, center) + (site.context === 'roadside' ? 260 : 0) + seed % 85 };
+  }).sort((a, b) => a.score - b.score || a.site.id.localeCompare(b.site.id));
+  const selected = [];
+  const outdoorArea = { ...area, buildings: [] };
+  for (const { site, seed } of ranked.slice(0, 32)) {
+    if (selected.some((other) => distance(other, site) < 50) ||
+        fleet.sites.some((other) => distance(other, site) < 22)) continue;
+    const model = worldCars[seed % worldCars.length];
+    if (!viableSite(outdoorArea, site, site.type === 'van' ? van : models[model])) continue;
+    selected.push({ ...site, model, seed });
+    if (selected.length >= (parkingCells.has(key) ? 2 : 1)) break;
+  }
+  return selected;
+}
+
+function initialVehicleId(room, siteId) {
+  const digest = createHash('sha256').update(`${room.code}:${room.started}:${room.seed}:${siteId}`).digest('hex');
+  return [digest.slice(0, 8), digest.slice(8, 12), '4' + digest.slice(13, 16),
+    '8' + digest.slice(17, 20), digest.slice(20, 32)].join('-');
+}
+
+function loadTransport(room, positions, now) {
+  const { area, fleet } = room;
+  if (!area.nearRoads || now < (fleet.nextWorldLoad || 0) || !positions.length) return;
+  fleet.nextWorldLoad = now + 2400;
+  const close = (vehicle) => positions.some((point) =>
+    Math.abs(point.x - vehicle.x) < keepRange && Math.abs(point.y - vehicle.y) < keepRange);
+  const cells = new Set();
+  for (const { x, y } of positions) {
+    for (let col = Math.max(0, Math.floor((x - loadRange) / districtCell)); col <= Math.floor((x + loadRange) / districtCell); col++) {
+      for (let row = Math.max(0, Math.floor((y - loadRange) / districtCell)); row <= Math.floor((y + loadRange) / districtCell); row++) {
+        cells.add(`${col}:${row}`);
+      }
+    }
+  }
+  // An untouched car can be reconstructed. Interacted-with cars keep their exact state when unloaded.
   for (const [id, vehicle] of fleet.vehicles) {
-    if (vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < 210000 ||
-        at.some((point) => distance(point, vehicle) < 1100) || !worldSite(area, vehicle.siteId)) continue;
+    if (vehicle.driver || Object.keys(vehicle.passengers).length || fleet.siteById.has(vehicle.siteId) || close(vehicle)) continue;
     fleet.vehicles.delete(id);
   }
-  for (const point of at) {
-    if (fleet.vehicles.size >= worldLimit) break;
-    const live = [...fleet.vehicles.values()];
-    if (live.filter((v) => v.condition > 0 && v.fuel > 0 && !v.driver &&
-        !Object.keys(v.passengers).length && distance(v, point) < 520).length >= 2) continue;
-    const occupiedSites = new Set(live.map((v) => v.siteId));
-    const candidates = [];
-    for (let x = Math.floor((point.x - 520) / 512); x <= Math.floor((point.x + 520) / 512); x++) {
-      for (let y = Math.floor((point.y - 520) / 512); y <= Math.floor((point.y + 520) / 512); y++) {
-        for (const index of parkingCells.get(`${x}:${y}`) || []) {
-          candidates.push(worldSite(area, `survival:parking:${index}`));
-        }
-      }
-    }
-    const localRoads = area.nearRoads(point, 360).filter(({ bridge, kind, length }) =>
-      !bridge && !/motorway|trunk|_link/.test(kind) && length >= 20 ** 2);
-    for (const road of localRoads) {
-      for (const spot of [1, 2, 3]) for (const side of [0, 1]) {
-        candidates.push(worldSite(area, `survival:road:${road.id}:${spot}:${side}`));
-      }
-    }
-    const local = candidates.filter((site) => site && !occupiedSites.has(site.id) &&
-        at.every((player) => distance(player, site) > 35) && distance(point, site) < 520 &&
-        live.every((v) => distance(v, site) >= 22))
-      .sort((a, b) => distance(a, point) - distance(b, point) + (a.context === 'roadside' ? 75 : 0) - (b.context === 'roadside' ? 75 : 0));
-    for (const site of local.slice(0, 22)) {
-      const seed = seedSite(room, site.id);
-      const model = worldCars[seed % worldCars.length];
-      if (!viableSite({ ...area, buildings: [] }, site, site.type === 'van' ? van : models[model])) continue;
+  for (const vehicle of fleet.discovered.values()) {
+    if (!fleet.vehicles.has(vehicle.id) && close(vehicle)) fleet.vehicles.set(vehicle.id, vehicle);
+  }
+  for (const key of cells) {
+    if (fleet.loadedCells.has(key)) continue;
+    const [col, row] = key.split(':').map(Number);
+    for (const site of districtSites(room, col, row, key)) {
+      if (fleet.discovered.has(site.id)) continue;
+      const id = initialVehicleId(room, site.id);
+      if (fleet.vehicles.has(id)) continue;
+      const { seed, model } = site;
       const mods = site.type === 'van' || utilityCars.has(model) ? (seed >>> 9) % 16 : 15;
-      const vehicle = fleet.spawn(site, now);
+      const vehicle = fleet.spawn(site, now, id);
       Object.assign(vehicle, { model: site.type === 'car' ? model : undefined, color: '#89988c', context: site.context,
         fuel: 19 + seed % 41, condition: 52 + seed % 44, ramp: mods < 3, cage: mods >= 2 && mods < 5, motion: stopped() });
-      break;
     }
   }
+  fleet.loadedCells = cells;
+}
+
+function rememberVehicle(fleet, vehicle) {
+  if (!fleet.siteById.has(vehicle.siteId)) fleet.discovered.set(vehicle.siteId, vehicle);
 }
 
 function riding(fleet, id) {
@@ -249,6 +290,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
       if (!member.fuel || target.fuel >= 92) return 'Нужна канистра и место в баке.';
       member.fuel--;
       target.fuel = Math.min(100, target.fuel + 28);
+      rememberVehicle(fleet, target);
       return 'Топливо добавлено.';
     }
     if (!member.gear?.hammer?.condition) return 'Нужен исправный молоток.';
@@ -257,6 +299,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
     member.scrap--;
     member.gear.hammer.condition = Math.max(0, member.gear.hammer.condition - 4);
     target.condition = Math.min(100, target.condition + 30);
+    rememberVehicle(fleet, target);
     return 'Машина отремонтирована.';
   }
   if (action === 'quick') {
@@ -280,6 +323,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
     return 'Вы вышли из транспорта.';
   }
   if (['claimed', 'transferred', 'boarded'].includes(result)) {
+    rememberVehicle(fleet, target);
     Object.assign(member, { x: target.x, y: target.y, angle: target.angle, inside: null, seatBrake: true });
     const driver = result === 'transferred' && room.members.get(target.driver);
     if (driver) driver.seatBrake = true;
@@ -330,7 +374,7 @@ function runOver(room, vehicle, model, from, to, now) {
 function tickTransport(room, conditions, now, dt, localConditions = () => conditions) {
   if (!dt) return;
   const { area, fleet, members } = room;
-  for (const v of fleet.vehicles.values()) {
+  for (const v of fleet.byDriver.values()) {
     const driver = members.get(v.driver);
     if (!driver) continue;
     const local = localConditions(v);
@@ -354,7 +398,7 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
         return obstacle;
       }
       for (const other of fleet.vehicles.values()) {
-        if (other === v) continue;
+        if (other === v || Math.abs(p.x - other.x) > 8 || Math.abs(p.y - other.y) > 8) continue;
         const overlap = physics.vehicleContact(p, model, other, modelOf(other), meters);
         if (overlap) {
           collision ||= overlap;
@@ -383,4 +427,4 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
   }
 }
 
-module.exports = { createTransport, interactVehicle, riding, tickTransport, stockTransport, worldSite, worldLimit, exitFor, stopped };
+module.exports = { createTransport, interactVehicle, riding, tickTransport, loadTransport, worldSite, exitFor, stopped };

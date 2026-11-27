@@ -10,7 +10,7 @@ const { rayBuilding } = require('../dist/geography.js');
 const { district } = require('../world-geography.cjs');
 const { spawnAt } = require('../survival-world.cjs');
 const { coordinates, streamResidents, supplyCount, migrations, drySegment } = require('../survival-population.cjs');
-const { stockTransport, worldSite } = require('../survival-transport.cjs');
+const { loadTransport, worldSite } = require('../survival-transport.cjs');
 
 test('remote players share found vehicles and receive hordes on checked local routes', () => {
   const service = new Survival();
@@ -26,20 +26,25 @@ test('remote players share found vehicles and receive hordes on checked local ro
   room.seed = 1234;
   const players = [...room.members.values()];
   assert(Math.hypot(town.x - room.area.origin.x, town.y - room.area.origin.y) > 20000);
-  stockTransport(room, players, now);
-  stockTransport(room, players, now + 2401);
+  loadTransport(room, players, now);
   const remote = [...room.fleet.vehicles.values()].filter((v) => worldSite(room.area, v.siteId));
-  assert.equal(remote.length, 2);
-  assert(remote.every((v) => room.area.dry(v.x, v.y) && Math.hypot(v.x - town.x, v.y - town.y) < 520));
+  assert(remote.length >= 2);
+  assert(remote.every((v) => room.area.dry(v.x, v.y) && Math.max(Math.abs(v.x - town.x), Math.abs(v.y - town.y)) < 840));
   const car = remote[0];
   for (const player of players) Object.assign(player, { x: car.x, y: car.y });
   assert.equal(command('host', 'ride', { item: 'claim', vehicleId: car.id }).self.vehicle, car.id);
   const passenger = command('guest', 'ride', { item: 'board', seat: 1, vehicleId: car.id });
   assert.equal(passenger.self.vehicle, car.id);
   assert.equal(passenger.self.seat, 1);
-  stockTransport(room, [room.area.origin], now + 300000);
-  assert(room.fleet.vehicles.has(car.id), 'occupied vehicles survive distant cleanup');
-  assert(!room.fleet.vehicles.has(remote[1].id), 'unused distant vehicles return to the pool');
+  loadTransport(room, [room.area.origin], now + 300000);
+  assert(room.fleet.vehicles.has(car.id), 'occupied vehicles stay active');
+  const untouched = remote[1];
+  assert(!room.fleet.vehicles.has(untouched.id), 'distant parked vehicles leave simulation');
+  loadTransport(room, [town], now + 302500);
+  const restored = room.fleet.vehicles.get(untouched.id);
+  assert(restored);
+  assert.deepEqual([restored.siteId, restored.x, restored.y, restored.fuel],
+    [untouched.siteId, untouched.x, untouched.y, untouched.fuel]);
   room.nextHorde = now;
   room.nextWanderer = now;
   migrations(room, players, now);

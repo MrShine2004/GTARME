@@ -8,7 +8,8 @@ const { test } = require('node:test');
 const { createSave } = require('../survival-save.cjs');
 const { areaFor } = require('../survival-areas.cjs');
 const { seedPopulation, drySegment } = require('../survival-population.cjs');
-const { createTransport, stockTransport, worldSite } = require('../survival-transport.cjs');
+const { createTransport, loadTransport, worldSite } = require('../survival-transport.cjs');
+const { spawnAt } = require('../survival-world.cjs');
 const { district } = require('../world-geography.cjs');
 const Survival = require('../survival.cjs');
 const { randomBytes } = require('node:crypto');
@@ -185,7 +186,7 @@ test('a character requires its own proof and keeps its position, gear and needs 
   assert(!Object.hasOwn(back.self, 'profile'));
 });
 
-test('vehicles found outside the starter areas keep their identities on restart', async (t) => {
+test('a taken car stays where it was parked and its original site remains empty', async (t) => {
   const { filename } = temporarySave(t);
   const saves = createSave(filename, { report: assert.fail });
   const service = new Survival(undefined, { save: saves });
@@ -193,13 +194,81 @@ test('vehicles found outside the starter areas keep their identities on restart'
   const town = district.settlements.find(({ name }) => name === 'Оршанка');
   assert(service.sync('driver', { survivalCommand: { id: 'create', action: 'create', spawn: town } }, stamp, true));
   const room = service.membership.get('driver');
-  stockTransport(room, [...room.members.values()], stamp);
+  loadTransport(room, [...room.members.values()], stamp);
   const vehicle = [...room.fleet.vehicles.values()].find((v) => worldSite(room.area, v.siteId));
   assert(vehicle);
+  const original = { x: vehicle.x, y: vehicle.y };
+  const actor = room.members.get('driver');
+  Object.assign(actor, original);
+  assert.equal(service.sync('driver', { survivalCommand: { id: 'take', action: 'ride', item: 'claim', vehicleId: vehicle.id } },
+    stamp, true).self.vehicle, vehicle.id);
+  const destination = spawnAt(district.settlements.find(({ name }) => name === 'Медведево'));
+  Object.assign(vehicle, destination);
   vehicle.fuel = 24;
-  assert(await saves.flush(service.rooms, stamp));
+  vehicle.condition = 0;
+  service.leave('driver');
+  loadTransport(room, [original], stamp + 2500);
+  assert(!room.fleet.vehicles.has(vehicle.id));
+  assert(![...room.fleet.vehicles.values()].some(({ siteId }) => siteId === vehicle.siteId));
+  assert.deepEqual([...room.fleet.discovered.keys()], [vehicle.siteId], 'untouched cars do not enlarge the save');
+  assert(await saves.flush(service.rooms, stamp + 2500));
   const restarted = new Survival(undefined, { save: createSave(filename, { report: assert.fail }) });
-  const restored = restarted.rooms.get(room.code).fleet.vehicles.get(vehicle.id);
+  const saved = restarted.rooms.get(room.code);
+  loadTransport(saved, [original], stamp + 5000);
+  assert(![...saved.fleet.vehicles.values()].some(({ siteId }) => siteId === vehicle.siteId));
+  loadTransport(saved, [destination], stamp + 7500);
+  const restored = saved.fleet.vehicles.get(vehicle.id);
+  assert(restored);
   assert.deepEqual([restored.siteId, restored.model, restored.x, restored.y, restored.fuel, restored.driver],
     [vehicle.siteId, vehicle.model, vehicle.x, vehicle.y, 24, null]);
+  assert.equal(restored.condition, 0, 'the wreck stays repairable and does not reset');
+  assert.equal([...saved.fleet.vehicles.values()].filter(({ siteId }) => siteId === vehicle.siteId).length, 1);
+});
+
+test('a partly looted container shares only its remainder and stays empty after a restart', async (t) => {
+  const { filename } = temporarySave(t);
+  const openSave = () => createSave(filename, { report: assert.fail });
+  const stamp = Date.now();
+  const join = (service, id, code) => {
+    const view = service.sync(id, { survivalCommand: { id, action: code ? 'join' : 'create', code } }, stamp, true);
+    assert(view);
+    return service.membership.get(id);
+  };
+  const firstSave = openSave();
+  const first = new Survival(undefined, { save: firstSave });
+  const room = join(first, 'first');
+  const { x, y } = room.area.origin;
+  const building = room.area.nearDoors({ left: x - 180, right: x + 180, top: y - 180, bottom: y + 180 })
+    .find(({ stores }) => stores.some((slot) => slot.food === 2 && slot.water === 2 && !slot.kits));
+  assert(building);
+  const index = building.stores.findIndex((slot) => slot.food === 2 && slot.water === 2 && !slot.kits);
+  const slot = building.stores[index];
+  const position = { x: slot.x, y: slot.y + (slot.y > building.height / 2 ? -1.05 : 1.05), inside: building.id };
+  const key = building.id + ':' + index;
+  const actor = room.members.get('first');
+  Object.assign(actor, position, { ammo: 465 });
+  assert.match(first.interact(room, actor, { action: 'use' }, stamp), /Припасы/);
+  assert.equal(actor.food, 2);
+  assert.equal(room.stock.get(key).food, 1);
+  assert.equal(room.stock.get(key).water, 2);
+  assert(await firstSave.flush(first.rooms, stamp));
+
+  const secondSave = openSave();
+  const second = new Survival(undefined, { save: secondSave });
+  const shared = join(second, 'second', room.code);
+  const guest = shared.members.get('second');
+  Object.assign(guest, position);
+  assert.match(second.interact(shared, guest, { action: 'use' }, stamp), /Припасы/);
+  assert.equal(guest.food, 2);
+  assert.equal(guest.water, 3);
+  assert(shared.searched.has(key));
+  assert(await secondSave.flush(second.rooms, stamp));
+
+  const third = new Survival(undefined, { save: openSave() });
+  const depleted = join(third, 'third', room.code);
+  const late = depleted.members.get('third');
+  Object.assign(late, position);
+  assert.equal(third.interact(depleted, late, { action: 'use' }, stamp), 'Контейнер уже пуст.');
+  assert.equal(late.food, 1);
+  assert.equal(late.water, 1);
 });

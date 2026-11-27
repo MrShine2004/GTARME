@@ -35,10 +35,10 @@ class Fleet {
     return p && [p.x, p.y, p.angle].every(Number.isFinite) && p.x >= 0 && p.y >= 0 && p.x <= this.width && p.y <= this.height;
   }
 
-  spawn(site, now) {
+  spawn(site, now, id = randomUUID()) {
     const index = this.sites.indexOf(site);
     const vehicle = {
-      id: randomUUID(), siteId: site.id, siteName: site.name, type: site.type, ...pose(site), altitude: 0,
+      id, siteId: site.id, siteName: site.name, type: site.type, ...pose(site), altitude: 0,
       driver: null, passengers: {}, locked: false, speed: 0, parkedAt: now, drivenAt: 0,
     };
     if (site.type === 'car') Object.assign(vehicle, { model: carModels[index % carModels.length], color: colors[index % colors.length] });

@@ -424,13 +424,15 @@ class Survival {
             stock[type] -= count;
             taken += count;
           }
-          if (!taken) return 'В инвентаре нет места.';
-          if (Object.values(stock).some(Boolean)) room.stock.set(key, stock);
-          else {
+          const remaining = Object.values(stock).some(Boolean);
+          if (!remaining) {
             room.stock.delete(key);
             room.searched.set(key, true);
+          } else if (taken) {
+            room.stock.set(key, stock);
           }
-          return 'Припасы добавлены в инвентарь.';
+          return taken ? 'Припасы добавлены в инвентарь.' :
+            remaining ? 'В инвентаре нет места.' : 'Контейнер уже пуст.';
         }
       }
       return ally ? 'Для подъёма напарника нужна аптечка.' : 'Подойдите к контейнеру или напарнику.';
@@ -604,12 +606,12 @@ class Survival {
           if (member.moving) noises.push({ x: member.x, y: member.y, inside: member.inside, range: footstep(member) });
         }
       }
+      transport.loadTransport(room, living.map((member) => coordinates(area, member)), now);
       transport.tickTransport(room, null, now, dt, (vehicle) => this.conditionsAt(vehicle.x, vehicle.y, now)?.weather);
       for (const vehicle of room.fleet.vehicles.values()) {
         if (vehicle.speed > 0.9) noises.push({ x: vehicle.x, y: vehicle.y, inside: null, range: Math.min(32, 8 + vehicle.speed * 2) });
       }
       const positions = living.map((member) => coordinates(area, member));
-      transport.stockTransport(room, positions, now);
       streamResidents(room, positions);
       room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
         (now >= z.expires || z.route && z.waypoint >= z.route.length) &&

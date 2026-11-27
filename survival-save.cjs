@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { difficulty, locations } = require('./dist/survival-scenarios.js');
 const items = require('./dist/survival-items.js');
 const { models } = require('./dist/car-models.js');
-const { stopped, riding, exitFor, worldSite, worldLimit } = require('./survival-transport.cjs');
+const { stopped, riding, exitFor, worldSite } = require('./survival-transport.cjs');
 const { drySegment } = require('./survival-population.cjs');
 
 const maxRooms = 24;
@@ -142,6 +142,8 @@ function readCharacter(area, data, now) {
 }
 
 function writeRoom(room, now) {
+  const { fleet } = room;
+  const starters = [...fleet.vehicles.values()].filter((vehicle) => fleet.siteById.has(vehicle.siteId));
   return {
     code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
@@ -152,9 +154,11 @@ function writeRoom(room, now) {
     ground: room.ground.slice(0, 80).map(({ x, y, inside, item, count, gear }) => ({
       x, y, inside, item, count, gear: gear && { rounds: gear.rounds, condition: gear.condition },
     })),
-    stock: [...room.stock], searched: [...room.searched.keys()], closed: [...room.closed], boards: [...room.boards],
+    stock: [...room.stock].map(([key, stock]) =>
+      [key, Object.fromEntries(Object.entries(stock).filter(([, count]) => count > 0))]),
+    searched: [...room.searched.keys()], closed: [...room.closed], boards: [...room.boards],
     openWindows: [...(room.openWindows || [])],
-    vehicles: [...room.fleet.vehicles.values()].slice(0, worldLimit).map(writeVehicle),
+    vehicles: [...starters, ...fleet.discovered.values()].map(writeVehicle),
     characters: writeCharacters(room),
   };
 }
@@ -174,9 +178,9 @@ function readRoom(room, data, now) {
     const [id] = split(key);
     return typeof id === 'string' && Boolean(area.byBuilding.get(id.replace(/:window$/, ''))?.windows.some(({ id }) => id === key));
   };
-  room.searched = new Map(limit(data.searched, 65536).filter(container).map((key) => [key, true]));
+  room.searched = new Map(data.searched.filter(container).map((key) => [key, true]));
   room.stock = new Map();
-  for (const entry of limit(data.stock, 65536)) {
+  for (const entry of data.stock) {
     if (!Array.isArray(entry) || !container(entry[0]) || room.searched.has(entry[0]) ||
         !entry[1] || typeof entry[1] !== 'object') continue;
     const stock = Object.fromEntries(Object.keys(items).map((key) => [key, integer(entry[1][key], 10000) ? entry[1][key] : 0]));
@@ -194,20 +198,22 @@ function readRoom(room, data, now) {
   }
   if (data.phase === 'lost') room.phase = 'lost';
   room.ground = limit(data.ground, 80).map((entry) => readGround(area, entry)).filter(Boolean);
-  const zombies = new Map(), sites = new Set(), vehicles = new Map();
+  const zombies = new Map(), sites = new Set(), vehicleIds = new Set();
+  const { fleet } = room;
+  fleet.vehicles.clear();
   for (const entry of limit(data.zombies, maxZombies)) {
     const z = readZombie(area, entry, now);
     if (z && !zombies.has(z.id)) zombies.set(z.id, z);
   }
-  for (const entry of limit(data.vehicles, worldLimit)) {
+  for (const entry of data.vehicles) {
     const v = readVehicle(room, entry, now);
-    if (v && !vehicles.has(v.id) && !sites.has(v.siteId)) {
-      vehicles.set(v.id, v);
-      sites.add(v.siteId);
-    }
+    if (!v || vehicleIds.has(v.id) || sites.has(v.siteId)) continue;
+    vehicleIds.add(v.id);
+    sites.add(v.siteId);
+    if (fleet.siteById.has(v.siteId)) fleet.vehicles.set(v.id, v);
+    else fleet.discovered.set(v.siteId, v);
   }
   room.zombies = [...zombies.values()];
-  room.fleet.vehicles = vehicles;
   room.initialResidents = Math.max(data.initialResidents, room.zombies.filter((z) => z.resident).length);
   room.serial = Math.max(integer(data.serial, 1e9) ? data.serial : 0, ...zombies.keys());
   room.migrationIndex = integer(data.migrationIndex, 1e9) ? data.migrationIndex : 0;
