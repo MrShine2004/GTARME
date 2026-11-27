@@ -182,6 +182,7 @@ const server = http.createServer((request, response) => {
   
   const pathname = request.url.split('?')[0];
   
+  // МГНОВЕННЫЙ ОТВЕТ ДЛЯ LAYERO
   if (pathname === '/' && !isReady) {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end('<h1>Server is starting, please wait...</h1>');
     return;
@@ -412,5 +413,7 @@ server.listen(port, host, () => {
   const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort}` : `http://${host}:${boundPort}/`;
   console.log(base);
   
-  setTimeout(initGame, 100);
+  // ХАК: Ждем 5 секунд, чтобы Layero успел получить ответ 200 OK на свой GET /.
+  // Только потом запускаем тяжелую инициализацию, которая заморозит сервер на 10-15 секунд.
+  setTimeout(initGame, 5000); 
 });
