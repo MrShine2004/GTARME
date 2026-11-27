@@ -125,6 +125,42 @@
     ctx.restore();
   }
 
+  function paintStore(ctx, item, empty) {
+    const cooler = item.label.includes('Холодильник');
+    const shelves = /Полк|Стеллаж/.test(item.label);
+    ctx.fillStyle = cooler ? '#bac8c6' : shelves ? '#8e785a' : empty ? '#806e58' : '#ac8247';
+    ctx.fillRect(item.x - 0.8, item.y - 0.53, 1.6, 1.06);
+    ctx.strokeStyle = '#494136';
+    ctx.lineWidth = 0.1;
+    ctx.strokeRect(item.x - 0.8, item.y - 0.53, 1.6, 1.06);
+    ctx.fillStyle = '#3a3d38';
+    if (cooler || shelves) {
+      ctx.fillRect(item.x - 0.73, item.y - 0.02, 1.46, 0.06);
+      if (cooler) ctx.fillRect(item.x + 0.4, item.y + 0.12, 0.10, 0.3);
+    } else if (/Шкаф|Шкафчик/.test(item.label)) {
+      ctx.fillRect(item.x - 0.03, item.y - 0.46, 0.06, 0.92);
+      ctx.fillRect(item.x - 0.21, item.y - 0.13, 0.10, 0.26);
+      ctx.fillRect(item.x + 0.11, item.y - 0.13, 0.10, 0.26);
+    }
+  }
+
+  function paintStoreSurface(ctx, world, building, item, index, label = false) {
+    const empty = world.searched.includes(building.id + ':' + index);
+    ctx.save();
+    useRoomTransform(ctx, building);
+    if (label) {
+      const text = item.label + (empty ? ' · пусто' : ' · E');
+      ctx.font = '650 1.05px system-ui';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 0.18;
+      ctx.strokeStyle = '#272019';
+      ctx.strokeText(text, item.x, item.y - 0.67);
+      ctx.fillStyle = '#f2e8d0';
+      ctx.fillText(text, item.x, item.y - 0.67);
+    } else paintStore(ctx, item, empty);
+    ctx.restore();
+  }
+
   function interior(ctx, world, building) {
     ctx.save();
     ctx.beginPath();
@@ -145,21 +181,9 @@
     ctx.fillStyle = '#4c5146';
     for (let x = 0.18; x < building.width; x += 0.54) ctx.fillRect(x, 0, 0.028, building.height);
     const barricade = world.fortifications[building.id] || 0;
-    ctx.font = '650 1.05px system-ui';
-    ctx.textAlign = 'center';
     for (const [index, item] of building.stores.entries()) {
       const empty = world.searched.includes(building.id + ':' + index);
-      const cooler = item.label.includes('Холодильник');
-      const shelves = /Полк|Стеллаж/.test(item.label);
-      ctx.fillStyle = cooler ? '#bac8c6' : shelves ? '#8e785a' : empty ? '#574d42' : '#ac8247';
-      ctx.fillRect(item.x - 0.8, item.y - 0.53, 1.6, 1.06);
-      if (cooler || shelves) {
-        ctx.fillStyle = '#3a3d38';
-        ctx.fillRect(item.x - 0.73, item.y - 0.02, 1.46, 0.06);
-        if (cooler) ctx.fillRect(item.x + 0.4, item.y + 0.12, 0.10, 0.3);
-      }
-      ctx.fillStyle = '#f2e8d0';
-      ctx.fillText(item.label + (empty ? ' · пусто' : ' · E'), item.x, item.y - 0.67);
+      paintStore(ctx, item, empty);
     }
     shadeInterior(ctx, world, building);
     ctx.fillStyle = barricade || world.closed.includes(building.id) ? '#e1bc7c' : '#8ed1ae';
@@ -171,5 +195,5 @@
     ctx.restore();
   }
 
-  window.SurvivalView = { exterior, paintModifications };
+  window.SurvivalView = { exterior, paintModifications, paintStoreSurface };
 })();

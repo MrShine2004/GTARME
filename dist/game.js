@@ -569,12 +569,14 @@
     ctx.restore();
   }
 
-  function paintParkedCar(ctx, prop) {
+  function paintParkedCar(ctx, prop, shadow = true) {
     ctx.save();
     ctx.translate(prop.x, prop.y);
     ctx.rotate(prop.angle);
-    ctx.fillStyle = '#262d2caa';
-    ctx.fillRect(-2.1, -0.65, 4.5, 2.05);
+    if (shadow) {
+      ctx.fillStyle = '#262d2caa';
+      ctx.fillRect(-2.1, -0.65, 4.5, 2.05);
+    }
     ctx.fillStyle = prop.color;
     ctx.fillRect(-2.12, -0.89, 4.24, 1.78);
     ctx.fillStyle = '#354748';
@@ -2041,24 +2043,26 @@
     if (focus.altitude > 3) return;
     const self = survivalWorld?.self;
     const range = self?.sight ?? 155;
+    const beamRange = self?.beamSight ?? range;
+    const extent = Math.max(range, beamRange);
     const angle = self?.vehicle ? focus.angle : self ? pedestrian.angle : 0;
     const cone = self ? Math.acos(self.optics ? 0.78 : -0.28) : Math.PI;
-    const revision = `${geometryRevision}|${self?.inside || ''}|${survivalWorld?.closed?.join(',') || ''}|${survivalWorld?.openWindows?.join(',') || ''}`;
-    worldSight.paint(view, bounds, { x: focus.x, y: focus.y, angle, range, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
+    const revision = `${geometryRevision}|${playerMode}|${self?.inside || ''}|${survivalWorld?.revealed?.join(',') || ''}|${survivalWorld?.closed?.join(',') || ''}|${survivalWorld?.openWindows?.join(',') || ''}`;
+    worldSight.paint(view, bounds, { x: focus.x, y: focus.y, angle, range, beamRange, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
       const { rectangle, walls } = window.WorldSight;
       const ownRoom = self?.inside && survivalWorld.buildings.find(({ id }) => id === self.inside);
       const ringsWithOpenings = ownRoom ? [ownRoom] : (survivalWorld?.buildings || [])
         .filter((room) => survivalWorld.revealed.includes(room.id));
       const candidates = new Set();
       const stationary = new Set();
-      useTiles(focus.x - range, focus.y - range, focus.x + range, focus.y + range, (tile) => {
+      useTiles(focus.x - extent, focus.y - extent, focus.x + extent, focus.y + extent, (tile) => {
         for (const shape of tile.buildings) {
           const { left, right, top, bottom } = shape.bounds;
-          if (left <= focus.x + range && right >= focus.x - range && top <= focus.y + range && bottom >= focus.y - range) candidates.add(shape);
+          if (left <= focus.x + extent && right >= focus.x - extent && top <= focus.y + extent && bottom >= focus.y - extent) candidates.add(shape);
         }
         if (playerMode === 'foot') {
           for (const prop of tile.props) {
-            if (distance(prop.x, prop.y, focus.x, focus.y) < range) stationary.add(prop);
+            if (distance(prop.x, prop.y, focus.x, focus.y) < extent) stationary.add(prop);
           }
         }
       }, false);
@@ -2072,16 +2076,25 @@
         edges.push(...walls(rings, openingRoom ? roomOpenings(openingRoom) : []));
       }
       for (const prop of stationary) {
-        edges.push(...walls([rectangle(prop.x, prop.y, 2.08, 0.86, prop.angle)]));
+        edges.push(...walls([rectangle(prop.x, prop.y, 2.08, 0.86, prop.angle)], [], {
+          paint: (ctx) => paintParkedCar(ctx, prop, false),
+        }));
       }
-      if (ownRoom) {
-        const { width, height } = ownRoom;
+      for (const room of ringsWithOpenings) {
         const transform = (ring) => ring.map(([x, y]) => {
-          const point = toWorld(ownRoom, x, y);
+          const point = toWorld(room, x, y);
           return [point.x, point.y];
         });
-        edges.push(...walls([transform([[0, 0], [width, 0], [width, height], [0, height]])], roomOpenings(ownRoom)));
-        for (const item of ownRoom.stores) edges.push(...walls([transform(rectangle(item.x, item.y, 0.85, 0.57))]));
+        if (room === ownRoom) {
+          const { width, height } = room;
+          edges.push(...walls([transform([[0, 0], [width, 0], [width, height], [0, height]])], roomOpenings(room)));
+        }
+        for (const [index, item] of room.stores.entries()) {
+          edges.push(...walls([transform(rectangle(item.x, item.y, 0.85, 0.57))], [], {
+            paint: (ctx) => window.SurvivalView.paintStoreSurface(ctx, survivalWorld, room, item, index),
+            label: (ctx) => window.SurvivalView.paintStoreSurface(ctx, survivalWorld, room, item, index, true),
+          }));
+        }
       }
       return edges;
     });

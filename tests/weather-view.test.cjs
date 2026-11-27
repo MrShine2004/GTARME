@@ -68,6 +68,35 @@ test('visibility rays stop at walls and pass through a deliberately opened apert
   assert.deepEqual(obscured[0], [8, 0]);
 });
 
+test('the nearest cabinet is painted after the shadow, without repainting an obstacle behind it', () => {
+  const painted = [];
+  const noop = () => {};
+  const ctx = { save: noop, restore: noop, beginPath: noop, rect: noop, moveTo: noop, lineTo: noop,
+    closePath: noop, arc: noop, clip() { painted.push('clip'); }, fill() { painted.push('shadow'); } };
+  const cabinet = { paint() { painted.push('cabinet'); }, label() { painted.push('label'); } };
+  const hidden = { paint() { assert.fail('the cabinet blocks the rear object'); } };
+  const edges = [
+    ...sight.walls([sight.rectangle(3, 0, 0.5, 2)], [], cabinet),
+    ...sight.walls([sight.rectangle(7, 0, 0.5, 0.6)], [], hidden),
+  ];
+  const observer = { x: 0, y: 0, angle: 0, range: 10 };
+  assert.deepEqual(sight.trace(observer, edges)[0], [2.5, 0]);
+  const mask = sight.create();
+  const bounds = { left: -10, top: -10, right: 10, bottom: 10 };
+  mask.paint(ctx, bounds, observer, 0, 1, () => edges);
+  assert.deepEqual(painted, ['shadow', 'clip', 'cabinet', 'label']);
+  mask.paint(ctx, bounds, observer, 300, 1, () => assert.fail('an unchanged scene should reuse the mask'));
+});
+
+test('a forward beam extends the visible radius without lighting the sides or penetrating walls', () => {
+  const eye = { x: 0, y: 0, angle: 0, range: 4, beamRange: 9 };
+  const boundary = sight.trace(eye, []);
+  assert.deepEqual(boundary[0], [9, 0]);
+  assert(boundary.some(([x, y]) => Math.abs(x) < 1e-8 && Math.abs(y - 4) < 1e-8));
+  const wall = sight.walls([sight.rectangle(6, 0, 0.5, 3)]);
+  assert.deepEqual(sight.trace(eye, wall)[0], [5.5, 0]);
+});
+
 test('two distant players get independent weather on the same server', async () => {
   let now = 150000;
   const conditions = worldWeather.create({
