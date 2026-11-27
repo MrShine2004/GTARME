@@ -8,7 +8,8 @@ const { test } = require('node:test');
 const { createSave } = require('../survival-save.cjs');
 const { areaFor } = require('../survival-areas.cjs');
 const { seedPopulation, drySegment } = require('../survival-population.cjs');
-const { createTransport } = require('../survival-transport.cjs');
+const { createTransport, stockTransport, worldSite } = require('../survival-transport.cjs');
+const { district } = require('../world-geography.cjs');
 const Survival = require('../survival.cjs');
 const { randomBytes } = require('node:crypto');
 
@@ -182,4 +183,23 @@ test('a character requires its own proof and keeps its position, gear and needs 
   assert.deepEqual([back.self.x, back.self.y, back.self.angle, back.self.health, back.self.coat],
     [returned.self.x, returned.self.y, returned.self.angle, returned.self.health, returned.self.coat]);
   assert(!Object.hasOwn(back.self, 'profile'));
+});
+
+test('vehicles found outside the starter areas keep their identities on restart', async (t) => {
+  const { filename } = temporarySave(t);
+  const saves = createSave(filename, { report: assert.fail });
+  const service = new Survival(undefined, { save: saves });
+  const stamp = Date.now();
+  const town = district.settlements.find(({ name }) => name === 'Оршанка');
+  assert(service.sync('driver', { survivalCommand: { id: 'create', action: 'create', spawn: town } }, stamp, true));
+  const room = service.membership.get('driver');
+  stockTransport(room, [...room.members.values()], stamp);
+  const vehicle = [...room.fleet.vehicles.values()].find((v) => worldSite(room.area, v.siteId));
+  assert(vehicle);
+  vehicle.fuel = 24;
+  assert(await saves.flush(service.rooms, stamp));
+  const restarted = new Survival(undefined, { save: createSave(filename, { report: assert.fail }) });
+  const restored = restarted.rooms.get(room.code).fleet.vehicles.get(vehicle.id);
+  assert.deepEqual([restored.siteId, restored.model, restored.x, restored.y, restored.fuel, restored.driver],
+    [vehicle.siteId, vehicle.model, vehicle.x, vehicle.y, 24, null]);
 });

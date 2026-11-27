@@ -9,7 +9,47 @@ const { areaFor } = require('../survival-areas.cjs');
 const { rayBuilding } = require('../dist/geography.js');
 const { district } = require('../world-geography.cjs');
 const { spawnAt } = require('../survival-world.cjs');
-const { coordinates, streamResidents, supplyCount } = require('../survival-population.cjs');
+const { coordinates, streamResidents, supplyCount, migrations, drySegment } = require('../survival-population.cjs');
+const { stockTransport, worldSite } = require('../survival-transport.cjs');
+
+test('remote players share found vehicles and receive hordes on checked local routes', () => {
+  const service = new Survival();
+  const town = district.settlements.find(({ name }) => name === 'Оршанка');
+  const now = 10000;
+  const command = (id, action, options = {}) => service.sync(id, {
+    survivalCommand: { id: action + id, action, ...options },
+  }, now, true);
+  const first = command('host', 'create', { spawn: town });
+  assert(first);
+  command('guest', 'join', { spawn: town, code: first.code });
+  const room = service.membership.get('host');
+  room.seed = 1234;
+  const players = [...room.members.values()];
+  assert(Math.hypot(town.x - room.area.origin.x, town.y - room.area.origin.y) > 20000);
+  stockTransport(room, players, now);
+  stockTransport(room, players, now + 2401);
+  const remote = [...room.fleet.vehicles.values()].filter((v) => worldSite(room.area, v.siteId));
+  assert.equal(remote.length, 2);
+  assert(remote.every((v) => room.area.dry(v.x, v.y) && Math.hypot(v.x - town.x, v.y - town.y) < 520));
+  const car = remote[0];
+  for (const player of players) Object.assign(player, { x: car.x, y: car.y });
+  assert.equal(command('host', 'ride', { item: 'claim', vehicleId: car.id }).self.vehicle, car.id);
+  const passenger = command('guest', 'ride', { item: 'board', seat: 1, vehicleId: car.id });
+  assert.equal(passenger.self.vehicle, car.id);
+  assert.equal(passenger.self.seat, 1);
+  stockTransport(room, [room.area.origin], now + 300000);
+  assert(room.fleet.vehicles.has(car.id), 'occupied vehicles survive distant cleanup');
+  assert(!room.fleet.vehicles.has(remote[1].id), 'unused distant vehicles return to the pool');
+  room.nextHorde = now;
+  room.nextWanderer = now;
+  migrations(room, players, now);
+  const horde = room.zombies.filter((z) => z.migration === 'horde');
+  assert(horde.length >= 2);
+  assert(room.zombies.some((z) => z.migration === 'wanderer' && !z.route));
+  assert(horde.every((z) => Math.hypot(z.x - car.x, z.y - car.y) > 88 &&
+    Math.hypot(z.x - car.x, z.y - car.y) < 450 &&
+    z.route.every((point, i) => !i || drySegment(room.area, z.route[i - 1], point))));
+});
 
 test('map spawn supports public and private sessions and cannot move a connected character', () => {
   const service = new Survival();

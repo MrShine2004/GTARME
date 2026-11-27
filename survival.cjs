@@ -77,7 +77,10 @@ function visible(area, actor, target) {
 
 function sees(room, a, b) {
   const { area } = room;
-  if (a.inside === b.inside) return distance(a, b) <= (a.inside ? 18 : 62 * room.visibility) && visible(area, a, b);
+  if (a.inside === b.inside) {
+    const light = b.visibility ?? a.visibility ?? room.visibility;
+    return distance(a, b) <= (a.inside ? 18 : 62 * light) && visible(area, a, b);
+  }
   if (a.inside && b.inside) return false;
   const building = area.byBuilding.get(a.inside || b.inside);
   return canSeeAcross(building, a, b, { doorOpen: !room.closed.has(building.id), openWindows: room.openWindows },
@@ -577,23 +580,21 @@ class Survival {
       if (room.phase === 'lost') continue;
       const living = [...room.members.values()].filter((member) => member.health > 0);
       if (!living.length) { room.phase = 'lost'; continue; }
-      const focus = coordinates(area, living[0]);
-      const conditions = this.conditionsAt(focus.x, focus.y, now)?.weather;
-      const { lat, lon } = area.latLon(focus.x, focus.y);
-      const sun = daylight(now, lat, lon);
-      room.visibility = Math.max(0.30, (1 - 0.43 * sun.night - (conditions?.cloudVisual || 0) * 0.10) *
-        (1 - 0.65 * (conditions?.fogVisual || 0) - 0.21 * (conditions?.snowVisual || 0)));
       for (const [id, noise] of room.noises) if (noise.until <= now) room.noises.delete(id);
       const noises = [...room.noises.values()].sort((a, b) => b.range - a.range);
       for (const member of living) {
+        const at = coordinates(area, member);
+        const localWeather = this.conditionsAt(at.x, at.y, now)?.weather;
+        const { lat, lon } = area.latLon(at.x, at.y);
+        const sun = daylight(now, lat, lon);
+        member.visibility = Math.max(0.30, (1 - 0.43 * sun.night - (localWeather?.cloudVisual || 0) * 0.10) *
+          (1 - 0.65 * (localWeather?.fogVisual || 0) - 0.21 * (localWeather?.snowVisual || 0)));
         if (now - member.last > 550) {
           member.moving = false;
           continue;
         }
         finishReload(member, now);
         const { x, y } = member.move;
-        const at = coordinates(area, member);
-        const localWeather = member === living[0] ? conditions : this.conditionsAt(at.x, at.y, now)?.weather;
         const step = dt * sustain(member, dt, localWeather) / Math.max(1, Math.hypot(x, y));
         if (!member.vehicle && member.moving) {
           const { x: beforeX, y: beforeY } = coordinates(area, member);
@@ -603,11 +604,12 @@ class Survival {
           if (member.moving) noises.push({ x: member.x, y: member.y, inside: member.inside, range: footstep(member) });
         }
       }
-      transport.tickTransport(room, conditions, now, dt);
+      transport.tickTransport(room, null, now, dt, (vehicle) => this.conditionsAt(vehicle.x, vehicle.y, now)?.weather);
       for (const vehicle of room.fleet.vehicles.values()) {
         if (vehicle.speed > 0.9) noises.push({ x: vehicle.x, y: vehicle.y, inside: null, range: Math.min(32, 8 + vehicle.speed * 2) });
       }
       const positions = living.map((member) => coordinates(area, member));
+      transport.stockTransport(room, positions, now);
       streamResidents(room, positions);
       room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
         (now >= z.expires || z.route && z.waypoint >= z.route.length) &&

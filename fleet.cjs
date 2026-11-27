@@ -44,6 +44,7 @@ class Fleet {
     if (site.type === 'car') Object.assign(vehicle, { model: carModels[index % carModels.length], color: colors[index % colors.length] });
     if (watercraft(site)) Object.assign(vehicle, { shoreX: site.shoreX, shoreY: site.shoreY });
     this.vehicles.set(vehicle.id, vehicle);
+    return vehicle;
   }
 
   retire(vehicle, now) {

@@ -96,6 +96,41 @@ function seedPopulation(room, { indoor = true } = {}) {
   room.initialResidents = room.zombies.length;
 }
 
+function routesAround(area, focus, away, seed) {
+  const roads = [], crossCountry = [];
+  const nearby = area.nearRoads(focus, 420).filter(({ length, bridge }) => !bridge && length >= 90 ** 2);
+  for (const road of nearby.slice().sort((a, b) => hash(String(a.id), seed) - hash(String(b.id), seed)).slice(0, 22)) {
+    const dx = focus.x - road.x, dy = focus.y - road.y;
+    const center = Math.max(0, Math.min(1, (dx * road.dx + dy * road.dy) / road.length));
+    const span = 180 / Math.sqrt(road.length);
+    const left = Math.max(0, center - span), right = Math.min(1, center + span);
+    for (const [from, to] of [[left, right], [right, left]]) {
+      const count = Math.ceil(Math.min(360, Math.abs(to - from) * Math.sqrt(road.length)) / 6);
+      const route = [];
+      for (let i = 0; i <= count; i++) {
+        const t = from + (to - from) * i / Math.max(1, count);
+        const point = { x: road.x + t * road.dx, y: road.y + t * road.dy };
+        if (!route.length && (!away(point) || distance(point, focus) > 445 || !area.dry(point.x, point.y))) continue;
+        if (route.length && !drySegment(area, route.at(-1), point)) break;
+        route.push(point);
+      }
+      if (route.length < 16) continue;
+      roads.push(route);
+      const alternate = detour(area, route);
+      if (alternate) crossCountry.push(alternate);
+      if (roads.length >= 6) return { roads, crossCountry };
+    }
+  }
+  // In fields or forests a clear corridor need not follow a road.
+  for (let i = 0; i < 12 && crossCountry.length < 3; i++) {
+    const angle = i * Math.PI / 6 + (seed % 628) * 0.01;
+    const nx = Math.cos(angle), ny = Math.sin(angle);
+    const route = [245, 206, 166, 126, 85].map((radius) => ({ x: focus.x + nx * radius, y: focus.y + ny * radius }));
+    if (away(route[0]) && route.every((point, index) => !index || drySegment(area, route[index - 1], point))) crossCountry.push(route);
+  }
+  return { roads, crossCountry };
+}
+
 function migrations(room, living, now) {
   const { area, level } = room;
   const positions = living.map((member) => coordinates(area, member));
@@ -103,16 +138,22 @@ function migrations(room, living, now) {
     const time = kind === 'horde' ? 'nextHorde' : 'nextWanderer';
     if (now < room[time]) continue;
     room[time] = now + 16000;
-    if (room.zombies.some((z) => z.migration === kind)) continue;
+    const active = room.zombies.filter((z) => z.migration === kind);
+    if (active.length >= (kind === 'horde' ? 9 : 2)) continue;
     const away = (at) => positions.every((point) => distance(point, at) > 88);
-    const { roads, crossCountry } = kind === 'horde' ? hordeRoutes(area) : { roads: area.corridors, crossCountry: [] };
+    const focal = positions.filter((point) => !active.some((actor) => distance(actor, point) < 450));
+    if (!focal.length) continue;
+    const focus = focal[(room.migrationIndex || 0) % focal.length];
+    const local = area.nearRoads && (distance(focus, area.origin) > 475 || active.length) ?
+      routesAround(area, focus, away, room.seed + room.serial) : hordeRoutes(area);
+    const { roads, crossCountry } = local;
     const offRoad = crossCountry.filter((route) => away(route[0]));
-    const eligible = offRoad.length && (room.migrationIndex || 0) % 3 !== 2 ? offRoad :
-      roads.filter((route) => away(route[0]));
+    const driveways = roads.filter((route) => away(route[0]));
+    const eligible = offRoad.length && ((room.migrationIndex || 0) % 3 !== 2 || !driveways.length) ? offRoad : driveways;
     if (!eligible.length) continue;
     const route = eligible[(room.seed + room.serial) % eligible.length];
     const intensity = difficulty[level].alert;
-    const count = kind === 'horde' ? Math.round(5 * intensity) : 1;
+    const count = kind === 'horde' ? Math.min(9 - active.length, Math.round(5 * intensity)) : 1;
     for (let i = 0; i < count; i++) {
       const index = Math.floor(i / 3);
       const start = route[index];

@@ -21,7 +21,7 @@ function footstep(member) {
 function noticesSight(room, z, prey, from, at, sees) {
   const gap = distance(from, at);
   const optics = gaits[prey.gait] || gaits.walk;
-  const range = (z.inside ? 15 : 29 * room.visibility) * optics.silhouette * (prey.moving === false ? 0.86 : 1);
+  const range = (z.inside ? 15 : 29 * (prey.visibility ?? room.visibility)) * optics.silhouette * (prey.moving === false ? 0.86 : 1);
   if (gap > range || prey.health <= 0) return false;
   // Immediately adjacent movement can be noticed on either side. Beyond that the
   // usable distance shrinks steadily toward the edge of the visual field.

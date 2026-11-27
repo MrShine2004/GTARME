@@ -29,13 +29,16 @@ const profiles = {
 
 function roads() {
   const cells = new Map();
+  const segments = [];
   for (const road of district.roads) {
     const width = Math.max(1, road.width || 4) / 2;
     for (let i = 1; i < road.points.length; i++) {
       const [x, y] = road.points[i - 1], [tx, ty] = road.points[i];
       const dx = tx - x, dy = ty - y, length = dx * dx + dy * dy;
       if (!length) continue;
-      const segment = { x, y, dx, dy, length, width, bridge: road.bridge, material: pavement(road) };
+      const segment = { id: segments.length, x, y, dx, dy, length, width, bridge: road.bridge,
+        material: pavement(road), kind: road.kind, name: road.name };
+      segments.push(segment);
       for (let col = Math.floor((Math.min(x, tx) - width) / 128); col <= Math.floor((Math.max(x, tx) + width) / 128); col++) {
         for (let row = Math.floor((Math.min(y, ty) - width) / 128); row <= Math.floor((Math.max(y, ty) + width) / 128); row++) {
           const key = `${col}:${row}`;
@@ -45,7 +48,7 @@ function roads() {
       }
     }
   }
-  return (x, y, bridgeOnly = false) => {
+  function at(x, y, bridgeOnly = false) {
     let nearest = Infinity, material;
     for (const road of cells.get(`${Math.floor(x / 128)}:${Math.floor(y / 128)}`) || []) {
       if (bridgeOnly && !road.bridge) continue;
@@ -58,7 +61,18 @@ function roads() {
       }
     }
     return material;
+  }
+  at.nearby = ({ x, y }, radius) => {
+    const result = new Set();
+    for (let col = Math.floor((x - radius) / 128); col <= Math.floor((x + radius) / 128); col++) {
+      for (let row = Math.floor((y - radius) / 128); row <= Math.floor((y + radius) / 128); row++) {
+        for (const road of cells.get(`${col}:${row}`) || []) result.add(road);
+      }
+    }
+    return [...result];
   };
+  at.byId = (id) => segments[id];
+  return at;
 }
 
 let roadAt;
@@ -197,7 +211,8 @@ function onWorld(start) {
   const nearDoors = (view) => [...buildingsIn(view)].map(worldRoom).filter(Boolean);
   return { ...start, layout: 'shared-map-1', box, buildingAt, dry,
     latLon: grid.toGeo, nearbyShapes: (view) => [...buildingsIn(view)], wall: shotBlocked, nearDoors, interior: worldRoom,
-    byBuilding: { get, has: (id) => Boolean(get(id)) }, roadSurface: (x, y) => roadAt(x, y) || 'grass' };
+    byBuilding: { get, has: (id) => Boolean(get(id)) }, roadSurface: (x, y) => roadAt(x, y) || 'grass',
+    nearRoads: roadAt.nearby, roadById: roadAt.byId };
 }
 
 module.exports = { onWorld, spawnAt };

@@ -19,6 +19,14 @@ const localCars = {
   yelasy: ['niva', 'vaz2107', 'vaz2109', 'granta', 'logan', 'duster'],
 };
 const utilityCars = new Set(['niva', 'duster']);
+const worldCars = ['vaz2107', 'vaz2109', 'niva', 'granta', 'vesta', 'duster', 'logan', 'focus', 'rio', 'solaris', 'octavia'];
+const worldLimit = 48;
+const parkingCells = new Map();
+for (const [index, point] of parking.entries()) {
+  const key = `${Math.floor(point.x / 512)}:${Math.floor(point.y / 512)}`;
+  if (!parkingCells.has(key)) parkingCells.set(key, []);
+  parkingCells.get(key).push(index);
+}
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const modelOf = (vehicle) => vehicle.type === 'van' ? van : models[vehicle.model];
 const stopped = () => ({ speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0 });
@@ -140,6 +148,79 @@ function createTransport(area, now, { random = Math.random } = {}) {
   return fleet;
 }
 
+function worldSite(area, id) {
+  if (typeof id !== 'string') return null;
+  const park = /^survival:parking:(\d{1,5})$/.exec(id);
+  if (park) {
+    const entry = parking[Number(park[1])];
+    return entry ? { ...entry, id } : null;
+  }
+  const match = /^survival:road:(\d{1,7}):([1-3]):([01])$/.exec(id);
+  if (!match) return null;
+  const road = area.roadById?.(Number(match[1]));
+  if (!road || road.bridge || /motorway|trunk|_link/.test(road.kind)) return null;
+  const angle = Math.atan2(road.dy, road.dx);
+  const side = match[3] === '1' ? 1 : -1;
+  const t = Number(match[2]) / 4;
+  const offset = side * (road.width + 1.7);
+  return { id, type: 'car', x: road.x + t * road.dx - Math.sin(angle) * offset,
+    y: road.y + t * road.dy + Math.cos(angle) * offset, angle: angle + (side === 1 ? 0 : Math.PI),
+    context: 'roadside', name: road.name || 'У дороги' };
+}
+
+function seedSite(room, id) {
+  let hash = room.seed;
+  for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return hash >>> 0;
+}
+
+function stockTransport(room, at, now) {
+  const { area, fleet } = room;
+  if (!area.nearRoads || now < (fleet.nextWorldStock || 0) || !at.length) return;
+  fleet.nextWorldStock = now + 2400;
+  for (const [id, vehicle] of fleet.vehicles) {
+    if (vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < 210000 ||
+        at.some((point) => distance(point, vehicle) < 1100) || !worldSite(area, vehicle.siteId)) continue;
+    fleet.vehicles.delete(id);
+  }
+  for (const point of at) {
+    if (fleet.vehicles.size >= worldLimit) break;
+    const live = [...fleet.vehicles.values()];
+    if (live.filter((v) => v.condition > 0 && v.fuel > 0 && !v.driver &&
+        !Object.keys(v.passengers).length && distance(v, point) < 520).length >= 2) continue;
+    const occupiedSites = new Set(live.map((v) => v.siteId));
+    const candidates = [];
+    for (let x = Math.floor((point.x - 520) / 512); x <= Math.floor((point.x + 520) / 512); x++) {
+      for (let y = Math.floor((point.y - 520) / 512); y <= Math.floor((point.y + 520) / 512); y++) {
+        for (const index of parkingCells.get(`${x}:${y}`) || []) {
+          candidates.push(worldSite(area, `survival:parking:${index}`));
+        }
+      }
+    }
+    const localRoads = area.nearRoads(point, 360).filter(({ bridge, kind, length }) =>
+      !bridge && !/motorway|trunk|_link/.test(kind) && length >= 20 ** 2);
+    for (const road of localRoads) {
+      for (const spot of [1, 2, 3]) for (const side of [0, 1]) {
+        candidates.push(worldSite(area, `survival:road:${road.id}:${spot}:${side}`));
+      }
+    }
+    const local = candidates.filter((site) => site && !occupiedSites.has(site.id) &&
+        at.every((player) => distance(player, site) > 35) && distance(point, site) < 520 &&
+        live.every((v) => distance(v, site) >= 22))
+      .sort((a, b) => distance(a, point) - distance(b, point) + (a.context === 'roadside' ? 75 : 0) - (b.context === 'roadside' ? 75 : 0));
+    for (const site of local.slice(0, 22)) {
+      const seed = seedSite(room, site.id);
+      const model = worldCars[seed % worldCars.length];
+      if (!viableSite({ ...area, buildings: [] }, site, site.type === 'van' ? van : models[model])) continue;
+      const mods = site.type === 'van' || utilityCars.has(model) ? (seed >>> 9) % 16 : 15;
+      const vehicle = fleet.spawn(site, now);
+      Object.assign(vehicle, { model: site.type === 'car' ? model : undefined, color: '#89988c', context: site.context,
+        fuel: 19 + seed % 41, condition: 52 + seed % 44, ramp: mods < 3, cage: mods >= 2 && mods < 5, motion: stopped() });
+      break;
+    }
+  }
+}
+
 function riding(fleet, id) {
   return fleet.drivenBy(id) || fleet.byPassenger.get(id)?.vehicle;
 }
@@ -246,13 +327,14 @@ function runOver(room, vehicle, model, from, to, now) {
   }
 }
 
-function tickTransport(room, conditions, now, dt) {
+function tickTransport(room, conditions, now, dt, localConditions = () => conditions) {
   if (!dt) return;
   const { area, fleet, members } = room;
-  const weather = conditions ? { ...neutral, ...conditions } : neutral;
   for (const v of fleet.vehicles.values()) {
     const driver = members.get(v.driver);
     if (!driver) continue;
+    const local = localConditions(v);
+    const weather = local ? { ...neutral, ...local } : neutral;
     const base = modelOf(v);
     const model = { ...base, massKg: base.massKg + (v.ramp ? 95 : 0) + (v.cage ? 64 : 0),
       powerKw: base.powerKw * (0.58 + v.condition * 0.0042) };
@@ -301,4 +383,4 @@ function tickTransport(room, conditions, now, dt) {
   }
 }
 
-module.exports = { createTransport, interactVehicle, riding, tickTransport, exitFor, stopped };
+module.exports = { createTransport, interactVehicle, riding, tickTransport, stockTransport, worldSite, worldLimit, exitFor, stopped };

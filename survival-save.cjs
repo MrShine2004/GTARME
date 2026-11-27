@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { difficulty, locations } = require('./dist/survival-scenarios.js');
 const items = require('./dist/survival-items.js');
 const { models } = require('./dist/car-models.js');
-const { stopped, riding, exitFor } = require('./survival-transport.cjs');
+const { stopped, riding, exitFor, worldSite, worldLimit } = require('./survival-transport.cjs');
 const { drySegment } = require('./survival-population.cjs');
 
 const maxRooms = 24;
@@ -89,7 +89,7 @@ function readVehicle(room, data, now) {
       !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(data.id) ||
       !['car', 'van'].includes(data.type) || data.type === 'car' && (typeof data.model !== 'string' || !Object.hasOwn(models, data.model)) ||
       !Number.isFinite(data.angle) || !finite(data.condition, 100) || !finite(data.fuel, 100)) return null;
-  const site = room.fleet.siteById.get(data.siteId);
+  const site = room.fleet.siteById.get(data.siteId) || worldSite(room.area, data.siteId);
   if (!site || site.type !== data.type) return null;
   const { id, siteId, type, x, y, condition, fuel } = data;
   const color = typeof data.color === 'string' && /^#[\da-f]{6}$/i.test(data.color) ? data.color : '#a9c6c3';
@@ -154,7 +154,7 @@ function writeRoom(room, now) {
     })),
     stock: [...room.stock], searched: [...room.searched.keys()], closed: [...room.closed], boards: [...room.boards],
     openWindows: [...(room.openWindows || [])],
-    vehicles: [...room.fleet.vehicles.values()].slice(0, 8).map(writeVehicle),
+    vehicles: [...room.fleet.vehicles.values()].slice(0, worldLimit).map(writeVehicle),
     characters: writeCharacters(room),
   };
 }
@@ -199,7 +199,7 @@ function readRoom(room, data, now) {
     const z = readZombie(area, entry, now);
     if (z && !zombies.has(z.id)) zombies.set(z.id, z);
   }
-  for (const entry of limit(data.vehicles, 8)) {
+  for (const entry of limit(data.vehicles, worldLimit)) {
     const v = readVehicle(room, entry, now);
     if (v && !vehicles.has(v.id) && !sites.has(v.siteId)) {
       vehicles.set(v.id, v);
