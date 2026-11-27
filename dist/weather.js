@@ -27,8 +27,8 @@
   }
 
   function cell(latitude, longitude) {
-    latitude = Math.round(latitude * 12) / 12;
-    longitude = Math.round(longitude * 8) / 8;
+    latitude = Math.round(latitude * 24) / 24;
+    longitude = Math.round(longitude * 16) / 16;
     return { latitude, longitude, key: `${latitude}:${longitude}` };
   }
 

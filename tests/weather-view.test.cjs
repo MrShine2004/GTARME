@@ -56,6 +56,20 @@ test('daylight follows the coordinates and season using the same UTC time', () =
   assert(daylight(sameTime, 56.63, 47.89).night < daylight(sameTime, 56.63, 0).night);
 });
 
+test('two distant players get independent weather on the same server', async () => {
+  let now = 150000;
+  const conditions = worldWeather.create({
+    width: 10000, height: 10000, geoBounds: { north: 57, south: 56, west: 46, east: 47 },
+  }, { wallTime: () => now, load: async ({ longitude }) => ({ temperature: longitude < 46.5 ? 2 : 7 }) });
+  conditions(200, 500);
+  await new Promise(setImmediate);
+  now += 1001;
+  conditions(9800, 500);
+  await new Promise(setImmediate);
+  assert.equal(conditions(200, 500).weather.temperature, 2);
+  assert.equal(conditions(9800, 500).weather.temperature, 7);
+});
+
 test('surface cover is anchored to world coordinates and thaws into slush before drying', () => {
   const ground = surface.create({
     ground: (x) => x < 16 ? 'asphalt' : 'dirt',
