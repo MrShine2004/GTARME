@@ -2,8 +2,17 @@
   'use strict';
 
   const itemData = window.SurvivalItems;
-  const slots = 8;
+  const defaultSlots = 8;
+  const maximumSlots = 10;
   const quickSlots = 5;
+
+  function equipmentSlot(item) {
+    const definition = itemData[item];
+    if (definition?.weapon || definition?.optics || definition?.light) return 'hands';
+    if (definition?.equipment === 'outerwear') return 'clothes';
+    if (definition?.equipment === 'pack') return 'pack';
+    return null;
+  }
 
   function restore(getPreference, key, size) {
     let source = [];
@@ -22,17 +31,31 @@
     const bag = get('inventoryGrid'), hotbar = get('survivalHotbar'), context = get('inventoryContext');
     const preview = get('inventoryDrag');
     const source = get('inventorySource'), sourceGrid = get('inventorySourceGrid');
-    const hands = get('inventoryHands'), clothes = get('inventoryClothes'), panel = get('survivalInventory');
+    const panel = get('survivalInventory');
+    const equipment = [
+      ['hands', get('inventoryHands')],
+      ['clothes', get('inventoryClothes')],
+      ['pack', get('inventoryBackpack')],
+    ];
     const bagKey = 'hm-inventory-order', quickKey = 'hm-inventory-quick';
-    const ordered = restore(read, bagKey, slots);
+    const ordered = restore(read, bagKey, maximumSlots);
     const shortcuts = restore(read, quickKey, quickSlots);
     const origins = new WeakMap(), targets = new WeakMap();
     let state, drag, targetNode, pendingDrop, signature = '', suppressClickUntil = 0;
     const carried = (item) => state?.self.inventory[item] || 0;
     const container = () => state?.container;
-    const equipped = () => state?.self.optics ? 'binoculars' : state?.self.weapon;
     const alive = () => state?.self.health > 0;
     const canHandle = () => alive() && !state.self.vehicle;
+    const bagSlots = () => Math.min(maximumSlots, Math.max(defaultSlots, state?.self.slots || defaultSlots));
+
+    function equippedIn(place) {
+      const self = state?.self;
+      if (!self) return null;
+      if (place === 'hands') return self.handItem || (self.optics ? 'binoculars' : self.weapon);
+      if (place === 'clothes') return self.outerwear || (self.coat ? 'jacket' : null);
+      if (place === 'pack') return self.pack ? 'backpack' : null;
+      return null;
+    }
 
     function closeContext() {
       const open = !context.hidden;
@@ -42,7 +65,7 @@
 
     function quickAction(item) {
       const definition = itemData[item];
-      if (definition.weapon || definition.optics || item === 'jacket') request('equip', item);
+      if (equipmentSlot(item)) request('equip', item);
       else if (definition.use) request('use-item', item);
       else if (item === 'boards') request('fortify');
       else if (item === 'fuel' || item === 'scrap') request('ride', item === 'fuel' ? 'refuel' : 'repair');
@@ -59,7 +82,7 @@
 
     function moveBagItem(item, index) {
       const from = ordered.indexOf(item);
-      if (from < 0 || from === index) return;
+      if (from < 0 || from === index || index >= bagSlots()) return;
       [ordered[from], ordered[index]] = [ordered[index], ordered[from]];
       write(bagKey, JSON.stringify(ordered));
     }
@@ -71,7 +94,7 @@
         if (place === 'source') {
           pendingDrop = { item, index: target.index, count: carried(item), expires: performance.now() + 4000 };
           request('loot', item, { container: origin.container });
-        } else if (place === 'hands' || place === 'clothes') request('unequip', item);
+        } else if (place === equipmentSlot(item)) request('unequip', item);
         else if (place === 'bag') {
           moveBagItem(item, target.index);
           render(state, true);
@@ -80,8 +103,7 @@
         bindQuick(target.index, item);
       } else if (target.place === 'source' && place !== 'source' && carried(item) && container()) {
         request('deposit', item, { container: container().key, count: 'all' });
-      } else if (carried(item) && (target.place === 'hands' && (itemData[item].weapon || itemData[item].optics) ||
-          target.place === 'clothes' && item === 'jacket')) {
+      } else if (carried(item) && target.place === equipmentSlot(item)) {
         request('equip', item);
       }
     }
@@ -179,8 +201,9 @@
         add('Взять один', () => request('loot', item, { container: origin.container, count: 1 }));
         if (container().items[item] > 1) add('Взять стопку', () => request('loot', item, { container: origin.container }));
       } else if (carried(item)) {
-        const active = item === equipped() || item === 'jacket' && state.self.coat;
-        if (active) add(item === 'jacket' ? 'Снять' : 'Убрать из рук', () => request('unequip', item));
+        const slot = equipmentSlot(item);
+        const active = equippedIn(slot) === item;
+        if (active) add(slot === 'hands' ? 'Убрать из рук' : 'Снять', () => request('unequip', item));
         else if (definition.use) add(definition.use, () => quickAction(item));
         if (definition.weapon?.ammo && active) {
           const ready = !state.self.reloading && state.self.equipment[item].rounds < definition.weapon.magazine &&
@@ -221,7 +244,7 @@
           const key = document.createElement('kbd');
           key.textContent = String(index + 1);
           node.append(key);
-          node.classList.toggle('is-equipped', Boolean(item && item === equipped()));
+          node.classList.toggle('is-equipped', Boolean(item && item === equippedIn(equipmentSlot(item))));
           node.classList.toggle('is-unavailable', Boolean(item && !count));
         }
         if (item) {
@@ -255,10 +278,11 @@
       hotbar.hidden = !state;
       if (!state) { signature = ''; pendingDrop = null; clearDrag(); closeContext(); return; }
       const inventory = state.self.inventory;
-      for (let i = 0; i < ordered.length; i++) if (!inventory[ordered[i]]) ordered[i] = null;
+      const visibleSlots = bagSlots();
+      for (let i = 0; i < ordered.length; i++) if (i >= visibleSlots || !inventory[ordered[i]]) ordered[i] = null;
       for (const item of Object.keys(inventory)) {
         const index = ordered.indexOf(null);
-        if (!ordered.includes(item) && index >= 0) ordered[index] = item;
+        if (!ordered.includes(item) && index >= 0 && index < visibleSlots) ordered[index] = item;
       }
       if (pendingDrop) {
         if (performance.now() >= pendingDrop.expires) pendingDrop = null;
@@ -267,17 +291,18 @@
           pendingDrop = null;
         }
       }
-      const data = JSON.stringify([inventory, state.self.coat, equipped(), container(), panel.hidden, canHandle()]);
+      const data = JSON.stringify([inventory, visibleSlots, equippedIn('hands'), equippedIn('clothes'), equippedIn('pack'),
+        container(), panel.hidden, canHandle()]);
       if (!changed && data === signature) return;
       signature = data;
       hotbar.replaceChildren(...shortcuts.map((item, index) => cell(item, index, 'quick', carried(item))));
       if (panel.hidden) return;
-      const worn = state.self.coat ? 'jacket' : null;
-      dragItem(hands, { item: equipped(), place: 'hands' });
-      dragItem(clothes, { item: worn, place: 'clothes' });
-      hands.onclick = () => equipped() && openContext({ item: equipped(), place: 'hands' }, hands);
-      clothes.onclick = () => worn && openContext({ item: worn, place: 'clothes' }, clothes);
-      bag.replaceChildren(...ordered.map((item, index) => cell(item, index, 'bag', carried(item))));
+      for (const [place, node] of equipment) {
+        const item = equippedIn(place);
+        dragItem(node, { item, place });
+        node.onclick = () => item && openContext({ item, place }, node);
+      }
+      bag.replaceChildren(...ordered.slice(0, visibleSlots).map((item, index) => cell(item, index, 'bag', carried(item))));
       const open = container();
       source.hidden = !open;
       if (!open) return;
@@ -287,8 +312,7 @@
       sourceGrid.replaceChildren(...entries.map(([item, count], index) => cell(item, index, 'source', count)));
     }
 
-    dropTarget(hands, { place: 'hands' });
-    dropTarget(clothes, { place: 'clothes' });
+    for (const [place, node] of equipment) dropTarget(node, { place });
     dropTarget(source, { place: 'source' });
     document.addEventListener('pointerdown', pointerDown);
     document.addEventListener('pointermove', pointerMove, { passive: false });

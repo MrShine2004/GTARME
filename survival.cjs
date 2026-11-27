@@ -10,6 +10,7 @@ const { footstep, updateZombies } = require('./survival-ai.cjs');
 const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
 const { emit, audible } = require('./survival-sound.cjs');
+const { items, itemKeys, carry, inventory, weight, fits, canLosePack, outerwear } = require('./survival-inventory.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const near = ({ x, y }, radius) => ({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
@@ -23,22 +24,13 @@ const tabIdentity = (id, token) => typeof token === 'string' && /^[a-f0-9]{48}$/
   'tab:' + createHash('sha256').update(id + ':' + token).digest('hex') : id;
 const publicCode = (level) => level === 'normal' ? 'public' : `public:kozmo:${level}`;
 const doorIn = (b) => ({ x: b.width / 2, y: b.height - 0.9 });
-const items = require('./dist/survival-items.js');
-const capacity = 9;
-const slots = 8;
-const itemKeys = Object.keys(items);
-const inventory = (member) => itemKeys.filter((item) => member[item] > 0);
-const weight = (member) => inventory(member).reduce((sum, item) => {
-  const loaded = member.gear?.[item]?.rounds || 0;
-  return sum + member[item] * items[item].kg + (loaded ? loaded * items[items[item].weapon.ammo].kg : 0);
-}, 0);
-function fits(member, item, gear) {
-  if (!member[item] && inventory(member).length >= slots) return 0;
-  const definition = items[item];
-  const loadedWeight = gear?.rounds ? gear.rounds * items[definition.weapon.ammo].kg : 0;
-  const count = Math.max(0, Math.floor((capacity - weight(member) + 1e-7) / (definition.kg + loadedWeight)));
-  return definition.weapon ? Math.min(1 - member[item], count) : count;
-}
+const provisions = {
+  food: { restore: { fed: 35 }, done: 'Вы поели.' },
+  water: { restore: { thirst: 45 }, done: 'Вы выпили воду.' },
+  snacks: { restore: { fed: 22, stamina: 14 }, done: 'Вы съели сухой паёк.' },
+  thermos: { restore: { warmth: 23, thirst: 24 }, done: 'Чай согрел и утолил жажду.' },
+};
+const unloadPack = 'Сначала переложите лишние вещи из рюкзака.';
 
 function takeItem(member, item, count, gear) {
   member[item] += count;
@@ -46,6 +38,7 @@ function takeItem(member, item, count, gear) {
 }
 
 function removeItem(member, item, count) {
+  const worn = outerwear(member);
   member[item] -= count;
   if (member[item]) return;
   delete member.gear[item];
@@ -54,22 +47,36 @@ function removeItem(member, item, count) {
     member.reload = null;
   }
   if (member.optics === item) member.optics = null;
-  if (item === 'jacket') member.coat = false;
+  if (item === worn) {
+    member.coat = false;
+    member.outerwear = null;
+  }
+  if (item === 'backpack') member.pack = false;
 }
 
 function equip(member, item, action) {
   const definition = items[item];
-  if (definition.weapon || definition.optics) {
+  if (definition.weapon || definition.optics || definition.light) {
     const active = member.weapon === item || member.optics === item;
     if (action === 'equip' && active || action === 'unequip' && !active) return 'Снаряжение уже в нужном состоянии.';
     member.weapon = !active && definition.weapon ? item : null;
-    member.optics = !active && definition.optics ? item : null;
+    member.optics = !active && (definition.optics || definition.light) ? item : null;
     member.reload = null;
     return active ? 'Предмет убран.' : `${definition.label}: в руках.`;
   }
-  if (item === 'jacket') {
-    member.coat = action === 'equip' || action === 'use-item' && !member.coat;
-    return member.coat ? 'Куртка надета.' : 'Куртка снята.';
+  if (definition.equipment === 'outerwear') {
+    const active = outerwear(member) === item;
+    if (action === 'unequip' && !active) return 'Верхняя одежда уже снята.';
+    const putOn = action === 'equip' || action === 'use-item' && !active;
+    member.coat = putOn && item === 'jacket';
+    member.outerwear = putOn ? item : null;
+    return putOn ? `${definition.label}: на персонаже.` : 'Верхняя одежда снята.';
+  }
+  if (definition.equipment === 'pack') {
+    const putOn = action === 'equip' || action === 'use-item' && !member.pack;
+    if (!putOn && member.pack && !canLosePack(member)) return unloadPack;
+    member.pack = putOn;
+    return putOn ? 'Вместительный рюкзак надет.' : 'Вместительный рюкзак снят.';
   }
   return action === 'use-item' ? null : 'Этот предмет не экипируется.';
 }
@@ -120,6 +127,7 @@ function depositLoot(room, member, container, item, now, all) {
   const stock = contents(room, container);
   const count = Math.min(all ? member[item] : 1, 250 - (stock[item] || 0));
   if (count <= 0) return 'В контейнере больше нет места для этого предмета.';
+  if (item === 'backpack' && member.pack && !canLosePack(member, true)) return unloadPack;
   const gear = member.gear[item];
   if (gear) {
     const stored = room.storedGear.get(key) || {};
@@ -169,7 +177,10 @@ function sees(room, a, b) {
   const { area } = room;
   if (a.inside === b.inside) {
     const light = b.visibility ?? a.visibility ?? room.visibility;
-    return distance(a, b) <= (a.inside ? 18 : 62 * light * viewOptics(a)) && visible(area, a, b);
+    const ambient = 62 * light * viewOptics(a);
+    const beam = viewBeam(a);
+    const reach = beam > ambient && Math.cos(Math.atan2(b.y - a.y, b.x - a.x) - a.angle) >= 0.82 ? beam : ambient;
+    return distance(a, b) <= (a.inside ? 18 : reach) && visible(area, a, b);
   }
   if (a.inside && b.inside) return false;
   const building = area.byBuilding.get(a.inside || b.inside);
@@ -179,6 +190,10 @@ function sees(room, a, b) {
 
 function viewOptics(actor) {
   return actor.optics && actor.health > 0 && !actor.vehicle ? items[actor.optics]?.optics || 1 : 1;
+}
+
+function viewBeam(actor) {
+  return !actor.inside && actor.optics && actor.health > 0 && !actor.vehicle ? items[actor.optics]?.light || 0 : 0;
 }
 
 function nearestWindow(room, actor) {
@@ -246,7 +261,7 @@ function newMember(id, origin, now, temperature) {
   const baseLayer = Number.isFinite(temperature) ? temperature < 9 : month <= 3 || month >= 9;
   return { ...Object.fromEntries(itemKeys.map((item) => [item, 0])),
     id, ...origin, inside: null, health: 3, last: now, lastShot: -Infinity, baseLayer,
-    weapon: null, gear: {}, reload: null,
+    weapon: null, gear: {}, reload: null, outerwear: null, pack: false,
     needs: { thirst: 96, fed: 94, warmth: 95, stamina: 100, wounds: 0 }, coat: false, move: { x: 0, y: 0 } };
 }
 
@@ -262,8 +277,12 @@ function sustain(member, dt, conditions) {
   needs.thirst = Math.max(0, needs.thirst - dt * (running ? 0.075 : 0.037));
   needs.fed = Math.max(0, needs.fed - dt * (running ? 0.04 : 0.017));
   const temperature = conditions?.temperature ?? 12;
-  const exposed = (member.inside ? Math.max(12, temperature + 10) : temperature) + (member.coat ? 11 : member.baseLayer ? 6 : 0) -
-    (member.inside ? 0 : (conditions?.rainVisual || 0) * 5 + (conditions?.windSpeed || 0) * 0.4);
+  const jacket = outerwear(member);
+  const insulation = jacket === 'jacket' ? 11 : (member.baseLayer ? 6 : 0) + (jacket === 'raincoat' ? 2 : 0);
+  const rain = (conditions?.rainVisual || 0) * (jacket === 'raincoat' ? 0.8 : 5);
+  const wind = (conditions?.windSpeed || 0) * (jacket === 'raincoat' ? 0.20 : 0.40);
+  const exposed = (member.inside ? Math.max(12, temperature + 10) : temperature) + insulation -
+    (member.inside ? 0 : rain + wind);
   const warmthRate = Math.max(-0.26, Math.min(0.22, (exposed - 7) * 0.014));
   needs.warmth = Math.max(0, Math.min(100, needs.warmth + dt * warmthRate));
   const strain = Math.max(0, (35 - Math.min(needs.thirst, needs.fed, needs.warmth)) / 35);
@@ -445,6 +464,19 @@ class Survival {
     const doorway = nearDoor ? building : !building && area.nearDoors(near(member, 2)).find((site) =>
       Math.hypot(member.x - site.door.wallX, member.y - site.door.wallY) <= 1.7);
     if (command.action === 'door' && doorway) {
+      const boards = room.boards.get(doorway.id) || 0;
+      if (!member.inside && boards && room.closed.has(doorway.id)) {
+        if (member.weapon !== 'crowbar' || !member.gear.crowbar?.condition) return 'Дверь укреплена. Нужна монтировка.';
+        if (now < (member.pryAt || 0)) return 'Подождите перед следующим рывком.';
+        member.pryAt = now + 1100;
+        member.gear.crowbar.condition = Math.max(0, member.gear.crowbar.condition - 5);
+        const remaining = Math.max(0, boards - 2);
+        if (remaining) room.boards.set(doorway.id, remaining);
+        else room.boards.delete(doorway.id);
+        room.noises.set(member.id, { x: member.x, y: member.y, inside: null, range: 15, until: now + 3000 });
+        emit(room, member, 'crowbar', now, 18);
+        return remaining ? `Доски сняты. Осталось ${remaining}.` : 'Доски сняты. Дверь можно открыть.';
+      }
       room.noises.set(member.id, { x: member.x, y: member.y, inside: member.inside, range: 7, until: now + 1000 });
       emit(room, member, 'shutter', now, 15);
       if (room.closed.delete(doorway.id)) return 'Дверь открыта.';
@@ -453,6 +485,7 @@ class Survival {
     }
     const item = command.item;
     if (['drop', 'give'].includes(command.action) && Object.hasOwn(items, item) && member[item] > 0) {
+      if (item === 'backpack' && member.pack && !canLosePack(member, true)) return unloadPack;
       const gear = member.gear[item];
       if (command.action === 'give') {
         const recipient = [...room.members.values()].filter((other) => other !== member && other.health > 0 && fits(other, item, gear) &&
@@ -473,22 +506,32 @@ class Survival {
       return command.action === 'give' ? 'Предмет передан.' : 'Предмет оставлен на земле.';
     }
     if (['use-item', 'equip', 'unequip'].includes(command.action) && Object.hasOwn(items, item) && member[item] > 0) {
-      const before = [member.weapon, member.optics, member.coat];
+      const before = [member.weapon, member.optics, outerwear(member), member.pack];
       const result = equip(member, item, command.action);
       if (result) {
-        if (before[0] !== member.weapon || before[1] !== member.optics || before[2] !== member.coat) {
+        if (before[0] !== member.weapon || before[1] !== member.optics || before[2] !== outerwear(member) || before[3] !== member.pack) {
           emit(room, member, items[item].handling || (item === 'binoculars' ? 'optics' : 'inventory'), now);
         }
         return result;
       }
-      if (item === 'food' || item === 'water') {
-        const need = item === 'food' ? 'fed' : 'thirst';
-        if (member.needs[need] >= 99) return item === 'food' ? 'Вы сыты.' : 'Вы не испытываете жажды.';
-        member[item]--;
+      const provision = provisions[item];
+      if (provision) {
+        const limits = { fed: 100, thirst: 100, warmth: 100, stamina: 100 - member.needs.wounds * 12 };
+        const effects = Object.entries(provision.restore).filter(([need]) => member.needs[need] < limits[need] - 1);
+        if (!effects.length) return 'Сейчас этот припас не нужен.';
+        for (const [need, amount] of effects) member.needs[need] = Math.min(limits[need], member.needs[need] + amount);
+        removeItem(member, item, 1);
         emit(room, member, item, now);
         member.using = { item, until: now + 720 };
-        member.needs[need] = Math.min(100, member.needs[need] + (item === 'food' ? 35 : 45));
-        return item === 'food' ? 'Вы поели.' : 'Вы выпили воду.';
+        return provision.done;
+      }
+      if (item === 'bandage') {
+        if (!member.needs.wounds) return 'Нет ран для перевязки.';
+        member.needs.wounds--;
+        removeItem(member, item, 1);
+        emit(room, member, item, now);
+        member.using = { item, until: now + 720 };
+        return 'Рана перевязана.';
       }
     }
     if (command.action === 'use' || command.action === 'inspect') {
@@ -733,9 +776,15 @@ class Survival {
     const { area } = room;
     const { origin } = area;
     const at = coordinates(area, self);
-    const entity = ({ id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using }) =>
-      ({ id, x, y, angle, inside, health, gait, vehicle, seat,
-        held: using?.until > room.last ? using.item : optics || weapon || null, coat, baseLayer });
+    const sight = self.inside ? 18 : 62 * (self.visibility ?? room.visibility) * viewOptics(self);
+    const beamSight = viewBeam(self);
+    const entity = (actor) => {
+      const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
+      const handItem = optics || weapon || null;
+      return { id, x, y, angle, inside, health, gait, vehicle, seat, handItem,
+        held: using?.until > room.last ? using.item : handItem, coat, baseLayer,
+        outerwear: outerwear(actor), pack: Boolean(actor.pack) };
+    };
     const observable = (actor) => actor === self || inView(area, self, actor) && sees(room, self, actor);
     const team = [...room.members.values()].filter(observable);
     const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
@@ -766,15 +815,15 @@ class Survival {
       location: area.label, level: room.level, bounds: area.box, openWorld: true, mapFocus: { x: at.x, y: at.y },
       population: { total: inStart ? room.initialResidents : local.length, residents: local.filter((z) => z.health > 0).length },
       self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
-        sight: self.inside ? 18 : 62 * (self.visibility ?? 1) * viewOptics(self),
+        sight, beamSight,
         optics: viewOptics(self) > 1,
-        weight: weight(self), capacity, slots, coat: self.coat, weapon: self.weapon,
+        weight: weight(self), ...carry(self), weapon: self.weapon,
         equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => [item, { ...gear }])),
         reloading: Boolean(self.reload),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
       crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
       sounds: audible(room, self), container: open,
-      vehicles: room.fleet.snapshot(self.id, coordinates(area, self)).vehicles
+      vehicles: room.fleet.snapshot(self.id, at, Math.max(sight, beamSight) + 1).vehicles
         .filter((vehicle) => vehicle.id === self.vehicle || !self.inside && observable({ ...vehicle, inside: null }))
         .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage }) =>
           ({ id, x, y, angle, speed, reverse: motion.speed < -0.1, type, model, color, driver, seats, locked,

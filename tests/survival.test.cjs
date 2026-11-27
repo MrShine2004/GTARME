@@ -356,6 +356,86 @@ test('binoculars extend directional sight without exposing targets behind walls'
   assert(!service.snapshot(room, actor).zombies.length);
 });
 
+test('new provisions and medical supplies change real needs and rainwear protects against exposure', () => {
+  const service = new Survival(() => ({ weather: { temperature: 9, windSpeed: 12, rainVisual: 0.9 } }));
+  let serial = 0, now = 30000;
+  const send = (id, action, options) => service.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, now, true);
+  const start = send('explorer', 'create');
+  send('partner', 'join', { code: start.code });
+  const room = service.membership.get('explorer');
+  const explorer = room.members.get('explorer');
+  const partner = room.members.get('partner');
+  Object.assign(explorer, { thermos: 1, bandage: 1, snacks: 1, raincoat: 1, health: 2, baseLayer: false });
+  Object.assign(partner, { baseLayer: false });
+  Object.assign(explorer.needs, { fed: 58, warmth: 50, thirst: 55, stamina: 55, wounds: 2 });
+  assert.equal(send('explorer', 'use-item', { item: 'thermos' }).self.needs.warmth, 73);
+  assert.equal(explorer.needs.thirst, 79);
+  assert.equal(send('explorer', 'use-item', { item: 'snacks' }).self.needs.fed, 80);
+  assert.equal(explorer.needs.stamina, 69);
+  assert.equal(send('explorer', 'use-item', { item: 'bandage' }).self.needs.wounds, 1);
+  assert.equal(explorer.health, 2);
+  assert.equal(send('explorer', 'equip', { item: 'raincoat' }).self.outerwear, 'raincoat');
+  partner.needs.warmth = explorer.needs.warmth;
+  service.tick(now += 100);
+  assert(explorer.needs.warmth > partner.needs.warmth);
+  assert.deepEqual([explorer.thermos, explorer.snacks, explorer.bandage], [0, 0, 0]);
+});
+
+test('a flashlight adds a forward beam in darkness while retaining ambient side vision', () => {
+  const service = new Survival();
+  let serial = 0;
+  const send = (action, options) => service.sync('observer', {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, 30000, true);
+  send('create');
+  const room = service.membership.get('observer');
+  const observer = room.members.get('observer');
+  Object.assign(observer, { flashlight: 1, visibility: 0.50, angle: 0 });
+  let blocked = false;
+  room.area = { ...room.area, wall: () => blocked ? 15 : null };
+  const zombie = (id, dx, dy) => ({ id, x: observer.x + dx, y: observer.y + dy, inside: null, angle: 0, health: 2 });
+  room.zombies = [zombie(71, 43, 0), zombie(72, 0, 43), zombie(73, 0, 15)];
+  assert.deepEqual(service.snapshot(room, observer).zombies.map(({ id }) => id), [73]);
+  const equipped = send('equip', { item: 'flashlight' });
+  assert.equal(equipped.self.handItem, 'flashlight');
+  assert.equal(equipped.self.sight, 31);
+  assert(equipped.self.beamSight > equipped.self.sight);
+  assert.equal(equipped.self.optics, false);
+  assert.deepEqual(equipped.zombies.map(({ id }) => id), [71, 73]);
+  blocked = true;
+  assert(!service.snapshot(room, observer).zombies.length);
+});
+
+test('an equipped crowbar removes barricade boards with wear and a cooldown', () => {
+  const service = new Survival();
+  let now = 30000, serial = 0;
+  const send = (action, options) => service.sync('explorer', {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, now, true);
+  send('create');
+  const room = service.membership.get('explorer');
+  const actor = room.members.get('explorer');
+  const [building] = combatTestRooms(room);
+  const { wallX, wallY, nx, ny } = building.door;
+  Object.assign(actor, { x: wallX + nx * 0.9, y: wallY + ny * 0.9, crowbar: 1, inside: null });
+  actor.gear.crowbar = { rounds: 0, condition: 100 };
+  room.closed.add(building.id);
+  room.boards.set(building.id, 3);
+  assert.match(send('door').self.ack.message, /Нужна монтировка/);
+  send('equip', { item: 'crowbar' });
+  assert.match(send('door').self.ack.message, /Осталось 1/);
+  assert.equal(actor.gear.crowbar.condition, 95);
+  assert.equal(room.noises.get(actor.id).range, 15);
+  assert.match(send('door').self.ack.message, /Подождите/);
+  now += 1101;
+  assert.match(send('door').self.ack.message, /Дверь можно открыть/);
+  assert.equal(actor.gear.crowbar.condition, 90);
+  assert(room.closed.has(building.id));
+  assert.match(send('door').self.ack.message, /Дверь открыта/);
+});
+
 test('players share a real-map shelter and sound can draw a resident through a barricade', () => {
   const service = new Survival();
   let serial = 0;

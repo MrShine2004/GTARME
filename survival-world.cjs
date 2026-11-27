@@ -27,6 +27,16 @@ const profiles = {
   ] },
 };
 
+// [Preferred container index, rarity divisor, item, stack size].
+const additionalLoot = new Map([
+  [profiles.home, [[0, 5, 'snacks', 1], [1, 11, 'thermos', 1], [1, 13, 'raincoat', 1],
+    [2, 17, 'flashlight', 1], [1, 37, 'backpack', 1]]],
+  [profiles.work, [[0, 5, 'crowbar', 1], [1, 8, 'flashlight', 1], [2, 11, 'raincoat', 1]]],
+  [profiles.shops, [[0, 3, 'snacks', 2], [1, 7, 'thermos', 1], [1, 5, 'raincoat', 1],
+    [2, 10, 'backpack', 1], [2, 13, 'flashlight', 1]]],
+  [profiles.clinic, [[0, 2, 'bandage', 2], [1, 7, 'thermos', 1]]],
+]);
+
 function roads() {
   const cells = new Map();
   const segments = [];
@@ -181,6 +191,10 @@ function generate(shape, id) {
       Object.assign(best.stores[1], { pistol: 1, ammo: 8 });
     }
     if (profile === profiles.home && count >= 4 && houseSeed % 9 === 0) best.stores[3].binoculars = 1;
+    for (const [index, divisor, item, stack] of additionalLoot.get(profile)) {
+      if (houseSeed % divisor === 0) best.stores[Math.min(index, count - 1)][item] = stack;
+    }
+    if (profile === profiles.home && houseSeed % 23 === 8) best.stores[0].bandage = 1;
   }
   return best;
 }

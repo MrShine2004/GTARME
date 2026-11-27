@@ -316,3 +316,38 @@ test('returning a loaded weapon to a shared container preserves its rounds and w
   assert(!later.self.inventory.pistol);
   assert.deepEqual(later.container.items, savedContent);
 });
+
+test('an equipped backpack safely retains a heavier ten-slot load and worn gear after restart', async (t) => {
+  const { filename } = temporarySave(t);
+  const open = () => createSave(filename, { report: assert.fail });
+  const save = open();
+  const service = new Survival(undefined, { save });
+  const stamp = Date.now();
+  const profileKey = randomBytes(32).toString('hex');
+  let serial = 0;
+  const send = (server, id, action, options) => server.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, stamp, true);
+  send(service, 'owner', 'create', { profileKey });
+  const room = service.membership.get('owner');
+  const actor = room.members.get('owner');
+  Object.assign(actor, { backpack: 1, boards: 5 });
+  assert.equal(send(service, 'owner', 'equip', { item: 'backpack' }).self.capacity, 12);
+  Object.assign(actor, { raincoat: 1, flashlight: 1, bandage: 1, snacks: 1, thermos: 1, jacket: 1, ammo: 8, food: 1 });
+  send(service, 'owner', 'equip', { item: 'raincoat' });
+  send(service, 'owner', 'equip', { item: 'flashlight' });
+  const overloaded = send(service, 'owner', 'unequip', { item: 'backpack' }).self;
+  assert.match(overloaded.ack.message, /переложите/);
+  assert.equal(overloaded.slots, 10);
+  assert.equal(Object.keys(overloaded.inventory).length, 10);
+  assert(overloaded.weight > 9 && overloaded.weight < 12);
+  assert.match(send(service, 'owner', 'drop', { item: 'backpack' }).self.ack.message, /переложите/);
+  assert(await save.flush(service.rooms, stamp));
+
+  const resumed = send(new Survival(undefined, { save: open() }), 'restored', 'resume', { profileKey }).self;
+  assert.deepEqual(resumed.inventory, overloaded.inventory);
+  assert.equal(resumed.outerwear, 'raincoat');
+  assert.equal(resumed.handItem, 'flashlight');
+  assert.equal(resumed.capacity, 12);
+  assert.equal(resumed.slots, 10);
+});

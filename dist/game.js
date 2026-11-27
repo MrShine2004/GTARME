@@ -1046,7 +1046,8 @@
   }
 
   function equippedWeapon(self) {
-    if (self.optics) return 'Бинокль';
+    const tool = self.handItem || (self.optics ? 'binoculars' : null);
+    if (tool && !survivalItems[tool]?.weapon) return survivalItems[tool]?.label || 'Без оружия';
     if (!self.weapon) return 'Без оружия';
     const item = survivalItems[self.weapon];
     const gear = self.equipment[self.weapon];
@@ -1081,7 +1082,10 @@
     if (!self) return setInventory(false);
     if (inventoryPanel.hidden) return;
     const carried = Object.entries(self.inventory);
-    const values = { Weapon: equippedWeapon(self), Coat: self.coat ? 'Зимняя куртка' : self.baseLayer ? 'Тёплая одежда' : 'Лёгкая одежда',
+    const outerwear = survivalItems[self.outerwear]?.label;
+    const values = { Weapon: equippedWeapon(self),
+      Coat: outerwear || (self.coat ? 'Зимняя куртка' : self.baseLayer ? 'Тёплая одежда' : 'Лёгкая одежда'),
+      Pack: self.pack ? survivalItems.backpack.label : 'Без рюкзака',
       Weight: `${carried.length}/${self.slots} · ${self.weight.toFixed(1)}/${self.capacity} кг`,
       Fed: `${Math.round(self.needs.fed)}%`, Thirst: `${Math.round(self.needs.thirst)}%`,
       Warmth: `${Math.round(self.needs.warmth)}%`, Stamina: `${Math.round(self.needs.stamina)}%`,
@@ -2299,9 +2303,16 @@
     view.moveTo(-0.10, 0.14);
     view.lineTo(-0.39 - gait, 0.19);
     view.stroke();
-    view.fillStyle = person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : color;
+    const raincoat = person.outerwear === 'raincoat';
+    if (person.pack) {
+      view.fillStyle = '#343f31';
+      view.fillRect(-0.44, -0.19, 0.31, 0.38);
+      view.fillStyle = '#798460';
+      view.fillRect(-0.43, -0.13, 0.12, 0.26);
+    }
+    view.fillStyle = person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : raincoat ? '#8d9d6c' : color;
     view.beginPath();
-    view.ellipse(-0.07, 0, person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
+    view.ellipse(-0.07, 0, raincoat || person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
     view.fill();
     const hands = person.held ? 0.48 : person.zombie ? 0.31 : 0.02;
     view.strokeStyle = person.zombie ? '#9d9a72' : '#caa482';
@@ -2320,14 +2331,20 @@
       if (person.held === 'binoculars') {
         view.fillRect(0.35, -0.19, 0.32, 0.13);
         view.fillRect(0.35, 0.06, 0.32, 0.13);
+      } else if (person.held === 'flashlight') {
+        view.fillRect(0.34, -0.085, 0.32, 0.17);
+        view.fillStyle = '#f8de98';
+        view.fillRect(0.60, -0.11, 0.08, 0.22);
       } else {
-        const length = { pistol: 0.25, shotgun: 0.88, hammer: 0.44, knife: 0.38, boards: 0.68 }[person.held];
+        const length = { pistol: 0.25, shotgun: 0.88, hammer: 0.44, knife: 0.38, boards: 0.68, crowbar: 0.62 }[person.held];
         if (length) {
-          view.fillStyle = person.held === 'knife' ? '#dde3e4' : person.held === 'boards' ? '#b78048' : '#272b2a';
+          view.fillStyle = { knife: '#dde3e4', boards: '#b78048', crowbar: '#963e34' }[person.held] || '#272b2a';
           view.fillRect(0.42, -0.095, length, 0.13);
           if (person.held === 'hammer') view.fillRect(0.76, -0.23, 0.13, 0.37);
+          if (person.held === 'crowbar') view.fillRect(0.94, -0.20, 0.10, 0.23);
         } else {
-          const color = { water: '#669cbe', food: '#c3956d', kits: '#f1ecd8', fuel: '#af4e3e' }[person.held];
+          const color = { water: '#669cbe', food: '#c3956d', kits: '#f1ecd8', fuel: '#af4e3e',
+            snacks: '#d8b283', thermos: '#627e72', bandage: '#ddd9c8' }[person.held];
           if (color) {
             view.fillStyle = color;
             view.fillRect(0.36, -0.14, 0.27, 0.28);

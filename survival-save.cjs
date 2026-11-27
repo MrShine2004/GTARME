@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { difficulty, locations } = require('./dist/survival-scenarios.js');
-const items = require('./dist/survival-items.js');
+const { items, carry, itemWeight, stackLimit, outerwear } = require('./survival-inventory.cjs');
 const { models } = require('./dist/car-models.js');
 const { stopped, riding, exitFor, worldSite } = require('./survival-transport.cjs');
 const { drySegment } = require('./survival-population.cjs');
@@ -107,6 +107,7 @@ function writeCharacters(room) {
     const at = vehicle && exitFor(room.area, room.fleet, vehicle) || member;
     return { profile: member.profile, x: at.x, y: at.y, angle: at.angle, inside: member.inside, last: member.last,
       health: member.health, needs: member.needs, weapon: member.weapon, coat: member.coat, baseLayer: member.baseLayer, optics: member.optics,
+      outerwear: outerwear(member), pack: carry(member) === items.backpack.carry,
       items: Object.fromEntries(Object.keys(items).filter((item) => member[item] > 0).map((item) => [item, member[item]])),
       gear: member.gear };
   });
@@ -121,25 +122,31 @@ function readCharacter(area, data, now) {
   if (![fed, thirst, warmth, stamina].every((value) => finite(value, 100)) || !integer(wounds, 2)) return null;
   const member = { ...place, profile: data.profile, angle: data.angle % (Math.PI * 2), last: data.last, health: data.health,
     needs: { fed, thirst, warmth, stamina, wounds }, gear: {}, move: { x: 0, y: 0 }, lastShot: -Infinity, reload: null };
-  let weight = 0, slots = 0;
+  member.backpack = data.items.backpack === 1 ? 1 : 0;
+  member.pack = data.pack === true && member.backpack === 1;
+  const limits = carry(member);
+  let weight = itemWeight('backpack', member.backpack), slots = member.backpack;
   for (const [item, definition] of Object.entries(items)) {
+    if (item === 'backpack') continue;
     member[item] = 0;
     const count = data.items[item];
-    if (!count || !integer(count, definition.weapon ? 1 : 10000) || slots >= 8) continue;
+    if (!count || !integer(count, stackLimit(item)) || slots >= limits.slots) continue;
     const weapon = definition.weapon;
     const gear = data.gear[item];
     if (weapon && (!gear || !integer(gear.rounds, weapon.magazine || 0) || !finite(gear.condition, 100))) continue;
-    const kg = count * definition.kg + (gear?.rounds && weapon?.ammo ? gear.rounds * items[weapon.ammo].kg : 0);
-    if (weight + kg > 9.00001) continue;
+    const kg = itemWeight(item, count, gear);
+    if (weight + kg > limits.capacity + 1e-7) continue;
     weight += kg;
     slots++;
     member[item] = count;
     if (weapon) member.gear[item] = { rounds: gear.rounds, condition: gear.condition };
   }
   member.weapon = typeof data.weapon === 'string' && Object.hasOwn(member.gear, data.weapon) ? data.weapon : null;
-  member.coat = data.coat === true && member.jacket > 0;
+  member.outerwear = data.outerwear === 'raincoat' && member.raincoat ? 'raincoat' : null;
+  member.coat = !member.outerwear && data.coat === true && member.jacket > 0;
   member.baseLayer = data.baseLayer === true;
-  member.optics = !member.weapon && data.optics === 'binoculars' && member.binoculars ? 'binoculars' : null;
+  const optic = data.optics === 'binoculars' || data.optics === 'flashlight' ? data.optics : null;
+  member.optics = optic && !member.weapon && member[optic] ? optic : null;
   return member;
 }
 

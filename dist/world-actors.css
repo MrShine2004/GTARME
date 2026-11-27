@@ -107,7 +107,7 @@
 .inventory-heading h2, #inventorySource h3 { margin: 0 0 0.2rem; }
 .inventory-heading span, .equipment-slots small { color: #abc4c4; }
 .equipment-slots { display: flex; gap: 0.55rem; margin: 0.55rem 0; }
-.equipment-slots > button { display: grid; place-content: center; text-align: center; gap: 0.25rem; width: 6.5rem; aspect-ratio: 1; padding: 0.45rem; border: 1px solid #55716e; border-radius: 0.35rem; }
+.equipment-slots > button { display: grid; place-content: center; text-align: center; gap: 0.25rem; width: min(6.5rem, 30%); min-width: 0; aspect-ratio: 1; padding: 0.35rem; border: 1px solid #55716e; border-radius: 0.35rem; overflow-wrap: anywhere; }
 .equipment-slots small { font-size: .73rem; }
 .inventory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
 .inventory-grid > * { aspect-ratio: 1; min-width: 0; margin: 0; border-radius: .35rem; }

@@ -45,6 +45,7 @@ class Element {
   setPointerCapture(){}
   append(...nodes){this.children.push(...nodes);}
   prepend(...nodes){this.children.unshift(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
   querySelector(selector){return this.queries?.get(selector) ?? null;}
   querySelectorAll(){return [];}
 }
@@ -367,6 +368,49 @@ assert.equal(window.GameAudio.surface('asphalt', { snow: 0.8 }, true), 'floor');
 const before = gains.length;
 mixer.play('reload', 0.55);
 assert.equal(gains.length - before, 3, 'reloading has its own timed cue');
+for (const item of ['snacks', 'thermos', 'bandage', 'cloth', 'crowbar', 'flashlight', 'backpack']) {
+  const count = gains.length;
+  mixer.play(item);
+  assert(gains.length > count, `${item} has an audible cue`);
+}
 assert(window.test.cameraTargetZoom(720, 0, 5) > 2 * window.test.cameraTargetZoom(720, 0, 2));
 
-console.log(`Game smoke OK: driving, controls, settings, map, ferry, touch and audio (${Math.round(ready + firstFrames)} ms startup)`);
+const inventoryElements = new Map();
+const getInventory = (id) => {
+  if (!inventoryElements.has(id)) inventoryElements.set(id, new Element(id));
+  return inventoryElements.get(id);
+};
+getInventory('inventoryContext').hidden = true;
+const inventoryActions = [];
+const preferences = new Map([
+  ['hm-inventory-order', JSON.stringify([null, null, null, null, null, null, null, null, null, 'bandage'])],
+  ['hm-inventory-quick', JSON.stringify(['flashlight', 'thermos', 'bandage', 'raincoat', 'backpack'])],
+]);
+const inventory = window.GameInventory.create({
+  get: getInventory, request: (type, item) => inventoryActions.push([type, item]),
+  read: (key) => preferences.get(key), write: (key, value) => preferences.set(key, value),
+});
+const inventoryPlayer = {
+  health: 3, handItem: 'flashlight', outerwear: 'raincoat', pack: true, slots: 10,
+  inventory: { snacks: 1, thermos: 1, bandage: 1, raincoat: 1, crowbar: 1, flashlight: 1, backpack: 1 },
+};
+const backpackGrid = getInventory('inventoryGrid');
+const label = (element) => element.attributes.get('aria-label');
+inventory.render({ self: inventoryPlayer });
+assert.equal(backpackGrid.children.length, 10, 'the backpack opens two additional inventory slots');
+assert.equal(label(backpackGrid.children[9]), 'Бинт, 1', 'the expanded slot keeps its saved assignment');
+for (let slot = 0; slot < 5; slot++) inventory.shortcut(slot);
+assert.deepEqual(inventoryActions.splice(0), [['equip', 'flashlight'], ['use-item', 'thermos'], ['use-item', 'bandage'],
+  ['equip', 'raincoat'], ['equip', 'backpack']]);
+
+inventory.render({ self: { ...inventoryPlayer, pack: false, slots: 8 } });
+assert.equal(backpackGrid.children.length, 8);
+assert(backpackGrid.children.some((element) => label(element) === 'Бинт, 1'), 'shrinking moves the item out of the hidden slot');
+const carriedPack = backpackGrid.children.find((element) => label(element) === 'Вместительный рюкзак, 1');
+document.elementFromPoint = () => getInventory('inventoryBackpack');
+document.dispatch('pointerdown', { target: carriedPack, button: 0, pointerId: 9, clientX: 0, clientY: 0 });
+document.dispatch('pointermove', { pointerId: 9, clientX: 12, clientY: 10 });
+document.dispatch('pointerup', { pointerId: 9, clientX: 12, clientY: 10 });
+assert.deepEqual(inventoryActions, [['equip', 'backpack']], 'dragging the backpack to the back slot equips it');
+
+console.log(`Game smoke OK: driving, controls, settings, map, ferry, touch, audio and inventory (${Math.round(ready + firstFrames)} ms startup)`);
