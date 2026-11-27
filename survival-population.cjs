@@ -4,6 +4,16 @@ const { difficulty } = require('./dist/survival-scenarios.js');
 const { toWorld } = require('./dist/room-geometry.js');
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function hash(value, seed = 0) {
+  let result = seed;
+  for (const char of value) result = Math.imul(result ^ char.charCodeAt(0), 16777619);
+  return result >>> 0;
+}
+
+function supplyCount(room, key, base) {
+  const expected = base * difficulty[room.level].supplies;
+  return Math.floor(expected) + Number(hash(key, room.seed) / 0x100000000 < expected % 1);
+}
 const coordinates = (area, actor) => {
   const building = area.byBuilding.get(actor.inside);
   return building ? toWorld(building, actor.x, actor.y) : actor;
@@ -49,7 +59,7 @@ function hordeRoutes(area) {
   return routes;
 }
 
-function seedPopulation(room) {
+function seedPopulation(room, { indoor = true } = {}) {
   const { area, level } = room;
   hordeRoutes(area);
   const { left, right, top, bottom } = area.box;
@@ -62,7 +72,7 @@ function seedPopulation(room) {
   for (let i = 0; i < rooms.length; i++) {
     const building = rooms[i];
     const { door, width, height } = building;
-    if (i % 2 === 0) candidates.push({ x: width / 2, y: height / 2, inside: building.id });
+    if (indoor && i % 2 === 0) candidates.push({ x: width / 2, y: height / 2, inside: building.id });
     const yard = { x: door.x + door.nx * 4, y: door.y + door.ny * 4 };
     if (area.dry(yard.x, yard.y)) candidates.push({ ...yard, inside: null });
     const corner = { x: door.x + door.ny * 6, y: door.y - door.nx * 6 };
@@ -126,4 +136,58 @@ function migrations(room, living, now) {
   }
 }
 
-module.exports = { seedPopulation, migrations, coordinates, drySegment };
+const blockSize = 256;
+function streamResidents(room, positions) {
+  const area = room.area;
+  const { left, right, top, bottom } = room.settled;
+  const outsideStart = ({ x, y }) => x < left || x > right || y < top || y > bottom;
+  for (const actor of room.zombies) {
+    if (actor.block && actor.health <= 0) {
+      room.clearedBlocks.set(actor.block, (room.clearedBlocks.get(actor.block) || 0) | (1 << actor.slot));
+    }
+  }
+  const nearby = new Set();
+  for (const point of positions) {
+    if (point.x >= left + 100 && point.x <= right - 100 && point.y >= top + 100 && point.y <= bottom - 100) continue;
+    for (let x = Math.floor((point.x - 115) / blockSize); x <= Math.floor((point.x + 115) / blockSize); x++) {
+      for (let y = Math.floor((point.y - 115) / blockSize); y <= Math.floor((point.y + 115) / blockSize); y++) {
+        if (x >= 0 && y >= 0 && x * blockSize < area.box.right && y * blockSize < area.box.bottom) nearby.add(`${x}:${y}`);
+      }
+    }
+  }
+  room.zombies = room.zombies.filter((actor) => !actor.block || nearby.has(actor.block) ||
+    actor.health > 0 && positions.some((point) => distance(point, coordinates(area, actor)) < 140));
+  for (const block of room.openedBlocks) {
+    if (!nearby.has(block) && !room.zombies.some((actor) => actor.block === block)) room.openedBlocks.delete(block);
+  }
+  for (const block of nearby) {
+    if (room.openedBlocks.has(block)) continue;
+    room.openedBlocks.add(block);
+    const [col, row] = block.split(':').map(Number);
+    const x = col * blockSize, y = row * blockSize;
+    const view = { left: x, top: y, right: x + blockSize, bottom: y + blockSize };
+    const buildings = area.nearbyShapes(view).sort((a, b) => hash(a.key, room.seed) - hash(b.key, room.seed));
+    const count = Math.min(12, Math.round(Math.sqrt(buildings.length) * 1.5 * difficulty[room.level].density));
+    const safe = (at) => outsideStart(at) && Math.floor(at.x / blockSize) === col && Math.floor(at.y / blockSize) === row;
+    const killed = room.clearedBlocks.get(block) || 0;
+    const choices = buildings.flatMap((shape) => [
+      { shape, x: shape.bounds.left - 2, y: (shape.bounds.top + shape.bounds.bottom) / 2 },
+      { x: (shape.bounds.left + shape.bounds.right) / 2, y: shape.bounds.bottom + 2 },
+    ]);
+    let slot = 0;
+    for (const { x: px, y: py, shape } of choices) {
+      if (slot >= count) break;
+      const point = { x: px, y: py, inside: null };
+      if (!safe(point) || !area.dry(point.x, point.y)) continue;
+      const index = slot++;
+      if (killed & (1 << index)) continue;
+      const interior = shape && index % 4 === 2 && area.interior(shape);
+      const home = interior && safe(interior.door) ? { x: interior.width / 2, y: interior.height * 0.55, inside: interior.id } : point;
+      const id = -((row * 2048 + col) * 16 + index + 1);
+      room.zombies.push({ ...home, id, block, slot: index, resident: true, home,
+        angle: (hash(block, index) % 628) / 100, health: index % 3 ? 1 : 2, attack: 0 });
+    }
+  }
+}
+
+module.exports = { seedPopulation, migrations, coordinates, drySegment, streamResidents, supplyCount };

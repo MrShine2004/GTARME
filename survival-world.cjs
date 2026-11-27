@@ -1,0 +1,185 @@
+'use strict';
+
+const { district, isWater } = require('./world-geography.cjs');
+const { buildingsIn, shotBlocked } = require('./building-geometry.cjs');
+const { containsBuilding, world } = require('./dist/geography.js');
+const { toWorld, toLocal } = require('./dist/room-geometry.js');
+const { pavement } = require('./dist/traffic.js');
+const { addWindows } = require('./survival-apertures.cjs');
+
+const box = { left: 0, top: 0, right: district.width, bottom: district.height };
+const grid = world(district);
+const roomCache = new Map();
+const square = (x, y, r = 0) => ({ left: x - r, top: y - r, right: x + r, bottom: y + r });
+const profiles = {
+  home: { name: 'Жилой дом', stores: [
+    ['Холодильник', { food: 2, water: 2 }], ['Шкаф', { jacket: 1, kits: 1 }],
+    ['Кухонная тумба', { food: 1, knife: 1 }], ['Полка', { water: 1, kits: 1 }],
+  ] },
+  work: { name: 'Хозяйственное здание', stores: [
+    ['Верстак', { hammer: 1, scrap: 2 }], ['Стеллаж', { boards: 2 }], ['Ящик', { fuel: 1, scrap: 1 }],
+  ] },
+  shops: { name: 'Торговое здание', stores: [
+    ['Полки', { food: 3, water: 2 }], ['Холодильник', { food: 2, water: 3 }], ['Ящики', { boards: 2 }],
+  ] },
+  clinic: { name: 'Медпункт', stores: [
+    ['Аптечный шкаф', { kits: 4 }], ['Стеллаж', { kits: 2, water: 2 }], ['Шкаф', { jacket: 1, kits: 1 }],
+  ] },
+};
+
+function roads() {
+  const cells = new Map();
+  for (const road of district.roads) {
+    const width = Math.max(1, road.width || 4) / 2;
+    for (let i = 1; i < road.points.length; i++) {
+      const [x, y] = road.points[i - 1], [tx, ty] = road.points[i];
+      const dx = tx - x, dy = ty - y, length = dx * dx + dy * dy;
+      if (!length) continue;
+      const segment = { x, y, dx, dy, length, width, bridge: road.bridge, material: pavement(road) };
+      for (let col = Math.floor((Math.min(x, tx) - width) / 128); col <= Math.floor((Math.max(x, tx) + width) / 128); col++) {
+        for (let row = Math.floor((Math.min(y, ty) - width) / 128); row <= Math.floor((Math.max(y, ty) + width) / 128); row++) {
+          const key = `${col}:${row}`;
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(segment);
+        }
+      }
+    }
+  }
+  return (x, y, bridgeOnly = false) => {
+    let nearest = Infinity, material;
+    for (const road of cells.get(`${Math.floor(x / 128)}:${Math.floor(y / 128)}`) || []) {
+      if (bridgeOnly && !road.bridge) continue;
+      const rx = x - road.x, ry = y - road.y;
+      const t = Math.max(0, Math.min(1, (rx * road.dx + ry * road.dy) / road.length));
+      const offset = Math.hypot(rx - t * road.dx, ry - t * road.dy);
+      if (offset <= road.width && offset < nearest) {
+        nearest = offset;
+        material = road.material;
+      }
+    }
+    return material;
+  };
+}
+
+let roadAt;
+const buildingAt = (x, y) => [...buildingsIn(square(x, y))].find(({ rings }) => containsBuilding(rings, x, y));
+const dry = (x, y) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
+  (!isWater(x, y) || Boolean(roadAt(x, y, true))) && !buildingAt(x, y);
+
+function roomRectangle(room) {
+  const left = 0.035, top = 0.035, right = room.width - left, bottom = room.height - top;
+  const samples = [[left, top], [right, top], [left, bottom], [right, bottom]];
+  if (!samples.every(([x, y]) => {
+    const p = toWorld(room, x, y);
+    return containsBuilding(room.rings, p.x, p.y);
+  })) return false;
+  // Reject wall segments or holes that cut through an otherwise valid rectangle.
+  return !room.rings.some((ring) => ring.some(([x, y], i) => {
+    const a = toLocal(room, x, y), b = toLocal(room, ...ring[(i + 1) % ring.length]);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    let lo = 0, hi = 1;
+    for (const [origin, delta, min, max] of [[a.x, dx, left, right], [a.y, dy, top, bottom]]) {
+      if (Math.abs(delta) < 1e-7) {
+        if (origin < min || origin > max) return false;
+        continue;
+      }
+      const t1 = (min - origin) / delta, t2 = (max - origin) / delta;
+      lo = Math.max(lo, Math.min(t1, t2));
+      hi = Math.min(hi, Math.max(t1, t2));
+      if (lo > hi) return false;
+    }
+    return true;
+  }));
+}
+
+function generate(shape, id) {
+  const { rings, kind } = shape;
+  const ring = rings[0];
+  const edges = ring.slice(1).map(([x, y], i) => {
+    const [ax, ay] = ring[i];
+    return { x: (x + ax) / 2, y: (y + ay) / 2, dx: x - ax, dy: y - ay, length: Math.hypot(x - ax, y - ay) };
+  }).sort((a, b) => b.length - a.length);
+  const profile = /hospital|clinic|health/.test(kind) ? profiles.clinic : /retail|supermarket|commercial|kiosk/.test(kind) ? profiles.shops :
+    /garage|shed|barn|farm|industrial|warehouse|service|storage/.test(kind) ? profiles.work : profiles.home;
+  let best = null;
+  for (const edge of edges.slice(0, 14)) {
+    if (edge.length < 1.7) break;
+    for (const sign of [-1, 1]) {
+      const nx = sign * edge.dy / edge.length, ny = -sign * edge.dx / edge.length;
+      if (!containsBuilding(rings, edge.x - 0.25 * nx, edge.y - 0.25 * ny) ||
+          !dry(edge.x + 0.8 * nx, edge.y + 0.8 * ny) || !dry(edge.x + 1.5 * nx, edge.y + 1.5 * ny)) continue;
+      const door = { x: edge.x + 1.5 * nx, y: edge.y + 1.5 * ny, wallX: edge.x, wallY: edge.y, nx, ny };
+      const maxWidth = Math.min(30, edge.length - 0.12);
+      for (const width of [maxWidth, maxWidth * 0.66, maxWidth * 0.42, 1.52]) {
+        if (width < 1.5) continue;
+        const heightLimit = Math.min(25, Math.hypot(shape.bounds.right - shape.bounds.left, shape.bounds.bottom - shape.bounds.top));
+        let low = 0, high = heightLimit;
+        for (let step = 0; step < 8; step++) {
+          const height = (low + high) / 2;
+          if (roomRectangle({ door, width, height, scale: 1, rings })) low = height;
+          else high = height;
+        }
+        if (low < 1.55 || best && best.width * best.height >= width * low) continue;
+        best = { id, door, width, height: low, scale: 1, rings, name: profile.name, stores: [], windows: [] };
+      }
+    }
+    if (best && best.width * best.height >= 26) break;
+  }
+  if (!best) return null;
+  best.windows = addWindows(best, dry);
+  const { width, height } = best;
+  const furniture = [];
+  for (let x = 1; x <= width - 0.9; x += 2.1) furniture.push([x, 0.85]);
+  for (let y = 3; y <= height - 1.8; y += 2.2) {
+    furniture.push([width - 0.95, y]);
+    if (width > 3.8) furniture.push([0.95, y]);
+  }
+  if (height >= 2.8 && width >= 2.75) {
+    const count = Math.min(furniture.length, 9, Math.max(1, Math.round(Math.sqrt(width * height) / 2.2)));
+    for (let i = 0; i < count; i++) {
+      const [x, y] = furniture[Math.floor(i * furniture.length / count)];
+      const [label, items] = profile.stores[i % profile.stores.length];
+      best.stores.push({ x, y, label, ...items });
+    }
+    const houseSeed = [...shape.key].reduce((hash, char) => (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0, 0);
+    if (profile === profiles.home && count >= 3 && houseSeed % 23 === 0) {
+      const cabinet = best.stores[2];
+      Object.assign(cabinet, { label: 'Охотничий шкаф', shotgun: 1, shells: 4, ammo: 6 });
+    }
+  }
+  return best;
+}
+
+function worldRoom(shape) {
+  const x = Math.floor(shape.bounds.left / 128), y = Math.floor(shape.bounds.top / 128);
+  const id = `w:${x}:${y}:${shape.key}`;
+  if (!roomCache.has(id)) {
+    roomCache.set(id, generate(shape, id));
+    if (roomCache.size > 2048) roomCache.delete(roomCache.keys().next().value);
+  }
+  return roomCache.get(id);
+}
+
+function get(id) {
+  if (typeof id !== 'string') return undefined;
+  const match = /^w:(-?\d+):(-?\d+):([\w:-]{1,100})$/.exec(id);
+  if (!match) return undefined;
+  if (roomCache.has(id)) return roomCache.get(id);
+  const x = Number(match[1]) * 128, y = Number(match[2]) * 128;
+  if (x < -128 || y < -128 || x > box.right || y > box.bottom) return undefined;
+  for (const shape of buildingsIn({ left: x, top: y, right: x + 128, bottom: y + 128 })) {
+    if (shape.key === match[3] && Math.floor(shape.bounds.left / 128) * 128 === x &&
+        Math.floor(shape.bounds.top / 128) * 128 === y) return worldRoom(shape);
+  }
+  return undefined;
+}
+
+function onWorld(start) {
+  roadAt ||= roads();
+  const nearDoors = (view) => [...buildingsIn(view)].map(worldRoom).filter(Boolean);
+  return { ...start, layout: 'shared-map-1', box, buildingAt, dry,
+    latLon: grid.toGeo, nearbyShapes: (view) => [...buildingsIn(view)], wall: shotBlocked, nearDoors, interior: worldRoom,
+    byBuilding: { get, has: (id) => Boolean(get(id)) }, roadSurface: (x, y) => roadAt(x, y) || 'grass' };
+}
+
+module.exports = { onWorld };

@@ -49,7 +49,7 @@
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
     const { left, right, top, bottom } = world.bounds;
-    ctx.strokeRect(left, top, right - left, bottom - top);
+    if (!world.openWorld) ctx.strokeRect(left, top, right - left, bottom - top);
     for (const building of world.buildings) {
       if (building.door.x < bounds.left - 16 || building.door.x > bounds.right + 16 ||
           building.door.y < bounds.top - 16 || building.door.y > bounds.bottom + 16) continue;
@@ -176,8 +176,15 @@
     ctx.textAlign = 'center';
     for (const [index, item] of building.stores.entries()) {
       const empty = world.searched.includes(building.id + ':' + index);
-      ctx.fillStyle = empty ? '#574d42' : '#ac8247';
+      const cooler = item.label.includes('Холодильник');
+      const shelves = /Полк|Стеллаж/.test(item.label);
+      ctx.fillStyle = cooler ? '#bac8c6' : shelves ? '#8e785a' : empty ? '#574d42' : '#ac8247';
       ctx.fillRect(item.x - 0.8, item.y - 0.53, 1.6, 1.06);
+      if (cooler || shelves) {
+        ctx.fillStyle = '#3a3d38';
+        ctx.fillRect(item.x - 0.73, item.y - 0.02, 1.46, 0.06);
+        if (cooler) ctx.fillRect(item.x + 0.4, item.y + 0.12, 0.10, 0.3);
+      }
       ctx.fillStyle = '#f2e8d0';
       ctx.fillText(item.label + (empty ? ' · пусто' : ' · E'), item.x, item.y - 0.67);
     }

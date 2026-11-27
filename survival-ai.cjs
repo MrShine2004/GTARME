@@ -11,7 +11,7 @@ const gaits = Object.freeze({
 });
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const floor = (actor) => actor.inside || null;
-const stagger = (id) => (id * 23) % 109;
+const stagger = (id) => (Math.abs(id) * 23) % 109;
 
 function footstep(member) {
   const gait = gaits[member.gait] || gaits.walk;

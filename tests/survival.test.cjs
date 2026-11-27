@@ -7,6 +7,70 @@ const { buildingsIn } = require('../building-geometry.cjs');
 const { toWorld, rotation } = require('../dist/room-geometry.js');
 const { areaFor } = require('../survival-areas.cjs');
 const { rayBuilding } = require('../dist/geography.js');
+const { district } = require('../world-geography.cjs');
+const { coordinates, streamResidents, supplyCount } = require('../survival-population.cjs');
+
+function combatTestRooms(room) {
+  const { byBuilding, nearDoors } = room.area;
+  const fixtures = areaFor('kozmo').buildings.slice(0, 3);
+  const get = (id) => fixtures.find((entry) => entry.id === id) || byBuilding.get(id);
+  room.area = { ...room.area, byBuilding: { get, has: (id) => Boolean(get(id)) },
+    nearDoors: (view) => [...fixtures, ...nearDoors(view)] };
+  return fixtures;
+}
+
+test('different public spawn points share the free-roam map and remote buildings have real enterable interiors', () => {
+  const service = new Survival();
+  const join = (id, region) => service.sync(id, { survivalCommand: { id, action: 'join', region } }, 10000, true);
+  const a = join('west', 'kozmo');
+  const b = join('east', 'yoshkar');
+  const room = service.membership.get('west');
+  assert.equal(service.membership.get('east'), room);
+  assert(Math.hypot(a.self.x - b.self.x, a.self.y - b.self.y) > 20_000);
+  assert.equal(a.bounds.right, district.width);
+  assert.equal(a.bounds.bottom, district.height);
+  const border = room.settled;
+  const y = Array.from({ length: 96 }, (_, i) => border.top + 4 + i * 10).find((y) =>
+    [-2, -1, 0, 1, 2].every((offset) => room.area.dry(border.right + offset, y)));
+  assert(Number.isFinite(y));
+  const walker = { x: border.right - 1.6, y, inside: null };
+  for (let tick = 0; tick < 6; tick++) Survival.walk(walker, 0.52, 0, room.closed, room.area);
+  assert(walker.x > border.right + 1);
+  const place = district.settlements.find(({ name }) => name === 'Медведево');
+  const view = { left: place.x - 110, top: place.y - 110, right: place.x + 110, bottom: place.y + 110 };
+  const building = room.area.nearDoors(view).find((site) => site.stores.length > 0 && site.id.startsWith('w:'));
+  assert(building);
+  assert.equal(room.area.byBuilding.get(building.id), building);
+  const actor = room.members.get('west');
+  Object.assign(actor, building.door);
+  const before = service.snapshot(room, actor);
+  assert.notEqual(before.layout, a.layout);
+  assert(before.buildings.some(({ id }) => id === building.id));
+  assert(!before.buildings.some(({ id }) => id === a.buildings[0].id));
+  for (let i = 0; i < 12; i++) Survival.walk(actor, -building.door.nx * 0.18, -building.door.ny * 0.18, room.closed, room.area);
+  assert.equal(actor.inside, building.id);
+  assert(room.area.buildingAt(...Object.values(coordinates(room.area, actor))));
+  const store = building.stores[0];
+  assert(store.x < 1.1 || store.y < 1.1 || store.x > building.width - 1.1);
+  Object.assign(actor, { x: store.x, y: store.y + 0.9 });
+  assert.match(service.interact(room, actor, { action: 'use' }, 10001), /Припасы/);
+  streamResidents(room, [place]);
+  const enemy = room.zombies.find((z) => z.block);
+  assert(enemy);
+  enemy.health = 0;
+  streamResidents(room, [district.spawn]);
+  streamResidents(room, [place]);
+  assert(!room.zombies.some((z) => z.id === enemy.id && z.health > 0));
+});
+
+test('difficulty changes expected supplies without rounding every single item up on hard', () => {
+  const totals = ['easy', 'normal', 'hard'].map((level) =>
+    Array.from({ length: 800 }, (_, i) => supplyCount({ seed: 421, level }, `shop:${i}:water`, 1))
+      .reduce((sum, count) => sum + count, 0));
+  assert(totals[0] > totals[1] && totals[1] > totals[2]);
+  assert.equal(totals[1], 800);
+  assert(Math.abs(totals[2] / 800 - 0.65) < 0.08);
+});
 
 test('the larger districts preserve their starter shelter and check the same real walls farther out', () => {
   const known = [
@@ -56,7 +120,7 @@ test('regional starts use real covered streets and preserve the host difficulty'
   assert.equal(village.team.length, 1);
   assert.equal(join('bad', 'create', 'uncovered', 'normal'), null);
   for (const state of [city, town, village]) {
-    assert(state.buildings.length >= 25);
+    assert(state.buildings.length > 0, 'the spawn streams its nearby building layouts');
     const { x, y } = state.origin;
     assert(x > state.bounds.left && x < state.bounds.right);
     assert(y > state.bounds.top && y < state.bounds.bottom);
@@ -80,7 +144,7 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   assert.equal(send('second', 'use-item', { item: 'water' }).self.inventory.water, 1);
   assert.equal(send('second', 'use-item', { item: 'food' }).self.needs.fed, 100);
   assert.equal(send('second', 'use-item', { item: 'hammer' }).self.inventory.hammer, undefined);
-  const home = joined.buildings[0];
+  const [home, , workshop] = combatTestRooms(room);
   Object.assign(a, { x: 2, y: 3.3, inside: home.id });
   assert.equal(send('first', 'use').self.inventory.jacket, 1);
   assert.equal(send('first', 'use-item', { item: 'jacket' }).self.coat, true);
@@ -101,7 +165,6 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   assert.equal(send('first', 'use-item', { item: 'kits' }).self.needs.wounds, 0);
   a.kits = 1;
   assert.equal(Object.keys(service.snapshot(room, a).self.inventory).length, 8);
-  const workshop = joined.buildings.find(({ name }) => name === 'Мастерская');
   Object.assign(a, { x: 2, y: 4.2, inside: workshop.id });
   assert.equal(send('first', 'use').self.inventory.hammer, undefined, 'a new stack requires an empty slot');
   a.food = a.water = a.boards = a.jacket = 0;
@@ -121,7 +184,7 @@ test('guns require the right ammunition and melee condition remains with transfe
   send('second', 'join', { code: joined.code });
   const room = service.membership.get('first');
   const a = room.members.get('first'), b = room.members.get('second');
-  const store = joined.buildings.find(({ name }) => name === 'Охотничий склад');
+  const [home, store] = combatTestRooms(room);
   Object.assign(a, { x: 2, y: 3.3, inside: store.id });
   assert.equal(send('first', 'use').self.inventory.shotgun, 1);
   send('first', 'use-item', { item: 'shotgun' });
@@ -150,7 +213,6 @@ test('guns require the right ammunition and melee condition remains with transfe
   Object.assign(b, { x: 6.5, y: 7, inside: store.id });
   assert.equal(send('first', 'give', { item: 'shotgun' }).self.weapon, null);
   assert.equal(service.sync('second', {}, now, true).self.equipment.shotgun.rounds, 2);
-  const home = joined.buildings[0];
   Object.assign(a, { x: 7, y: 3.3, inside: home.id });
   assert.equal(send('first', 'use').self.inventory.knife, 1);
   send('first', 'use-item', { item: 'knife' });
@@ -174,10 +236,11 @@ test('players share a real-map shelter and sound can draw a resident through a b
   const first = request('alpha', 'create');
   const second = request('beta', 'join', { code: first.code });
   assert.equal(second.team.length, 2);
-  const building = first.buildings[0], door = building.door;
+  const room = service.membership.get('alpha');
+  const [building] = combatTestRooms(room);
+  const { door } = building;
   assert([...buildingsIn({ left: door.x - 20, right: door.x + 20, top: door.y - 20, bottom: door.y + 20 })]
     .some(({ key }) => key === building.id));
-  const room = service.membership.get('alpha');
   const a = room.members.get('alpha'), b = room.members.get('beta');
   for (const actor of [a, b]) {
     Object.assign(actor, door);
@@ -247,7 +310,6 @@ test('cleared residents stay cleared, while outside groups use only verified roa
   }, now, true);
   const before = join('a', 'create');
   const room = service.membership.get('a');
-  assert(room.zombies.some(({ inside }) => inside));
   assert(room.zombies.some(({ inside }) => !inside));
   room.zombies.forEach((z) => { z.health = 0; });
   service.tick(now += 100);

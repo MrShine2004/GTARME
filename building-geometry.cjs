@@ -12,9 +12,19 @@ function readBuildings(filename) {
   if (result) chunks.delete(filename);
   else {
     const records = JSON.parse(fs.readFileSync(path.join(__dirname, 'dist', filename), 'utf8'));
-    result = records.filter(({ layer }) => layer === 'buildings').map(({ id, geometry }) => ({
-      id, rings: geo.ringsOf(geometry), bounds: geo.boundsOf(geometry.points),
-    }));
+    result = new Map();
+    for (const { id, layer, geometry } of records) {
+      if (layer !== 'buildings') continue;
+      const building = { id, rings: geo.ringsOf(geometry), bounds: geo.boundsOf(geometry.points), kind: geometry.kind };
+      const { left, right, top, bottom } = building.bounds;
+      for (let x = Math.floor(left / 128); x <= Math.floor(right / 128); x++) {
+        for (let y = Math.floor(top / 128); y <= Math.floor(bottom / 128); y++) {
+          const key = `${x}:${y}`;
+          if (!result.has(key)) result.set(key, []);
+          result.get(key).push(building);
+        }
+      }
+    }
   }
   chunks.set(filename, result);
   if (chunks.size > 24) chunks.delete(chunks.keys().next().value);
@@ -24,13 +34,18 @@ function readBuildings(filename) {
 function* buildingsIn(box) {
   const seen = new Set();
   for (const { filename, region } of geo.filesIn(manifest, box)) {
-    for (const building of readBuildings(filename)) {
-      const { id, bounds } = building;
-      if (bounds.left > box.right || bounds.right < box.left || bounds.top > box.bottom || bounds.bottom < box.top) continue;
-      const key = `${region}:${id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      yield { ...building, key };
+    const cells = readBuildings(filename);
+    for (let x = Math.floor(box.left / 128); x <= Math.floor(box.right / 128); x++) {
+      for (let y = Math.floor(box.top / 128); y <= Math.floor(box.bottom / 128); y++) {
+        for (const building of cells.get(`${x}:${y}`) || []) {
+          const { id, bounds } = building;
+          if (bounds.left > box.right || bounds.right < box.left || bounds.top > box.bottom || bounds.bottom < box.top) continue;
+          const key = `${region}:${id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          yield { ...building, key };
+        }
+      }
     }
   }
 }

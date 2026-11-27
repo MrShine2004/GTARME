@@ -1104,7 +1104,8 @@
   function survivalGoal() {
     const { phase, population } = survivalWorld;
     if (phase === 'lost') return 'Группа погибла';
-    return population.residents ? `Местные заражённые: ${population.residents}/${population.total}` : 'Район зачищен';
+    return population.residents ? `Местные заражённые: ${population.residents}` :
+      population.total ? 'Район зачищен' : 'Поблизости нет местных заражённых';
   }
 
   function receiveSurvival(state, pending, error) {
@@ -2451,7 +2452,7 @@
       paintFerryRoutes(ctx, scale);
       if (full) paintBoundary(ctx, scale);
     }
-    if (survivalWorld) {
+    if (survivalWorld && !survivalWorld.openWorld) {
       const zone = survivalWorld.bounds;
       ctx.fillStyle = '#d69c4420';
       ctx.strokeStyle = '#f1bd76';
@@ -2943,14 +2944,14 @@
       if (nextOpen) closeMapButton.focus();
     }
     if (nextOpen && survivalWorld) {
-      const zone = survivalWorld.bounds;
+      const focus = survivalWorld.mapFocus;
       const screen = overview.getBoundingClientRect();
       const base = mapTransform(screen.width, screen.height, true).scale / overviewView.zoom;
-      const fitted = Math.min(screen.width / (zone.right - zone.left), screen.height / (zone.bottom - zone.top));
+      const fitted = Math.min(screen.width, screen.height) / 1100;
       overviewView.zoom = base > 0 ? clamp(fitted * 0.80 / base, 1, 512) : 1;
       mapZoomOut.disabled = overviewView.zoom === 1;
       mapZoomIn.disabled = overviewView.zoom === 512;
-      panMap((zone.left + zone.right) / 2, (zone.top + zone.bottom) / 2);
+      panMap(focus.x, focus.y);
     } else if (nextOpen) redrawOverview();
     else {
       overviewImageryView = null;
@@ -3393,7 +3394,7 @@
     if (survivalWorld && !survivalMenu.hidden) {
       const { code, location, level } = survivalWorld;
       const visibility = code === 'public' ? 'Общая сессия' : `Код группы ${code}`;
-      survivalStatus.textContent = `${location} · ${scenarios.difficulty[level].label} · ${visibility} · ${survivalGoal()}`;
+      survivalStatus.textContent = `Старт группы: ${location} · ${scenarios.difficulty[level].label} · ${visibility} · ${survivalGoal()}`;
     }
     updateSeatMenu();
     updateServices();

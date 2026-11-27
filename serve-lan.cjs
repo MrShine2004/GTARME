@@ -233,7 +233,7 @@ const server = http.createServer((request, response) => {
             }
             players.set(data.id, player);
             response.end(JSON.stringify({ survival: coop, worldTime: now,
-              weather: conditionsAt(coop.origin.x, coop.origin.y, now) }));
+              weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) }));
             return;
           }
           fleet.sync(data.id, player, data, previous, now, locked);

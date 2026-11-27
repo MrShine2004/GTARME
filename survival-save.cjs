@@ -7,7 +7,7 @@ const { difficulty, locations } = require('./dist/survival-scenarios.js');
 const items = require('./dist/survival-items.js');
 const { models } = require('./dist/car-models.js');
 const { stopped, riding, exitFor } = require('./survival-transport.cjs');
-const { drySegment, coordinates } = require('./survival-population.cjs');
+const { drySegment } = require('./survival-population.cjs');
 
 const maxRooms = 24;
 const maxBytes = 4 * 1024 * 1024;
@@ -25,7 +25,8 @@ function roomMetadata(data, now) {
       !integer(data.initialResidents, maxZombies) || !['zombies', 'stock', 'searched', 'closed', 'ground', 'boards', 'vehicles']
         .every((key) => Array.isArray(data[key]))) return null;
   const publicCode = data.region === 'kozmo' && data.level === 'normal' ? 'public' : `public:${data.region}:${data.level}`;
-  if (data.publicRoom ? data.code !== publicCode : !/^[a-f0-9]{8}$/.test(data.code)) return null;
+  const sharedCode = data.level === 'normal' ? 'public' : `public:kozmo:${data.level}`;
+  if (data.publicRoom ? data.code !== publicCode && data.code !== sharedCode : !/^[a-f0-9]{8}$/.test(data.code)) return null;
   const { code, publicRoom, region, level, seed, started } = data;
   return { code, publicRoom, region, level, seed, started };
 }
@@ -143,11 +144,11 @@ function readCharacter(area, data, now) {
 function writeRoom(room, now) {
   return {
     code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
-    layout: room.area.layout,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
     migrationIndex: room.migrationIndex,
     hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
-    zombies: room.zombies.filter(({ health }) => health > 0).slice(0, maxZombies).map((z) => writeZombie(z, now)),
+    zombies: room.zombies.filter(({ health, block }) => health > 0 && !block).slice(0, maxZombies).map((z) => writeZombie(z, now)),
+    clearedBlocks: [...(room.clearedBlocks || [])],
     ground: room.ground.slice(0, 80).map(({ x, y, inside, item, count, gear }) => ({
       x, y, inside, item, count, gear: gear && { rounds: gear.rounds, condition: gear.condition },
     })),
@@ -160,28 +161,33 @@ function writeRoom(room, now) {
 
 function readRoom(room, data, now) {
   const { area } = room;
-  const newResidents = [];
-  if (!data.layout && area.formerBounds && data.phase !== 'lost') {
-    const { left, right, top, bottom } = area.formerBounds;
-    for (const resident of room.zombies) {
-      const { x, y } = coordinates(area, resident);
-      if (x < left || x > right || y < top || y > bottom) newResidents.push(resident);
-    }
-  }
-  const containers = new Set(area.buildings.flatMap((building) => building.stores.map((_, index) => `${building.id}:${index}`)));
-  const windows = new Set(area.buildings.flatMap((building) => (building.windows || []).map(({ id }) => id)));
-  room.searched = new Map(limit(data.searched, containers.size).filter((key) => containers.has(key)).map((key) => [key, true]));
+  const split = (key) => {
+    if (typeof key !== 'string') return [];
+    const end = key.lastIndexOf(':');
+    return end < 0 ? [] : [key.slice(0, end), Number(key.slice(end + 1))];
+  };
+  const container = (key) => {
+    const [id, index] = split(key);
+    return Number.isInteger(index) && Boolean(area.byBuilding.get(id)?.stores[index]);
+  };
+  const shutter = (key) => {
+    const [id] = split(key);
+    return typeof id === 'string' && Boolean(area.byBuilding.get(id.replace(/:window$/, ''))?.windows.some(({ id }) => id === key));
+  };
+  room.searched = new Map(limit(data.searched, 65536).filter(container).map((key) => [key, true]));
   room.stock = new Map();
-  for (const entry of limit(data.stock, containers.size)) {
-    if (!Array.isArray(entry) || !containers.has(entry[0]) || room.searched.has(entry[0]) ||
+  for (const entry of limit(data.stock, 65536)) {
+    if (!Array.isArray(entry) || !container(entry[0]) || room.searched.has(entry[0]) ||
         !entry[1] || typeof entry[1] !== 'object') continue;
     const stock = Object.fromEntries(Object.keys(items).map((key) => [key, integer(entry[1][key], 10000) ? entry[1][key] : 0]));
     if (Object.values(stock).some(Boolean)) room.stock.set(entry[0], stock);
   }
-  room.closed = new Set(limit(data.closed, area.byBuilding.size).filter((id) => area.byBuilding.has(id)));
-  room.boards = new Map(limit(data.boards, area.byBuilding.size).filter((entry) =>
+  room.closed = new Set(limit(data.closed, 65536).filter((id) => area.byBuilding.has(id)));
+  room.boards = new Map(limit(data.boards, 65536).filter((entry) =>
     Array.isArray(entry) && area.byBuilding.has(entry[0]) && integer(entry[1], 6)));
-  room.openWindows = new Set(limit(data.openWindows, windows.size).filter((id) => windows.has(id)));
+  room.openWindows = new Set(limit(data.openWindows, 65536).filter(shutter));
+  room.clearedBlocks = new Map(limit(data.clearedBlocks, 65536).filter((entry) => Array.isArray(entry) && typeof entry[0] === 'string' &&
+    /^\d{1,4}:\d{1,4}$/.test(entry[0]) && integer(entry[1], 4095)));
   for (const entry of limit(data.characters, 24)) {
     const character = readCharacter(area, entry, now);
     if (character && !room.characters.has(character.profile)) room.characters.set(character.profile, character);
@@ -204,10 +210,6 @@ function readRoom(room, data, now) {
   room.fleet.vehicles = vehicles;
   room.initialResidents = Math.max(data.initialResidents, room.zombies.filter((z) => z.resident).length);
   room.serial = Math.max(integer(data.serial, 1e9) ? data.serial : 0, ...zombies.keys());
-  for (const z of newResidents.slice(0, maxZombies - Math.max(room.initialResidents, room.zombies.length))) {
-    room.zombies.push({ ...z, id: ++room.serial });
-    room.initialResidents++;
-  }
   room.migrationIndex = integer(data.migrationIndex, 1e9) ? data.migrationIndex : 0;
   room.nextHorde = now + (finite(data.hordeIn, 600000) ? data.hordeIn : 300000);
   room.nextWanderer = now + (finite(data.wandererIn, 600000) ? data.wandererIn : 95000);

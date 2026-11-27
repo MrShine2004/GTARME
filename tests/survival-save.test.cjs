@@ -183,25 +183,3 @@ test('a character requires its own proof and keeps its position, gear and needs 
     [returned.self.x, returned.self.y, returned.self.angle, returned.self.health, returned.self.coat]);
   assert(!Object.hasOwn(back.self, 'profile'));
 });
-
-test('opening an older cleared district populates only the newly added outskirts', async (t) => {
-  const { filename } = temporarySave(t);
-  const world = regularRoom();
-  world.zombies = [];
-  const save = createSave(filename, { report: assert.fail });
-  assert.equal(await save.flush(new Map([[world.code, world]]), now), true);
-  const legacy = JSON.parse(fs.readFileSync(filename, 'utf8'));
-  delete legacy.rooms[0].layout;
-  fs.writeFileSync(filename, JSON.stringify(legacy));
-  const resumed = save.load(now, factory).get(world.code);
-  const { left, right, top, bottom } = resumed.area.formerBounds;
-  const { coordinates } = require('../survival-population.cjs');
-  assert(resumed.zombies.length > 0);
-  assert(resumed.zombies.every((z) => {
-    const { x, y } = coordinates(resumed.area, z);
-    return x < left || x > right || y < top || y > bottom;
-  }));
-  assert.equal(resumed.initialResidents, world.initialResidents + resumed.zombies.length);
-  assert.equal(await save.flush(new Map([[world.code, resumed]]), now), true);
-  assert.equal(save.load(now, factory).get(world.code).initialResidents, resumed.initialResidents);
-});

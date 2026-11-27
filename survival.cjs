@@ -2,19 +2,25 @@
 
 const { createHash, randomBytes } = require('node:crypto');
 const { areaFor } = require('./survival-areas.cjs');
+const { onWorld } = require('./survival-world.cjs');
 const { difficulty } = require('./dist/survival-scenarios.js');
 const { daylight } = require('./dist/weather-view.js');
-const { seedPopulation, migrations, coordinates } = require('./survival-population.cjs');
+const { seedPopulation, migrations, coordinates, streamResidents, supplyCount } = require('./survival-population.cjs');
 const { footstep, updateZombies } = require('./survival-ai.cjs');
 const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const near = ({ x, y }, radius) => ({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
+function layoutFor(area, member) {
+  const { x, y } = coordinates(area, member);
+  return `${area.layout}:${Math.floor(x / 48)}:${Math.floor(y / 48)}:${member.inside || ''}`;
+}
 const profileDigest = (key) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) ?
   createHash('sha256').update(key, 'hex').digest('hex') : null;
 const tabIdentity = (id, token) => typeof token === 'string' && /^[a-f0-9]{48}$/.test(token) ?
   'tab:' + createHash('sha256').update(id + ':' + token).digest('hex') : id;
+const publicCode = (level) => level === 'normal' ? 'public' : `public:kozmo:${level}`;
 const doorIn = (b) => ({ x: b.width / 2, y: b.height - 0.9 });
 const items = require('./dist/survival-items.js');
 const capacity = 9;
@@ -170,8 +176,9 @@ function sustain(member, dt, conditions) {
 }
 
 function createRoom({ code, publicRoom, region, level, seed, started }, now) {
-  const area = areaFor(region);
-  if (!area) return null;
+  const start = areaFor(region);
+  if (!start) return null;
+  const area = onWorld(start);
   let state = seed;
   const random = () => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -181,8 +188,12 @@ function createRoom({ code, publicRoom, region, level, seed, started }, now) {
     nextHorde: now + 300000 / difficulty[level].alert, nextWanderer: now + 95000 / difficulty[level].alert,
     members: new Map(), characters: new Map(), zombies: [], searched: new Map(), stock: new Map(), ground: [],
     boards: new Map(), closed: new Set(), openWindows: new Set(), flashes: [], noises: new Map(),
-    serial: 0, last: now, lastActive: now, started, fleet: transport.createTransport(area, now, { random }) };
-  seedPopulation(room);
+    serial: 0, last: now, lastActive: now, started, fleet: transport.createTransport(start, now, { random }),
+    settled: start.box, openedBlocks: new Set(), clearedBlocks: new Map() };
+  room.fleet.exitClear = (p) => area.dry(p.x, p.y);
+  seedPopulation({ ...room, area: start }, { indoor: false });
+  room.initialResidents = room.zombies.length;
+  room.serial = room.zombies.at(-1)?.id || 0;
   return room;
 }
 
@@ -217,8 +228,10 @@ class Survival {
     const privateRoom = command.action === 'create';
     const publicRoom = !privateRoom && !command.code;
     if (!privateRoom && (!publicRoom && (typeof command.code !== 'string' || !/^[a-f0-9]{8}$/.test(command.code)))) return null;
-    const code = privateRoom ? randomBytes(4).toString('hex') : command.code ||
-      (region === 'kozmo' && level === 'normal' ? 'public' : `public:${region}:${level}`);
+    let code = command.code || publicCode(level);
+    if (privateRoom) {
+      do { code = randomBytes(4).toString('hex'); } while (this.rooms.has(code));
+    }
     const room = this.rooms.get(code);
     if (room?.phase === 'active' || !publicRoom && !privateRoom) return room;
     const discard = !room && this.rooms.size >= 24 && [...this.rooms.values()].filter((entry) => !entry.members.size)
@@ -252,7 +265,8 @@ class Survival {
         if (room.members.size >= 6) { deny('full'); return null; }
         if (room.phase === 'lost' && !resumed) { deny('lost'); return null; }
         const key = profile || tabIdentity(id, data.sessionToken);
-        const character = room.characters.get(key) || newMember(id, room.area.origin, now);
+        const origin = room.publicRoom && !resumed ? areaFor(command.region)?.origin || room.area.origin : room.area.origin;
+        const character = room.characters.get(key) || newMember(id, origin, now);
         Object.assign(character, { id, key, profile, last: now });
         room.members.set(id, character);
         room.characters.delete(key);
@@ -274,7 +288,7 @@ class Survival {
       member.ack = { id: command.id, message: this.interact(room, member, command, now) };
     }
     this.seatMembers(room);
-    return this.snapshot(room, member, data.survivalLayout !== room.area.layout);
+    return this.snapshot(room, member, data.survivalLayout !== layoutFor(room.area, member));
   }
 
   seatMembers(room) {
@@ -396,8 +410,7 @@ class Survival {
         if (slot >= 0) {
           if (room.searched.has(key)) return 'Контейнер уже пуст.';
           const stock = room.stock.get(key) || Object.fromEntries(itemKeys.map((type) =>
-            [type, Math.ceil((building.stores[slot][type] || 0) * (items[type].weapon || type === 'jacket' ?
-              1 : difficulty[room.level].supplies))]));
+            [type, supplyCount(room, key + ':' + type, building.stores[slot][type] || 0)]));
           let taken = 0;
           for (const type of itemKeys) {
             const count = Math.min(stock[type], fits(member, type));
@@ -550,7 +563,6 @@ class Survival {
   tick(now) {
     for (const room of this.rooms.values()) {
       const { area } = room;
-      const { origin } = area;
       const dt = Math.max(0, Math.min(0.15, (now - room.last) / 1000));
       room.last = now;
       if (!room.members.size) {
@@ -562,8 +574,10 @@ class Survival {
       if (room.phase === 'lost') continue;
       const living = [...room.members.values()].filter((member) => member.health > 0);
       if (!living.length) { room.phase = 'lost'; continue; }
-      const conditions = this.conditionsAt(origin.x, origin.y, now)?.weather;
-      const sun = daylight(now, area.geo.lat, area.geo.lon);
+      const focus = coordinates(area, living[0]);
+      const conditions = this.conditionsAt(focus.x, focus.y, now)?.weather;
+      const { lat, lon } = area.latLon(focus.x, focus.y);
+      const sun = daylight(now, lat, lon);
       room.visibility = Math.max(0.30, (1 - 0.43 * sun.night - (conditions?.cloudVisual || 0) * 0.10) *
         (1 - 0.65 * (conditions?.fogVisual || 0) - 0.21 * (conditions?.snowVisual || 0)));
       for (const [id, noise] of room.noises) if (noise.until <= now) room.noises.delete(id);
@@ -575,7 +589,9 @@ class Survival {
         }
         finishReload(member, now);
         const { x, y } = member.move;
-        const step = dt * sustain(member, dt, conditions) / Math.max(1, Math.hypot(x, y));
+        const at = coordinates(area, member);
+        const localWeather = member === living[0] ? conditions : this.conditionsAt(at.x, at.y, now)?.weather;
+        const step = dt * sustain(member, dt, localWeather) / Math.max(1, Math.hypot(x, y));
         if (!member.vehicle && member.moving) {
           const { x: beforeX, y: beforeY } = coordinates(area, member);
           walk(member, x * step, y * step, room.closed, area);
@@ -589,6 +605,7 @@ class Survival {
         if (vehicle.speed > 0.9) noises.push({ x: vehicle.x, y: vehicle.y, inside: null, range: Math.min(32, 8 + vehicle.speed * 2) });
       }
       const positions = living.map((member) => coordinates(area, member));
+      streamResidents(room, positions);
       room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
         (now >= z.expires || z.route && z.waypoint >= z.route.length) &&
         positions.every((point) => distance(point, coordinates(area, z)) > 76)));
@@ -599,7 +616,8 @@ class Survival {
 
   snapshot(room, self, includeBuildings = true) {
     const { area } = room;
-    const { origin, buildings } = area;
+    const { origin } = area;
+    const at = coordinates(area, self);
     const entity = ({ id, x, y, angle, inside, health, gait, vehicle, seat }) => ({ id, x, y, angle, inside, health, gait, vehicle, seat });
     const observable = (actor) => actor === self || inView(area, self, actor) && sees(room, self, actor);
     const team = [...room.members.values()].filter(observable);
@@ -609,9 +627,22 @@ class Survival {
         room.openWindows.has(shutter.id) && observable({ x: shutter.x, y: building.height - 0.9, inside: building.id })))
       .map(({ id }) => id);
     for (const actor of [...team, ...zombies]) if (actor.inside && !revealed.includes(actor.inside)) revealed.push(actor.inside);
+    const layout = layoutFor(area, self);
+    let buildings;
+    if (includeBuildings) {
+      const nearby = area.nearDoors(near(at, 108));
+      const required = [self.inside, ...revealed].filter(Boolean).map((id) => area.byBuilding.get(id)).filter(Boolean);
+      buildings = [...new Set([...required, ...nearby])];
+    }
+    const inStart = at.x >= room.settled.left && at.x <= room.settled.right &&
+      at.y >= room.settled.top && at.y <= room.settled.bottom;
+    const local = room.zombies.filter((z) => z.resident && (inStart && !z.block || distance(coordinates(area, z), at) <= 160));
+    const stateBuildings = new Set([...area.nearDoors(near(at, 28)).map(({ id }) => id), ...revealed, self.inside]);
+    const nearbyWindows = new Set([...stateBuildings].filter(Boolean)
+      .flatMap((id) => area.byBuilding.get(id)?.windows.map((shutter) => shutter.id) || []));
     return { code: room.publicRoom ? 'public' : room.code, phase: room.phase, started: room.started,
-      location: area.label, level: room.level, bounds: area.box,
-      population: { total: room.initialResidents, residents: room.zombies.filter((z) => z.resident && z.health > 0).length },
+      location: area.label, level: room.level, bounds: area.box, openWorld: true, mapFocus: { x: at.x, y: at.y },
+      population: { total: inStart ? room.initialResidents : local.length, residents: local.filter((z) => z.health > 0).length },
       self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
         weight: weight(self), capacity, slots, coat: self.coat, weapon: self.weapon,
         equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => [item, { ...gear }])),
@@ -623,9 +654,12 @@ class Survival {
         .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage }) =>
           ({ id, x, y, angle, speed, reverse: motion.speed < -0.1, type, model, color, driver, seats, locked,
             condition: Math.round(condition), fuel: Math.round(fuel), ramp, cage })),
-      ...(includeBuildings ? { buildings } : {}), layout: area.layout,
-      searched: [...room.searched.keys()], closed: [...room.closed], fortifications: Object.fromEntries(room.boards), origin,
-      openWindows: [...room.openWindows], nearbyWindow: nearestWindow(room, self)?.id,
+      ...(includeBuildings ? { buildings } : {}), layout,
+      searched: [...stateBuildings].filter(Boolean).flatMap((id) =>
+        (area.byBuilding.get(id)?.stores || []).map((_, i) => id + ':' + i).filter((key) => room.searched.has(key))),
+      closed: [...stateBuildings].filter((id) => room.closed.has(id)),
+      fortifications: Object.fromEntries([...stateBuildings].filter((id) => room.boards.has(id)).map((id) => [id, room.boards.get(id)])), origin,
+      openWindows: [...nearbyWindows].filter((id) => room.openWindows.has(id)), nearbyWindow: nearestWindow(room, self)?.id,
       ground: room.ground.filter((p) => p.inside === self.inside && distance(p, self) <= 30 && visible(area, self, p)),
       revealed };
   }
