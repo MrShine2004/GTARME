@@ -1,6 +1,5 @@
 'use strict';
 
-// Глобальный отлов ошибок, чтобы Layero показала их в логах
 process.on('uncaughtException', (err) => {
   console.error('[FATAL ERROR] Необработанная ошибка:', err);
   process.exit(1);
@@ -66,9 +65,9 @@ if (!fs.existsSync(root)) {
 }
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
-// --- ОБЪЯВЛЯЕМ ПЕРЕМЕННЫЕ НА УРОВНЕ ФАЙЛА ---
+// --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
 let players, save, survival, closing, overworld, races, fleet, npc, services, police, worldShots, processedShots;
-let initialized = false; // Флаг готовности приложения
+let isReady = false;
 
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -77,16 +76,15 @@ const mime = new Map([
   ['.json', 'application/json; charset=utf-8'],
   ['.webp', 'image/webp'],
 ]);
-
 const carModels = new Set([
   'vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'chevrolet-niva',
   'granta', 'priora', 'vesta', 'vaz2109', 'vaz2110', 'camry', 'octavia', 'duster', 'nexia', 'sandero',
   'sport', 'suv', 'taxi',
 ]);
-
 const transportTypes = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'van', 'tractor',
   'plane', 'helicopter', 'skis', 'jetski', 'motorboat', 'kayak']);
 
+// --- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ---
 function ipv4Bits(address) {
   return address.split('.').reduce((bits, octet) => (bits << 8) | Number(octet), 0);
 }
@@ -160,6 +158,7 @@ function multiplayerSnapshot(now = Date.now()) {
   return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now };
 }
 
+// --- СЕТЕВЫЕ НАСТРОЙКИ ДЛЯ LAN ---
 const loopback = !isCloud && host === '127.0.0.1';
 let mask = 0;
 let subnet = 0;
@@ -170,15 +169,9 @@ if (!isCloud) {
   subnet = ipv4Bits(host) & mask;
 }
 
+// --- СОЗДАНИЕ HTTP СЕРВЕРА ---
 console.log('[BOOT] Создание HTTP-сервера...');
 const server = http.createServer((request, response) => {
-  
-  // Если инициализация еще не завершена, отвечаем 503 (Service Unavailable)
-  if (!initialized) {
-    response.writeHead(503, { 'Retry-After': '5', 'Content-Type': 'text/plain; charset=utf-8' }).end('Starting up, please wait...');
-    return;
-  }
-
   if (!isCloud) {
     const remote = request.socket.remoteAddress;
     if (!net.isIPv4(remote) || (ipv4Bits(remote) & mask) !== subnet) {
@@ -186,8 +179,24 @@ const server = http.createServer((request, response) => {
       return;
     }
   }
-
+  
   const pathname = request.url.split('?')[0];
+  
+  if (pathname === '/' && !isReady) {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end('<h1>Server is starting, please wait...</h1>');
+    return;
+  }
+
+  if (pathname === '/healthz') {
+    response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end('ok');
+    return;
+  }
+  
+  if (pathname === '/multiplayer' && !isReady) {
+    response.writeHead(503, { 'Content-Type': 'text/plain' }).end('Starting...');
+    return;
+  }
+
   if (pathname === '/map-config.js' && request.method === 'GET') {
     const googleOnly = process.env.MAP_PROFILE === 'google';
     response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -201,11 +210,7 @@ const server = http.createServer((request, response) => {
       .end(JSON.stringify({ googleMapsKey }));
     return;
   }
-  if (pathname === '/healthz' && request.method === 'GET') {
-    // Healthcheck всегда отвечает 200, чтобы Layero не убил контейнер
-    response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end('ok');
-    return;
-  }
+  
   if (pathname === '/multiplayer') {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -337,68 +342,75 @@ const server = http.createServer((request, response) => {
   });
 });
 
+// --- ИНИЦИАЛИЗАЦИЯ ИГРЫ ---
+function initGame() {
+  console.log('[BOOT] Инициализация Survival...');
+  players = new Map();
+  save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
+  survival = new Survival(conditionsAt, { save });
+  
+  console.log('[BOOT] Инициализация RaceRooms...');
+  closing = false;
+  overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
+  races = new RaceRooms();
+  
+  console.log('[BOOT] Инициализация Fleet...');
+  fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
+  
+  console.log('[BOOT] Инициализация Npc...');
+  npc = new NpcTransport(fleet);
+  fleet.npc = npc;
+  
+  console.log('[BOOT] Инициализация Services...');
+  services = new TransportServices(npc);
+  npc.services = services;
+  
+  console.log('[BOOT] Инициализация Police...');
+  police = new PoliceDispatch(npc);
+  npc.police = police;
+  
+  worldShots = new Map();
+  processedShots = new Map();
+
+  console.log('[BOOT] Запуск таймеров...');
+  setInterval(() => {
+    const now = Date.now();
+    prunePlayers(now);
+    fleet.tick(overworld(), now);
+  }, 1000).unref();
+
+  setInterval(() => {
+    const now = Date.now();
+    npc.update(overworld(), now);
+    if (!closing) save?.tick(survival.rooms, now);
+  }, 80).unref();
+  setInterval(() => survival.tick(Date.now()), 33).unref();
+
+  isReady = true;
+  console.log('[SUCCESS] Игра успешно инициализирована и готова к работе!');
+}
+
 server.on('error', (error) => {
   console.error('[SERVER ERROR]', error.message);
   process.exitCode = 1;
 });
+
+if (save) {
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    server.close();
+    save.flush(survival.rooms, Date.now()).then(() => process.exit(process.exitCode || 0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
 
 console.log('[BOOT] Попытка запустить сервер...');
 server.listen(port, host, () => {
   const boundPort = server.address().port;
   const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort}` : `http://${host}:${boundPort}/`;
   console.log(base);
-
-  // --- АСИНХРОННАЯ ИНИЦИАЛИЗАЦИЯ ---
-  // Запускаем тяжелую инициализацию в фоне, чтобы сервер начал принимать запросы
-  setImmediate(() => {
-    console.log('[BOOT] Инициализация переменных и систем...');
-    try {
-      players = new Map();
-      save = process.env.SURVIVAL_SAVE_FILE ? createSave(process.env.SURVIVAL_SAVE_FILE) : null;
-      survival = new Survival(conditionsAt, { save });
-      closing = false;
-      overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
-      races = new RaceRooms();
-      fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
-      npc = new NpcTransport(fleet);
-      fleet.npc = npc;
-      services = new TransportServices(npc);
-      npc.services = services;
-      police = new PoliceDispatch(npc);
-      npc.police = police;
-      worldShots = new Map();
-      processedShots = new Map();
-
-      console.log('[BOOT] Запуск таймеров...');
-      setInterval(() => {
-        const now = Date.now();
-        prunePlayers(now);
-        fleet.tick(overworld(), now);
-      }, 1000).unref();
-
-      setInterval(() => {
-        const now = Date.now();
-        npc.update(overworld(), now);
-        if (!closing) save?.tick(survival.rooms, now);
-      }, 80).unref();
-      setInterval(() => survival.tick(Date.now()), 33).unref();
-
-      if (save) {
-        const shutdown = () => {
-          if (closing) return;
-          closing = true;
-          server.close();
-          save.flush(survival.rooms, Date.now()).then(() => process.exit(process.exitCode || 0));
-        };
-        process.once('SIGINT', shutdown);
-        process.once('SIGTERM', shutdown);
-      }
-      
-      initialized = true;
-      console.log('[BOOT] Инициализация завершена. Приложение готово.');
-    } catch (err) {
-      console.error('[FATAL ERROR] Ошибка при инициализации:', err);
-      process.exit(1);
-    }
-  });
+  
+  setTimeout(initGame, 100);
 });
