@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const Fleet = require('./fleet.cjs');
+const { emit } = require('./survival-sound.cjs');
 const { district } = require('./world-geography.cjs');
 const { models } = require('./dist/car-models.js');
 const physics = require('./dist/driving-physics.js');
@@ -290,6 +291,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
       if (!member.fuel || target.fuel >= 92) return 'Нужна канистра и место в баке.';
       member.fuel--;
       target.fuel = Math.min(100, target.fuel + 28);
+      emit(room, member, 'fuel', now, 10);
       member.using = { item: 'fuel', until: now + 720 };
       rememberVehicle(fleet, target);
       return 'Топливо добавлено.';
@@ -300,6 +302,7 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
     member.scrap--;
     member.gear.hammer.condition = Math.max(0, member.gear.hammer.condition - 4);
     target.condition = Math.min(100, target.condition + 30);
+    emit(room, member, 'repair', now, 16);
     member.using = { item: 'hammer', until: now + 720 };
     rememberVehicle(fleet, target);
     return 'Машина отремонтирована.';

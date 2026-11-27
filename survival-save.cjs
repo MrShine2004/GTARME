@@ -158,6 +158,7 @@ function writeRoom(room, now) {
     })),
     stock: [...room.stock].map(([key, stock]) =>
       [key, Object.fromEntries(Object.entries(stock).filter(([, count]) => count > 0))]),
+    storedGear: [...(room.storedGear || [])],
     searched: [...room.searched.keys()], closed: [...room.closed], boards: [...room.boards],
     openWindows: [...(room.openWindows || [])],
     vehicles: [...starters, ...fleet.discovered.values()].map(writeVehicle),
@@ -187,6 +188,21 @@ function readRoom(room, data, now) {
         !entry[1] || typeof entry[1] !== 'object') continue;
     const stock = Object.fromEntries(Object.keys(items).map((key) => [key, integer(entry[1][key], 10000) ? entry[1][key] : 0]));
     if (Object.values(stock).some(Boolean)) room.stock.set(entry[0], stock);
+  }
+  room.storedGear = new Map();
+  for (const entry of limit(data.storedGear, 65536)) {
+    if (!Array.isArray(entry) || !entry[1] || typeof entry[1] !== 'object') continue;
+    const [key, gear] = entry;
+    const stock = room.stock.get(key);
+    if (!stock || room.storedGear.has(key)) continue;
+    const saved = {};
+    for (const [type, { weapon }] of Object.entries(items)) {
+      if (!weapon || !stock[type]) continue;
+      const valid = limit(gear[type], Math.min(stock[type], 250)).filter((value) =>
+        value && integer(value.rounds, weapon.magazine || 0) && finite(value.condition, 100));
+      if (valid.length) saved[type] = valid.map(({ rounds, condition }) => ({ rounds, condition }));
+    }
+    if (Object.keys(saved).length) room.storedGear.set(key, saved);
   }
   room.closed = new Set(limit(data.closed, 65536).filter((id) => area.byBuilding.has(id)));
   room.boards = new Map(limit(data.boards, 65536).filter((entry) =>

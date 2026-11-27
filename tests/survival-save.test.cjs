@@ -272,3 +272,47 @@ test('a partly looted container shares only its remainder and stays empty after 
   assert.equal(late.food, 0);
   assert.equal(late.water, 0);
 });
+
+test('returning a loaded weapon to a shared container preserves its rounds and wear on restart', async (t) => {
+  const { filename } = temporarySave(t);
+  const open = () => createSave(filename, { report: assert.fail });
+  const saves = open();
+  const service = new Survival(undefined, { save: saves });
+  const stamp = Date.now();
+  const send = (server, id, action, options = {}) => server.sync(id, {
+    survivalCommand: { id: randomBytes(8).toString('hex'), action, ...options },
+  }, stamp, true);
+  const start = send(service, 'owner', 'create');
+  const room = service.membership.get('owner');
+  const building = start.buildings.find(({ stores }) => stores.length && stores[0].food);
+  assert(building);
+  const slot = building.stores[0];
+  const near = { x: slot.x, y: slot.y + (slot.y > building.height / 2 ? -0.90 : 0.90), inside: building.id };
+  const owner = room.members.get('owner');
+  Object.assign(owner, near, { pistol: 1, weapon: 'pistol' });
+  owner.gear.pistol = { rounds: 4, condition: 58 };
+  let { container } = send(service, 'owner', 'inspect');
+  assert(container);
+  const savedContent = { ...container.items };
+  const stored = send(service, 'owner', 'deposit', { item: 'pistol', container: container.key });
+  assert.equal(stored.self.weapon, null);
+  assert(!stored.self.inventory.pistol);
+  assert.equal(stored.container.items.pistol, 1);
+  assert.deepEqual(stored.container.items, { ...savedContent, pistol: 1 });
+  assert(await saves.flush(service.rooms, stamp));
+
+  const restarted = new Survival(undefined, { save: open() });
+  for (const id of ['first', 'second']) {
+    send(restarted, id, 'join', { code: start.code });
+    const guest = restarted.membership.get(id).members.get(id);
+    Object.assign(guest, near);
+    container = send(restarted, id, 'inspect').container;
+    assert.equal(container.items.pistol, 1);
+  }
+  const pickup = send(restarted, 'first', 'loot', { item: 'pistol', container: container.key });
+  assert.deepEqual(pickup.self.equipment.pistol, { rounds: 4, condition: 58 });
+  assert.equal(pickup.self.inventory.pistol, 1);
+  const later = send(restarted, 'second', 'loot', { item: 'pistol', container: container.key });
+  assert(!later.self.inventory.pistol);
+  assert.deepEqual(later.container.items, savedContent);
+});

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { addWindows, canSeeAcross } = require('../survival-apertures.cjs');
 const { toWorld } = require('../dist/room-geometry.js');
+const { emit, audible } = require('../survival-sound.cjs');
 
 function makeBuilding(scale = 1, nx = 0, ny = 1) {
   const building = { id: 'home', width: 10, height: 8, scale,
@@ -71,4 +72,20 @@ test('an aperture on a real Kozmodemyansk footprint admits a sightline but leave
   const door = building.door;
   for (let step = 0; step < 30; step++) walk(outside, -door.nx * 0.15, -door.ny * 0.15, new Set(), area);
   assert.equal(outside.inside, null);
+});
+
+test('a closed shutter muffles item sounds, and open shutters let more sound outside', () => {
+  const building = makeBuilding();
+  building.windows = addWindows(building, () => true);
+  const [window] = building.windows;
+  const actor = { id: 'inside', x: window.x, y: building.height - 1, inside: building.id };
+  const listener = { id: 'outside', ...toWorld(building, window.x, building.height + 1), inside: null };
+  const room = { area: { byBuilding: new Map([[building.id, building]]) }, closed: new Set([building.id]), openWindows: new Set() };
+  emit(room, actor, 'reload', 5000);
+  const [behind] = audible(room, listener);
+  room.openWindows.add(window.id);
+  const [through] = audible(room, listener);
+  assert.equal(through.kind, 'reload');
+  assert(through.level > behind.level && through.level < 1);
+  assert(!Object.hasOwn(through, 'x'), 'a sound cue does not reveal hidden player coordinates');
 });
