@@ -955,6 +955,23 @@
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
+  const survivalResumeButton = byId('survivalResume');
+  const survivalImport = byId('survivalImport');
+  const survivalExport = byId('survivalExport');
+  const validProfile = (key) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key);
+  const profilePreference = 'hm-survival-profile';
+  const profileTab = 'hm-survival-tab-profile';
+  const resumeTab = 'hm-survival-tab-active';
+  function readTab(key) {
+    try { return window.sessionStorage.getItem(key); } catch { return null; }
+  }
+  function writeTab(key, value) {
+    try {
+      if (value) window.sessionStorage.setItem(key, value);
+      else window.sessionStorage.removeItem(key);
+    } catch {}
+  }
+  let survivalProfile = readTab(profileTab);
   const survivalRegion = byId('survivalRegion');
   const survivalDifficulty = byId('survivalDifficulty');
   const scenarios = window.SurvivalScenarios;
@@ -1075,6 +1092,11 @@
       survivalStatus.textContent = 'Выйдите из общего транспорта или завершите гонку.';
       return;
     }
+    if (['join', 'create'].includes(action) && !validProfile(options.profileKey)) {
+      const profileKey = validProfile(survivalProfile) ? survivalProfile :
+        Array.from(window.crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      options = { ...options, profileKey };
+    }
     survivalCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, code, item, ...options,
       ...(!code && ['join', 'create'].includes(action) ? { region: survivalRegion.value, level: survivalDifficulty.value } : {}) };
   }
@@ -1085,7 +1107,7 @@
     return population.residents ? `Местные заражённые: ${population.residents}/${population.total}` : 'Район зачищен';
   }
 
-  function receiveSurvival(state, pending) {
+  function receiveSurvival(state, pending, error) {
     if (survivalCommand === pending) survivalCommand = null;
     if (!state) {
       if (survivalWorld) {
@@ -1097,11 +1119,25 @@
         document.title = 'Марий Эл · Свободная поездка';
         playerHealth = 3;
         reset();
+        if (pending?.action !== 'leave' && validProfile(survivalProfile)) {
+          requestSurvival('resume', null, null, { profileKey: survivalProfile });
+        }
       }
-      if (pending && ['join', 'create'].includes(pending.action)) survivalStatus.textContent = 'Сессия недоступна. Проверьте код или начните новую.';
+      if (pending?.action === 'leave') {
+        writeTab(resumeTab, null);
+        survivalStatus.textContent = error === 'save' ? 'Игрок вышел, но сервер не смог записать сохранение на диск.' : 'Персонаж оставлен в сессии.';
+      }
+      if (pending && ['join', 'create', 'resume'].includes(pending.action)) {
+        const errors = { busy: 'Выйдите из общего транспорта или завершите гонку.',
+          online: 'Персонаж уже в игре. Закройте другую вкладку и повторите через несколько секунд.',
+          invalid: 'Проверьте код персонажа.', full: 'Сессия заполнена.', lost: 'Группа погибла.',
+          missing: pending.action === 'resume' ? 'Сохранение персонажа на этом сервере не найдено.' : 'Сессия не найдена.' };
+        survivalStatus.textContent = errors[error] || 'Сессия недоступна.';
+      }
       return;
     }
-    if (!survivalWorld) {
+    const entering = !survivalWorld;
+    if (entering) {
       gameRoot.classList.add('is-survival');
       byId('gameModeLabel').textContent = 'Зомби-выживание';
       document.title = 'Марий Эл · Зомби-выживание';
@@ -1117,11 +1153,17 @@
       worldActors.setFleet([]);
       worldActors.travel();
       playerMode = 'foot';
-      Object.assign(camera, state.origin);
     }
     if (pending && state.self.ack?.id === pending.id && state.self.ack.message) {
       showActivityNotice(state.self.ack.message);
+      if (validProfile(pending.profileKey)) {
+        survivalProfile = pending.profileKey;
+        writeTab(profileTab, survivalProfile);
+        storePreference(profilePreference, survivalProfile);
+        survivalImport.value = '';
+      }
     }
+    if (entering && validProfile(survivalProfile)) writeTab(resumeTab, '1');
     if (!state.buildings) state.buildings = survivalWorld?.buildings || [];
     if (!state.vehicles) state.vehicles = [];
     survivalWorld = state;
@@ -1133,6 +1175,10 @@
     const room = state.buildings.find((site) => site.id === state.self.inside);
     const outside = room ? window.RoomGeometry.toWorld(room, state.self.x, state.self.y) : state.self;
     Object.assign(pedestrian, { x: outside.x, y: outside.y });
+    if (entering) {
+      Object.assign(camera, { x: outside.x, y: outside.y });
+      pedestrian.angle = state.self.angle;
+    }
   }
   const policeLabels = { received: 'Вызов принят', dispatched: 'Экипаж в пути', arrived: 'Экипаж прибыл',
     busy: 'Все экипажи заняты', unreachable: 'Нет доступного подъезда' };
@@ -3109,6 +3155,9 @@
       sessionToken = newSessionToken();
     }
     const endpoint = new URL('/multiplayer', location.href);
+    if (readTab(resumeTab) === '1' && validProfile(survivalProfile)) {
+      requestSurvival('resume', null, null, { profileKey: survivalProfile });
+    }
     let busy = false;
     const sync = async () => {
       if (busy) return;
@@ -3141,7 +3190,7 @@
         const data = await sendResponse.json();
         worldClock.observe(data.worldTime, sent, performance.now());
         weather.accept(data.weather);
-        receiveSurvival(data.survival, pendingSurvival);
+        receiveSurvival(data.survival, pendingSurvival, data.survivalError);
         if (data.survival) {
           panel.classList.toggle('is-online', true);
           panel.classList.remove('is-offline');
@@ -3433,7 +3482,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target === byId('survivalCode')) return;
+    if ([byId('survivalCode'), survivalImport, survivalExport].includes(event.target)) return;
     if (event.code === 'KeyC' || event.code === 'KeyX') {
       if (!survivalWorld || survivalWorld.self.vehicle || mapOpen || settingsOpen || !survivalMenu.hidden ||
           !inventoryPanel.hidden || ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target?.tagName)) return;
@@ -3610,7 +3659,27 @@
     setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;
     survivalButton.setAttribute('aria-expanded', String(!survivalMenu.hidden));
-    if (!survivalWorld) survivalStatus.textContent = 'Выжившие — только игроки. Ищите припасы, укрепляйте укрытия и держитесь вместе.';
+    if (!survivalWorld) {
+      survivalResumeButton.hidden = !validProfile(survivalProfile || readPreference(profilePreference));
+      survivalStatus.textContent = 'Выжившие — только игроки. Ищите припасы, укрепляйте укрытия и держитесь вместе.';
+    }
+    byId('survivalIdentity').hidden = !survivalWorld || !validProfile(survivalProfile);
+    if (survivalWorld && validProfile(survivalProfile)) survivalExport.value = survivalProfile;
+  });
+  survivalResumeButton.addEventListener('click', () => requestSurvival('resume', null, null,
+    { profileKey: survivalProfile || readPreference(profilePreference) }));
+  byId('survivalImportButton').addEventListener('click', () => {
+    const profileKey = survivalImport.value.trim().toLowerCase();
+    if (validProfile(profileKey)) requestSurvival('resume', null, null, { profileKey });
+    else survivalStatus.textContent = 'Введите код персонажа из 64 знаков.';
+  });
+  byId('survivalCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(survivalProfile);
+      showActivityNotice('Код персонажа скопирован.');
+    } catch {
+      survivalExport.select();
+    }
   });
   byId('survivalJoin').addEventListener('click', () => requestSurvival('join'));
   byId('survivalCreate').addEventListener('click', () => requestSurvival('create'));
@@ -3619,7 +3688,13 @@
     if (/^[a-f0-9]{8}$/.test(code)) requestSurvival('join', code);
     else survivalStatus.textContent = 'Введите код из восьми знаков.';
   });
-  byId('survivalLeave').addEventListener('click', () => requestSurvival('leave'));
+  byId('survivalLeave').addEventListener('click', () => {
+    byId('survivalIdentity').open = false;
+    byId('survivalIdentity').hidden = true;
+    survivalExport.value = '';
+    survivalResumeButton.hidden = !validProfile(survivalProfile || readPreference(profilePreference));
+    requestSurvival('leave');
+  });
   inventoryButton.addEventListener('click', () => setInventory(inventoryPanel.hidden));
   windowButton.addEventListener('click', () => requestSurvival('window'));
   byId('inventoryClose').addEventListener('click', () => setInventory(false));

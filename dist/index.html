@@ -294,13 +294,24 @@
     <aside id="survivalMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Зомби-выживание" hidden>
       <p id="survivalStatus" aria-live="polite"></p>
       <div id="survivalLobby">
+        <button id="survivalResume" type="button" hidden>Продолжить персонажа</button>
         <label>Место старта <select id="survivalRegion"></select></label>
         <label>Сложность <select id="survivalDifficulty"></select></label>
         <button id="survivalJoin" type="button">Общая сессия</button>
         <button id="survivalCreate" type="button">Закрытая сессия</button>
         <label>Код группы <input id="survivalCode" autocomplete="off" maxlength="8"></label>
         <button id="survivalJoinCode" type="button">Войти по коду</button>
+        <details>
+          <summary>Перенести персонажа</summary>
+          <label>Код персонажа <input id="survivalImport" type="password" autocomplete="off" maxlength="64"></label>
+          <button id="survivalImportButton" type="button">Восстановить по коду</button>
+        </details>
       </div>
+      <details id="survivalIdentity" hidden>
+        <summary>Код персонажа</summary>
+        <label>Код для входа с другого устройства <input id="survivalExport" readonly autocomplete="off"></label>
+        <button id="survivalCopy" type="button">Скопировать код</button>
+      </details>
       <button id="survivalLeave" type="button" hidden>Выйти из сессии</button>
     </aside>
     <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь выживания" hidden>

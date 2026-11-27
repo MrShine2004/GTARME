@@ -187,7 +187,7 @@ const server = http.createServer((request, response) => {
     if (request.method === 'POST') {
       let body = '';
       request.on('data', (chunk) => { body += chunk; if (body.length > 8192) request.destroy(); });
-      request.on('end', () => {
+      request.on('end', async () => {
         try {
           const data = JSON.parse(body);
           if (typeof data.id !== 'string' || !/^[a-f0-9-]{16,40}$/.test(data.id) || !['x', 'y', 'angle'].every((key) => Number.isFinite(data[key]) && Math.abs(data[key]) < 10000000)) throw new Error('invalid state');
@@ -223,7 +223,9 @@ const server = http.createServer((request, response) => {
           const room = races.membership.get(data.id);
           const locked = room && ['countdown', 'running'].includes(room.stage) && !room.members.get(data.id)?.finishedAt;
           const wasSurviving = survival.membership.has(data.id);
-          const coop = survival.sync(data.id, data, now, !room && !fleet.byDriver.has(data.id) && !fleet.byPassenger.has(data.id));
+          let survivalError;
+          const coop = survival.sync(data.id, data, now, !room && !fleet.byDriver.has(data.id) && !fleet.byPassenger.has(data.id),
+            (reason) => { survivalError = reason; });
           if (coop) {
             if (!wasSurviving) {
               fleet.disconnect(data.id, now);
@@ -240,8 +242,12 @@ const server = http.createServer((request, response) => {
           fleet.tick(overworld(), now);
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, players, now);
-          response.end(JSON.stringify({ ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
-            services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now) }));
+          const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
+            services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError };
+          if (save && wasSurviving && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
+            snapshot.survivalError = 'save';
+          }
+          response.end(JSON.stringify(snapshot));
         } catch { response.writeHead(400).end(); }
       });
       return;

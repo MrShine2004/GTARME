@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { difficulty, locations } = require('./dist/survival-scenarios.js');
 const items = require('./dist/survival-items.js');
 const { models } = require('./dist/car-models.js');
-const { stopped } = require('./survival-transport.cjs');
+const { stopped, riding, exitFor } = require('./survival-transport.cjs');
 const { drySegment } = require('./survival-population.cjs');
 
 const maxRooms = 24;
@@ -97,9 +97,52 @@ function readVehicle(room, data, now) {
     motion: stopped(), speed: 0, altitude: 0, driver: null, passengers: {}, locked: false, parkedAt: now, drivenAt: 0 };
 }
 
+function writeCharacters(room) {
+  const members = [...room.characters.values(), ...room.members.values()]
+    .filter((member) => typeof member.profile === 'string' && /^[a-f0-9]{64}$/.test(member.profile))
+    .sort((a, b) => b.last - a.last).slice(0, 24);
+  return members.map((member) => {
+    const vehicle = riding(room.fleet, member.id);
+    const at = vehicle && exitFor(room.area, room.fleet, vehicle) || member;
+    return { profile: member.profile, x: at.x, y: at.y, angle: at.angle, inside: member.inside, last: member.last,
+      health: member.health, needs: member.needs, weapon: member.weapon, coat: member.coat,
+      items: Object.fromEntries(Object.keys(items).filter((item) => member[item] > 0).map((item) => [item, member[item]])),
+      gear: member.gear };
+  });
+}
+
+function readCharacter(area, data, now) {
+  const place = position(area, data);
+  if (!place || typeof data.profile !== 'string' || !/^[a-f0-9]{64}$/.test(data.profile) ||
+      !Number.isFinite(data.angle) || !integer(data.last, now) || !integer(data.health, 3) ||
+      !data.items || !data.gear || !data.needs) return null;
+  const { fed, thirst, warmth, stamina, wounds } = data.needs;
+  if (![fed, thirst, warmth, stamina].every((value) => finite(value, 100)) || !integer(wounds, 2)) return null;
+  const member = { ...place, profile: data.profile, angle: data.angle % (Math.PI * 2), last: data.last, health: data.health,
+    needs: { fed, thirst, warmth, stamina, wounds }, gear: {}, move: { x: 0, y: 0 }, lastShot: -Infinity, reload: null };
+  let weight = 0, slots = 0;
+  for (const [item, definition] of Object.entries(items)) {
+    member[item] = 0;
+    const count = data.items[item];
+    if (!count || !integer(count, definition.weapon ? 1 : 10000) || slots >= 8) continue;
+    const weapon = definition.weapon;
+    const gear = data.gear[item];
+    if (weapon && (!gear || !integer(gear.rounds, weapon.magazine || 0) || !finite(gear.condition, 100))) continue;
+    const kg = count * definition.kg + (gear?.rounds && weapon?.ammo ? gear.rounds * items[weapon.ammo].kg : 0);
+    if (weight + kg > 9.00001) continue;
+    weight += kg;
+    slots++;
+    member[item] = count;
+    if (weapon) member.gear[item] = { rounds: gear.rounds, condition: gear.condition };
+  }
+  member.weapon = typeof data.weapon === 'string' && Object.hasOwn(member.gear, data.weapon) ? data.weapon : null;
+  member.coat = data.coat === true && member.jacket > 0;
+  return member;
+}
+
 function writeRoom(room, now) {
   return {
-    code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed,
+    code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
     migrationIndex: room.migrationIndex,
     hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
@@ -110,6 +153,7 @@ function writeRoom(room, now) {
     stock: [...room.stock], searched: [...room.searched.keys()], closed: [...room.closed], boards: [...room.boards],
     openWindows: [...(room.openWindows || [])],
     vehicles: [...room.fleet.vehicles.values()].slice(0, 8).map(writeVehicle),
+    characters: writeCharacters(room),
   };
 }
 
@@ -129,6 +173,11 @@ function readRoom(room, data, now) {
   room.boards = new Map(limit(data.boards, area.byBuilding.size).filter((entry) =>
     Array.isArray(entry) && area.byBuilding.has(entry[0]) && integer(entry[1], 6)));
   room.openWindows = new Set(limit(data.openWindows, windows.size).filter((id) => windows.has(id)));
+  for (const entry of limit(data.characters, 24)) {
+    const character = readCharacter(area, entry, now);
+    if (character && !room.characters.has(character.profile)) room.characters.set(character.profile, character);
+  }
+  if (data.phase === 'lost') room.phase = 'lost';
   room.ground = limit(data.ground, 80).map((entry) => readGround(area, entry)).filter(Boolean);
   const zombies = new Map(), sites = new Set(), vehicles = new Map();
   for (const entry of limit(data.zombies, maxZombies)) {
@@ -218,7 +267,7 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
 
   function flush(rooms, now) {
     if (!readable) return Promise.resolve(false);
-    const records = [...rooms.values()].filter(({ phase }) => phase === 'active').slice(0, maxRooms);
+    const records = [...rooms.values()].slice(0, maxRooms);
     const payload = JSON.stringify({ version: 1, rooms: records.map((room) => writeRoom(room, now)) });
     if (Buffer.byteLength(payload) > maxBytes) {
       report('Survival save exceeded its size limit.');

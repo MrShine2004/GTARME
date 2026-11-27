@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { areaFor } = require('./survival-areas.cjs');
 const { difficulty } = require('./dist/survival-scenarios.js');
 const { daylight } = require('./dist/weather-view.js');
@@ -10,6 +10,10 @@ const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const profileDigest = (key) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) ?
+  createHash('sha256').update(key, 'hex').digest('hex') : null;
+const tabIdentity = (id, token) => typeof token === 'string' && /^[a-f0-9]{48}$/.test(token) ?
+  'tab:' + createHash('sha256').update(id + ':' + token).digest('hex') : id;
 const doorIn = (b) => ({ x: b.width / 2, y: b.height - 0.9 });
 const items = require('./dist/survival-items.js');
 const capacity = 9;
@@ -187,6 +191,7 @@ class Survival {
     this.rooms = save?.load(Date.now(), createRoom) || new Map();
     this.emptyLimit = save ? 7 * 86400000 : 1800000;
     this.membership = new Map();
+    this.activeProfiles = new Map();
     this.conditionsAt = conditionsAt;
     this.zombieHooks = { sees, visible, direct: this.direct.bind(this), approachDoor: this.approachDoor.bind(this),
       attack: this.attackByZombie.bind(this) };
@@ -199,13 +204,35 @@ class Survival {
     this.unseat(room, character, room.last);
     character.move = { x: 0, y: 0 };
     character.reload = null;
-    room.characters.set(id, character);
+    room.characters.set(character.key || id, character);
     if (room.characters.size > 24) room.characters.delete(room.characters.keys().next().value);
     room.members.delete(id);
     this.membership.delete(id);
+    if (character.profile) this.activeProfiles.delete(character.profile);
   }
 
-  sync(id, data, now, canJoin) {
+  openRoom(command, now) {
+    const region = command.region || 'kozmo';
+    const level = typeof command.level === 'string' && Object.hasOwn(difficulty, command.level) ? command.level : 'normal';
+    const privateRoom = command.action === 'create';
+    const publicRoom = !privateRoom && !command.code;
+    if (!privateRoom && (!publicRoom && (typeof command.code !== 'string' || !/^[a-f0-9]{8}$/.test(command.code)))) return null;
+    const code = privateRoom ? randomBytes(4).toString('hex') : command.code ||
+      (region === 'kozmo' && level === 'normal' ? 'public' : `public:${region}:${level}`);
+    const room = this.rooms.get(code);
+    if (room?.phase === 'active' || !publicRoom && !privateRoom) return room;
+    const discard = !room && this.rooms.size >= 24 && [...this.rooms.values()].filter((entry) => !entry.members.size)
+      .sort((a, b) => a.lastActive - b.lastActive)[0];
+    if (!room && !discard && this.rooms.size >= 24) return null;
+    const replacement = createRoom({ code, publicRoom, region, level, seed: randomBytes(2).readUInt16LE(), started: now }, now);
+    if (!replacement) return null;
+    if (room) for (const member of room.members.keys()) this.leave(member);
+    if (discard) this.rooms.delete(discard.code);
+    this.rooms.set(code, replacement);
+    return replacement;
+  }
+
+  sync(id, data, now, canJoin, deny = () => {}) {
     const command = data.survivalCommand;
     let room = this.membership.get(id);
     if (command && typeof command.id === 'string' && command.id.length <= 64) {
@@ -213,29 +240,24 @@ class Survival {
         this.leave(id);
         return null;
       }
-      if (!room && canJoin && ['join', 'create'].includes(command.action)) {
-        const region = command.region || 'kozmo';
-        const level = Object.hasOwn(difficulty, command.level) ? command.level : 'normal';
-        const privateRoom = command.action === 'create';
-        const publicRoom = !privateRoom && !command.code;
-        const code = privateRoom ? randomBytes(4).toString('hex') : command.code ||
-          (region === 'kozmo' && level === 'normal' ? 'public' : `public:${region}:${level}`);
-        room = this.rooms.get(code);
-        if ((!room || room.phase === 'lost') && (publicRoom || privateRoom)) {
-          const discard = !room && this.rooms.size >= 24 && [...this.rooms.values()].filter((entry) => !entry.members.size)
-            .sort((a, b) => a.lastActive - b.lastActive)[0];
-          if (!room && !discard && this.rooms.size >= 24) return null;
-          const replacement = createRoom({ code, publicRoom, region, level, seed: randomBytes(2).readUInt16LE(), started: now }, now);
-          if (!replacement) return null;
-          if (room) for (const member of room.members.keys()) this.membership.delete(member);
-          if (discard) this.rooms.delete(discard.code);
-          room = replacement;
-          this.rooms.set(code, room);
-        }
-        if (!room || room.members.size >= 6 || room.phase === 'lost') return null;
-        room.members.set(id, room.characters.get(id) || newMember(id, room.area.origin, now));
-        room.characters.delete(id);
+      if (!room && ['join', 'create', 'resume'].includes(command.action)) {
+        const resumed = command.action === 'resume';
+        const profile = profileDigest(command.profileKey);
+        if (!canJoin) { deny('busy'); return null; }
+        if (!profile && (resumed || command.profileKey !== undefined)) { deny('invalid'); return null; }
+        if (profile && this.activeProfiles.has(profile)) { deny('online'); return null; }
+        room = resumed ? [...this.rooms.values()].filter((entry) => entry.characters.has(profile))
+          .sort((a, b) => b.characters.get(profile).last - a.characters.get(profile).last)[0] : this.openRoom(command, now);
+        if (!room) { deny('missing'); return null; }
+        if (room.members.size >= 6) { deny('full'); return null; }
+        if (room.phase === 'lost' && !resumed) { deny('lost'); return null; }
+        const key = profile || tabIdentity(id, data.sessionToken);
+        const character = room.characters.get(key) || newMember(id, room.area.origin, now);
+        Object.assign(character, { id, key, profile, last: now });
+        room.members.set(id, character);
+        room.characters.delete(key);
         this.membership.set(id, room);
+        if (profile) this.activeProfiles.set(profile, id);
       }
     }
     if (!room) return null;
@@ -276,6 +298,7 @@ class Survival {
   }
 
   interact(room, member, command, now) {
+    if (command.action === 'resume') return 'Персонаж восстановлен.';
     if (['join', 'create'].includes(command.action)) return 'Сессия выживания открыта.';
     if (room.phase === 'lost') return 'Группа погибла.';
     if (member.health <= 0) return 'Дождитесь помощи напарника.';

@@ -9,6 +9,8 @@ const { createSave } = require('../survival-save.cjs');
 const { areaFor } = require('../survival-areas.cjs');
 const { seedPopulation, drySegment } = require('../survival-population.cjs');
 const { createTransport } = require('../survival-transport.cjs');
+const Survival = require('../survival.cjs');
+const { randomBytes } = require('node:crypto');
 
 const now = 1800000000000;
 
@@ -134,4 +136,50 @@ test('damaged entries are bounded and discarded and an invalid archive is preser
   assert.equal(await invalid.flush(rooms, now), false);
   assert.equal(fs.readFileSync(filename, 'utf8'), '{"version":1,"rooms":[');
   assert.equal(reports.length, 1);
+});
+
+test('a character requires its own proof and keeps its position, gear and needs with a fresh client and process', async (t) => {
+  const { filename } = temporarySave(t);
+  const saves = createSave(filename, { report: assert.fail });
+  const key = randomBytes(32).toString('hex');
+  const stranger = randomBytes(32).toString('hex');
+  const stamp = Date.now();
+  let serial = 0;
+  let error;
+  const send = (service, id, action, profileKey, stamp) => service.sync(id,
+    { survivalCommand: { id: String(++serial), action, profileKey } }, stamp, true, (reason) => { error = reason; });
+  const server = new Survival(undefined, { save: saves });
+  const start = send(server, 'first', 'create', key, stamp);
+  assert(start);
+  assert.equal(send(server, 'same-proof', 'resume', key, stamp), null);
+  assert.equal(error, 'online');
+  const room = server.membership.get('first');
+  const building = start.buildings[0];
+  const actor = room.members.get('first');
+  Object.assign(actor, { x: building.width / 2, y: building.height - 0.9, angle: 1.2,
+    inside: building.id, food: 0, ammo: 7, jacket: 1, coat: true, health: 2 });
+  actor.gear.pistol.rounds = 3;
+  Object.assign(actor.needs, { warmth: 82, thirst: 36, wounds: 1 });
+  send(server, 'first', 'leave', undefined, stamp);
+  assert.equal(send(server, 'unrelated', 'resume', stranger, stamp), null);
+  assert.equal(error, 'missing');
+  const returned = send(server, 'second', 'resume', key, stamp);
+  assert.equal(returned.self.inside, building.id);
+  assert.equal(returned.self.inventory.ammo, 7);
+  assert.equal(await saves.flush(server.rooms, stamp), true);
+  const file = fs.readFileSync(filename, 'utf8');
+  assert(!file.includes(key));
+  assert(!file.includes('"second"'));
+  const digest = JSON.parse(file).rooms[0].characters[0].profile;
+  const restarted = new Survival(undefined, { save: createSave(filename, { report: assert.fail }) });
+  assert.equal(send(restarted, 'unrelated', 'resume', digest, stamp), null, 'the stored digest is not a recovery code');
+  const back = send(restarted, 'third', 'resume', key, stamp);
+  assert.equal(back.code, start.code);
+  assert.equal(back.self.inside, building.id);
+  assert.deepEqual(back.self.inventory, returned.self.inventory);
+  assert.deepEqual(back.self.equipment, returned.self.equipment);
+  assert.deepEqual(back.self.needs, returned.self.needs);
+  assert.deepEqual([back.self.x, back.self.y, back.self.angle, back.self.health, back.self.coat],
+    [returned.self.x, returned.self.y, returned.self.angle, returned.self.health, returned.self.coat]);
+  assert(!Object.hasOwn(back.self, 'profile'));
 });
