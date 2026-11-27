@@ -3,20 +3,23 @@
 
   const types = {
     car: { name: 'Общий автомобиль', icon: 'А', color: '#f2bd78' },
-    bicycle: { name: 'Велосипед', icon: 'В', color: '#94dc88', speed: 10, accel: 3.4, turn: 2.55, controls: 'W газ · S тормоз · A/D руль' },
-    mountainbike: { name: 'Горный велосипед', icon: 'МТ', color: '#8bdcbe', speed: 9.2, accel: 3.2, turn: 2.8, controls: 'W педали · S тормоз · A/D руль' },
-    scooter: { name: 'Городской скутер', icon: 'Ск', color: '#ffcb7c', speed: 13.9, accel: 2.9, turn: 2.25,
-      radius: 0.58, paving: [1, 1, 0.63, 0.67], controls: 'W газ · S или пробел тормоз · A/D руль' },
-    motorcycle: { name: 'Мотоцикл эндуро', icon: 'Эн', color: '#f28f71', speed: 25, accel: 4.5, turn: 1.85,
-      radius: 0.68, paving: [1, 0.95, 0.8, 0.9], controls: 'W газ · S или пробел тормоз · A/D руль' },
+    bicycle: { name: 'Велосипед', icon: 'В', color: '#94dc88', speed: 10, reverse: 1.35, accel: 3.4, turn: 2.55,
+      controls: 'W педали · S тормоз/толкать назад · A/D руль' },
+    mountainbike: { name: 'Горный велосипед', icon: 'МТ', color: '#8bdcbe', speed: 9.2, reverse: 1.5, accel: 3.2, turn: 2.8,
+      controls: 'W педали · S тормоз/толкать назад · A/D руль' },
+    scooter: { name: 'Городской скутер', icon: 'Ск', color: '#ffcb7c', speed: 13.9, reverse: 1.2, accel: 2.9, turn: 2.25,
+      radius: 0.58, paving: [1, 1, 0.63, 0.67], controls: 'W газ · S тормоз/толкать назад · A/D руль' },
+    motorcycle: { name: 'Мотоцикл эндуро', icon: 'Эн', color: '#f28f71', speed: 25, reverse: 1.2, accel: 4.5, turn: 1.85,
+      radius: 0.68, paving: [1, 0.95, 0.8, 0.9], controls: 'W газ · S тормоз/толкать назад · A/D руль' },
     van: { name: 'Грузовой фургон', icon: 'Ф', color: '#90bce7', speed: 30, reverse: 4.2, accel: 2.25, turn: 1.18,
       axle: 1.47, radius: 1.04, braking: 6.3, paving: [1, 0.93, 0.51, 0.65],
       controls: 'W газ · S тормоз/задний ход · A/D руль · пробел тормоз' },
     tractor: { name: 'Колёсный трактор', icon: 'Тр', color: '#f0ab62', speed: 9.2, reverse: 3, accel: 1.55, turn: 1.35,
       axle: 1.29, radius: 1.14, braking: 4.6, paving: [1, 0.9, 0.89, 1.08],
       controls: 'W газ · S тормоз/задний ход · A/D руль · пробел тормоз' },
-    plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение и торможение · A/D курс' },
-    helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2', controls: 'Shift подъём · пробел снижение · W/S полёт · A/D курс' },
+    plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение/толкать назад на земле · A/D курс' },
+    helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2',
+      controls: 'Shift подъём · пробел снижение · W/S полёт · S толкать назад на земле · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
     jetski: { name: 'Гидроцикл', icon: 'Гц', color: '#70cbdf', speed: 15.5, accel: 4.7, turn: 1.85,
       water: { width: 0.62, reverse: 3.1, brake: 8, coast: 2.2, boost: true },
@@ -551,13 +554,15 @@
         return;
       }
       if (vehicle.type === 'plane') {
-        const target = down || brake ? 0 : up ? (shift ? 65 : 53) : vehicle.altitude > 0 ? 25 : 0;
+        const target = brake ? 0 : down ? (vehicle.altitude === 0 && vehicle.speed <= 0 ? -1.6 : 0) :
+          up ? (shift ? 65 : 53) : vehicle.altitude > 0 ? 25 : 0;
         vehicle.speed = approach(vehicle.speed, target, (up ? 7.5 : down || brake ? 11 : 3.3) * dt);
-        vehicle.angle += turn * (vehicle.altitude > 0 ? 0.72 : clamp(vehicle.speed / 3, 0, 1.4)) * dt;
+        vehicle.angle += turn * (vehicle.altitude > 0 ? 0.72 : clamp(vehicle.speed / 3, -0.65, 1.4)) * dt;
         if (up && !down && !brake && vehicle.speed >= 24) vehicle.altitude = Math.min(180, vehicle.altitude + (shift ? 17 : 12) * dt);
         else if (vehicle.altitude > 0) vehicle.altitude = Math.max(0, vehicle.altitude - (down || brake || vehicle.speed < 18 ? 10 : 0.8) * dt);
       } else if (vehicle.type === 'helicopter') {
-        const target = vehicle.altitude > 0.35 && !brake ? up ? 30 : down ? -9 : 0 : 0;
+        const target = !brake && vehicle.altitude > 0.35 ? up ? 30 : down ? -9 : 0 :
+          !brake && down && vehicle.altitude === 0 ? -1.2 : 0;
         vehicle.speed = approach(vehicle.speed, target, (brake ? 15 : 11) * dt);
         vehicle.angle += turn * 1.6 * dt;
         vehicle.altitude = clamp(vehicle.altitude + (Number(shift) * 12 - Number(brake) * 9) * dt, 0, 180);
@@ -568,7 +573,7 @@
         const stopping = brake || (down && (!drive.reverse || vehicle.speed > 0)) || (up && vehicle.speed < 0);
         vehicle.speed = approach(vehicle.speed, target, (stopping ? (drive.braking || 7) * grip : up || down ? drive.accel : 1.5) * dt);
         const steering = drive.paving ? clamp(Math.abs(vehicle.speed) / 1.4, 0, 1) / (1 + vehicle.speed ** 2 / 370) :
-          clamp(vehicle.speed / 1.4, 0, 1);
+          clamp(Math.abs(vehicle.speed) / 1.4, 0, 1);
         vehicle.angle += turn * drive.turn * grip * steering * Math.sign(vehicle.speed) * dt;
       }
       const wind = vehicle.altitude > 1 ? weather?.() : null;

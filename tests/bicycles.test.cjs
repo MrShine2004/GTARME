@@ -16,14 +16,22 @@ function ride(type, surface) {
   let key = 'up';
   const actors = window.WorldActors.create({
     district: { width: 1000, height: 1000, spawn: { x: 12, y: 12, angle: 0 } },
-    blocked: () => false, onNotice() {}, action: (name) => name === key, surfaceAt: () => surface,
+    blocked: () => false, onNotice() {}, action: (name) => key.includes(name), surfaceAt: () => surface,
   });
   assert(actors.interact({ x: 99, y: 100 }));
   for (let i = 0; i < 300; i++) actors.update(1 / 60);
   const speed = actors.active.speed;
   key = 'down';
+  const start = actors.active.x;
+  for (let i = 0; i < 12; i++) actors.update(1 / 60);
+  assert(actors.active.x > start && actors.active.speed < speed);
   for (let i = 0; i < 150; i++) actors.update(1 / 60);
-  assert.equal(actors.active.speed, 0);
+  assert(actors.active.speed < 0, 'the rider pushes backward after braking');
+  const reverseAt = actors.active.x;
+  key = 'down-left';
+  for (let i = 0; i < 30; i++) actors.update(1 / 60);
+  assert(actors.active.x < reverseAt);
+  assert(actors.active.angle > 0);
   return speed;
 }
 
