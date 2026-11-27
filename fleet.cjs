@@ -295,13 +295,21 @@ class Fleet {
     player.personalColor = personal.color;
   }
 
-  snapshot(id, player) {
+  snapshot(id, player, range = 24000) {
     const vehicles = [];
-    for (const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, cargoJob, ...vehicle }
-      of [...this.vehicles.values(), ...(id ? this.personal.values() : [])]) {
-      const seats = Array.from({ length: capacity(vehicle) }, (_, seat) => seat ? passengers[seat] || null : vehicle.driver);
-      if (!player || vehicle.owner === id || seats.includes(id) || distance(vehicle, player) < 24000) {
-        vehicles.push({ ...vehicle, seats, ...(vehicle.owner ? { ownerOnline: !orphaned } : {}) });
+    const ride = this.byPassenger.get(id)?.vehicle;
+    const rangeSquared = range * range;
+    for (const collection of id ? [this.vehicles, this.personal] : [this.vehicles]) {
+      for (const entry of collection.values()) {
+        if (player && entry.owner !== id && entry.driver !== id && entry !== ride &&
+          (entry.x - player.x) ** 2 + (entry.y - player.y) ** 2 >= rangeSquared) continue;
+        const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, cargoJob, ...vehicle } = entry;
+        const seats = [vehicle.driver];
+        const availableSeats = capacity(vehicle);
+        for (let seat = 1; seat < availableSeats; seat++) seats.push(passengers[seat] || null);
+        if (vehicle.owner) vehicle.ownerOnline = !orphaned;
+        vehicle.seats = seats;
+        vehicles.push(vehicle);
       }
     }
     const ack = this.replies.get(id);

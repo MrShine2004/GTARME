@@ -71,3 +71,21 @@ test('an absent owner does not grant a passenger the steering wheel of a private
   fleet.tick(new Map(), 1000);
   assert(!fleet.snapshot('guest').vehicles.some(({ id }) => id === vehicle.id));
 });
+
+test('a nearby vehicle snapshot keeps the driver and passenger attached to their ride', () => {
+  const fleet = new Fleet({ sites: [] });
+  const driver = { x: 100, y: 100, angle: 0, mode: 'car', model: 'vaz', health: 3 };
+  const foot = { ...driver, x: 103, mode: 'foot' };
+  fleet.sync('owner', { ...driver }, {}, null, 100);
+  const [vehicle] = fleet.snapshot('owner').vehicles;
+  fleet.sync('guest', { ...foot }, { vehicleCommand: {
+    id: 'board', action: 'board', vehicleId: vehicle.id, seat: 1,
+  } }, foot, 200);
+  const far = { x: 250, y: 100 };
+  assert.deepEqual(fleet.snapshot('other', far, 100).vehicles, []);
+  assert(fleet.snapshot('other', far).vehicles.some(({ id }) => id === vehicle.id));
+  for (const rider of ['owner', 'guest']) {
+    const ride = fleet.snapshot(rider, far, 100).vehicles.find(({ id }) => id === vehicle.id);
+    assert.deepEqual(ride?.seats.slice(0, 2), ['owner', 'guest']);
+  }
+});

@@ -8,9 +8,39 @@ const context = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'dist/district-data.js'), 'utf8'), context);
 const { DistrictData: district } = context.window;
 
+const rowSize = 128;
+function indexWaterRing(ring) {
+  if (ring.length < 48) return (x, y) => geo.containsRing(ring, x, y);
+  // A horizontal ray can only cross edges whose vertical span covers its row.
+  const rows = new Map();
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i];
+    const [bx, by] = ring[j];
+    if (ay === by) continue;
+    const first = Math.floor(Math.min(ay, by) / rowSize);
+    const last = Math.floor(Math.max(ay, by) / rowSize);
+    for (let row = first; row <= last; row++) {
+      let edges = rows.get(row);
+      if (!edges) rows.set(row, edges = []);
+      edges.push(ax, ay, bx, by);
+    }
+  }
+  return (x, y) => {
+    const edges = rows.get(Math.floor(y / rowSize));
+    if (!edges) return false;
+    let inside = false;
+    for (let i = 0; i < edges.length; i += 4) {
+      const ax = edges[i], ay = edges[i + 1], bx = edges[i + 2], by = edges[i + 3];
+      if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+    }
+    return inside;
+  };
+}
+
 const water = district.water.map((shape) => {
   const rings = geo.ringsOf(shape);
-  return { rings, bounds: geo.boundsOf(rings[0]) };
+  const [outer, ...holes] = rings.map(indexWaterRing);
+  return { rings, bounds: geo.boundsOf(rings[0]), contains: (x, y) => outer(x, y) && !holes.some((ring) => ring(x, y)) };
 });
 const buckets = new Map();
 const size = 1000;
@@ -27,8 +57,7 @@ for (const body of water) {
 
 function isWater(x, y) {
   const nearby = buckets.get(`${Math.floor(x / size)}:${Math.floor(y / size)}`) || [];
-  return nearby.some(({ bounds: b, rings }) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom &&
-    geo.containsBuilding(rings, x, y));
+  return nearby.some(({ bounds: b, contains }) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom && contains(x, y));
 }
 
 module.exports = { district, water, isWater };

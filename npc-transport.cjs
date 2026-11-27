@@ -195,16 +195,16 @@ class NpcTransport {
     const obstacles = [...viewers.filter((player) => player.mode !== 'passenger'), ...this.fleet.vehicles.values()]
       .filter((vehicle) => !vehicle.traffic);
     this.road.update(dt, viewers[this.cursor++ % viewers.length], null, null, viewers, obstacles);
+    const traffic = [...obstacles, ...this.road.vehicles];
     for (const [id, run] of this.outings) {
       const vehicle = this.fleet.vehicles.get(id);
       if (!vehicle?.npcDriver) {
         this.outings.delete(id);
         continue;
       }
-      advance(vehicle, run, now, dt, [...obstacles, ...this.road.vehicles]);
+      advance(vehicle, run, now, dt, traffic);
       if (run.done && !this.attempts.has(id)) reverse(run, now);
     }
-    const traffic = [...obstacles, ...this.road.vehicles];
     this.services?.update(viewers, traffic, now, dt);
     this.resolve(now, players);
     this.react(now, dt);

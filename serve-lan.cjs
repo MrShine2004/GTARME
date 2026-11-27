@@ -89,7 +89,13 @@ function prunePlayers(now) {
 
 function activePlayers(now) {
   prunePlayers(now);
-  return [...overworld()].map(([id, { updated, respawnAt, sessionToken, ...player }]) => ({ id, ...fleet.present(id, player) }));
+  const active = [];
+  for (const [id, state] of players) {
+    if (survival.membership.has(id)) continue;
+    const { updated, respawnAt, sessionToken, ...player } = state;
+    active.push({ id, ...fleet.present(id, player) });
+  }
+  return active;
 }
 
 function acceptShots(data, now) {
@@ -239,7 +245,7 @@ const server = http.createServer((request, response) => {
           fleet.sync(data.id, player, data, previous, now, locked);
           services.sync(data.id, data, now, locked);
           players.set(data.id, player);
-          fleet.tick(overworld(), now);
+          if (now >= fleet.nextRestock) fleet.tick(overworld(), now);
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, players, now);
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),

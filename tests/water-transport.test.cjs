@@ -9,6 +9,26 @@ const Fleet = require('../fleet.cjs');
 const sites = require('../dist/water-transport.js');
 const riverSites = require('../dist/river-transport.js');
 const { isWater: mappedWater } = require('../scripts/build-water-sites.cjs');
+const { water } = require('../world-geography.cjs');
+const { containsBuilding } = require('../dist/geography.js');
+
+test('indexed water agrees with source contours at riverbanks and islands', () => {
+  const largest = water.slice().sort((a, b) => b.rings[0].length - a.rings[0].length).slice(0, 5);
+  assert(largest.some(({ rings }) => rings.length > 1));
+  for (const { rings } of largest) {
+    for (const ring of rings.slice(0, 4)) {
+      for (let i = 0; i < ring.length; i += Math.ceil(ring.length / 8)) {
+        const [x, y] = ring[i];
+        for (const offset of [-0.4, 0, 0.4]) {
+          const px = x + offset, py = y + offset;
+          const expected = water.some(({ bounds: b, rings: polygon }) => px >= b.left && px <= b.right &&
+            py >= b.top && py <= b.bottom && containsBuilding(polygon, px, py));
+          assert.equal(mappedWater(px, py), expected, `${px}, ${py}`);
+        }
+      }
+    }
+  }
+});
 
 function waterSession(type = 'jetski') {
   const window = { WaterTransportSites: [{ id: 'dock', name: 'Dock', type, x: 50, y: 54, angle: Math.PI / 2, shoreX: 50, shoreY: 48.5 }] };

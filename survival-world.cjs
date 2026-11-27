@@ -1,7 +1,7 @@
 'use strict';
 
 const { district, isWater } = require('./world-geography.cjs');
-const { buildingsIn, shotBlocked } = require('./building-geometry.cjs');
+const { buildingsIn, shotBlocked, buildingAt } = require('./building-geometry.cjs');
 const { containsBuilding, world } = require('./dist/geography.js');
 const { toWorld, toLocal } = require('./dist/room-geometry.js');
 const { pavement } = require('./dist/traffic.js');
@@ -10,7 +10,6 @@ const { addWindows } = require('./survival-apertures.cjs');
 const box = { left: 0, top: 0, right: district.width, bottom: district.height };
 const grid = world(district);
 const roomCache = new Map();
-const square = (x, y, r = 0) => ({ left: x - r, top: y - r, right: x + r, bottom: y + r });
 const profiles = {
   home: { name: 'Жилой дом', stores: [
     ['Холодильник', { food: 2, water: 2 }], ['Шкаф', { jacket: 1, kits: 1 }],
@@ -86,7 +85,6 @@ function roads() {
 }
 
 let roadAt;
-const buildingAt = (x, y) => [...buildingsIn(square(x, y))].find(({ rings }) => containsBuilding(rings, x, y));
 const dry = (x, y) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
   (!isWater(x, y) || Boolean(roadAt(x, y, true))) && !buildingAt(x, y);
 
