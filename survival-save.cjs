@@ -106,7 +106,7 @@ function writeCharacters(room) {
     const vehicle = riding(room.fleet, member.id);
     const at = vehicle && exitFor(room.area, room.fleet, vehicle) || member;
     return { profile: member.profile, x: at.x, y: at.y, angle: at.angle, inside: member.inside, last: member.last,
-      health: member.health, needs: member.needs, weapon: member.weapon, coat: member.coat,
+      health: member.health, needs: member.needs, weapon: member.weapon, coat: member.coat, baseLayer: member.baseLayer, optics: member.optics,
       items: Object.fromEntries(Object.keys(items).filter((item) => member[item] > 0).map((item) => [item, member[item]])),
       gear: member.gear };
   });
@@ -138,6 +138,8 @@ function readCharacter(area, data, now) {
   }
   member.weapon = typeof data.weapon === 'string' && Object.hasOwn(member.gear, data.weapon) ? data.weapon : null;
   member.coat = data.coat === true && member.jacket > 0;
+  member.baseLayer = data.baseLayer === true;
+  member.optics = !member.weapon && data.optics === 'binoculars' && member.binoculars ? 'binoculars' : null;
   return member;
 }
 
@@ -191,7 +193,7 @@ function readRoom(room, data, now) {
     Array.isArray(entry) && area.byBuilding.has(entry[0]) && integer(entry[1], 6)));
   room.openWindows = new Set(limit(data.openWindows, 65536).filter(shutter));
   room.clearedBlocks = new Map(limit(data.clearedBlocks, 65536).filter((entry) => Array.isArray(entry) && typeof entry[0] === 'string' &&
-    /^\d{1,4}:\d{1,4}$/.test(entry[0]) && integer(entry[1], 4095)));
+    /^\d{1,4}:\d{1,4}(?::\d{1,7})?$/.test(entry[0]) && integer(entry[1], 4095)));
   for (const entry of limit(data.characters, 24)) {
     const character = readCharacter(area, entry, now);
     if (character && !room.characters.has(character.profile)) room.characters.set(character.profile, character);

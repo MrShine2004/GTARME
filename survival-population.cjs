@@ -2,6 +2,7 @@
 
 const { difficulty } = require('./dist/survival-scenarios.js');
 const { toWorld } = require('./dist/room-geometry.js');
+const { blockSize, residentsIn } = require('./survival-demography.cjs');
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 function hash(value, seed = 0) {
@@ -60,12 +61,12 @@ function hordeRoutes(area) {
 }
 
 function seedPopulation(room, { indoor = true } = {}) {
-  const { area, level } = room;
+  const { area } = room;
   hordeRoutes(area);
   const { left, right, top, bottom } = area.box;
   const size = Math.sqrt((right - left) * (bottom - top)) / 460;
   const cover = Math.min(1.55, 1 + (size - 1) * 0.35);
-  const count = Math.min(160, Math.ceil((4 + area.population ** 0.28 * 2) * difficulty[level].density * cover));
+  const count = Math.min(160, Math.ceil((4 + area.population ** 0.28 * 2) * cover));
   const rooms = area.buildings.filter(({ door }) => distance(area.origin, door) > 33);
   const roads = area.corridors.flatMap((route) => route.filter((_, i) => i % 4 === 0));
   const candidates = [];
@@ -177,14 +178,14 @@ function migrations(room, living, now) {
   }
 }
 
-const blockSize = 256;
 function streamResidents(room, positions) {
   const area = room.area;
   const { left, right, top, bottom } = room.settled;
   const outsideStart = ({ x, y }) => x < left || x > right || y < top || y > bottom;
   for (const actor of room.zombies) {
     if (actor.block && actor.health <= 0) {
-      room.clearedBlocks.set(actor.block, (room.clearedBlocks.get(actor.block) || 0) | (1 << actor.slot));
+      const roster = actor.roster || actor.block;
+      room.clearedBlocks.set(roster, (room.clearedBlocks.get(roster) || 0) | (1 << actor.slot));
     }
   }
   const nearby = new Set();
@@ -208,25 +209,41 @@ function streamResidents(room, positions) {
     const x = col * blockSize, y = row * blockSize;
     const view = { left: x, top: y, right: x + blockSize, bottom: y + blockSize };
     const buildings = area.nearbyShapes(view).sort((a, b) => hash(a.key, room.seed) - hash(b.key, room.seed));
-    const count = Math.min(12, Math.round(Math.sqrt(buildings.length) * 1.5 * difficulty[room.level].density));
+    const quota = residentsIn(area, col, row, block) ?? Math.min(12, Math.round(Math.sqrt(buildings.length) * 1.5));
+    if (!quota) continue;
     const safe = (at) => outsideStart(at) && Math.floor(at.x / blockSize) === col && Math.floor(at.y / blockSize) === row;
-    const killed = room.clearedBlocks.get(block) || 0;
     const choices = buildings.flatMap((shape) => [
       { shape, x: shape.bounds.left - 2, y: (shape.bounds.top + shape.bounds.bottom) / 2 },
       { x: (shape.bounds.left + shape.bounds.right) / 2, y: shape.bounds.bottom + 2 },
     ]);
-    let slot = 0;
+    const homes = [];
     for (const { x: px, y: py, shape } of choices) {
-      if (slot >= count) break;
+      if (homes.length >= 12) break;
       const point = { x: px, y: py, inside: null };
       if (!safe(point) || !area.dry(point.x, point.y)) continue;
-      const index = slot++;
-      if (killed & (1 << index)) continue;
-      const interior = shape && index % 4 === 2 && area.interior(shape);
+      if (homes.some((home) => distance(coordinates(area, home), point) < 2.5)) continue;
+      const interior = shape && homes.length % 4 === 2 && area.interior(shape);
       const home = interior && safe(interior.door) ? { x: interior.width / 2, y: interior.height * 0.55, inside: interior.id } : point;
-      const id = -((row * 2048 + col) * 16 + index + 1);
-      room.zombies.push({ ...home, id, block, slot: index, resident: true, home,
-        angle: (hash(block, index) % 628) / 100, health: index % 3 ? 1 : 2, attack: 0 });
+      homes.push(home);
+    }
+    if (!homes.length) continue;
+    let roster, wave = 0, first = 0;
+    while (first < quota) {
+      roster = wave ? `${block}:${wave}` : block;
+      const size = Math.min(homes.length, quota - first);
+      const killed = room.clearedBlocks.get(roster) || 0;
+      if ((killed & ((1 << size) - 1)) !== (1 << size) - 1) {
+        for (let index = 0; index < size; index++) {
+          if (killed & (1 << index)) continue;
+          const home = homes[(index + wave * 5) % homes.length];
+          const id = -((row * 2048 + col) * 16 + index + 1 + wave * 2 ** 25);
+          room.zombies.push({ ...home, id, block, roster, slot: index, resident: true, home,
+            angle: (hash(block, index) % 628) / 100, health: index % 3 ? 1 : 2, attack: 0 });
+        }
+        break;
+      }
+      first += size;
+      wave++;
     }
   }
 }

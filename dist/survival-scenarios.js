@@ -8,8 +8,8 @@
     { id: 'yelasy', label: 'Еласы' },
   ],
   difficulty: {
-    normal: { label: 'Обычная', density: 1, supplies: 1, alert: 1 },
-    easy: { label: 'Низкая', density: 0.58, supplies: 1.3, alert: 0.75 },
-    hard: { label: 'Высокая', density: 1.55, supplies: 0.65, alert: 1.25 },
+    normal: { label: 'Обычная', supplies: 1, alert: 1 },
+    easy: { label: 'Низкая', supplies: 1.3, alert: 0.75 },
+    hard: { label: 'Высокая', supplies: 0.65, alert: 1.25 },
   },
 }));
