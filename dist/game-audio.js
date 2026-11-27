@@ -9,6 +9,28 @@
   const rolling = { bicycle: [600, 0.011], mountainbike: [420, 0.017], skis: [650, 0.024], kayak: [320, 0.021] };
   const surfaces = { snow: [300, 0.045], slush: [440, 0.045], wet: [860, 0.034],
     pavement: [285, 0.030], gravel: [1100, 0.038], grass: [540, 0.029], floor: [240, 0.023] };
+  const effects = {
+    pistol: [[0, 680, 0.095, 0.18], [0, 170, 0.16, 0.13]],
+    shotgun: [[0, 460, 0.15, 0.23], [0, 115, 0.24, 0.18]],
+    laser: [[0, 940, 0.08, 0.052, 410]],
+    reload: [[0, 1320, 0.04, 0.07], [0.19, 810, 0.065, 0.08], [0.43, 1730, 0.034, 0.048]],
+    'reload-shell': [[0, 820, 0.065, 0.064], [0.28, 440, 0.078, 0.07], [0.52, 1450, 0.052, 0.057]],
+    dry: [[0, 1610, 0.045, 0.042]],
+    knife: [[0, 1520, 0.098, 0.065]],
+    hammer: [[0.04, 375, 0.12, 0.092], [0.04, 900, 0.036, 0.050]],
+    boards: [[0, 360, 0.11, 0.078], [0.21, 520, 0.094, 0.065]],
+    repair: [[0, 1080, 0.065, 0.067], [0.16, 1400, 0.092, 0.055]],
+    kits: [[0, 1480, 0.16, 0.045], [0.19, 720, 0.13, 0.041]],
+    food: [[0, 1200, 0.055, 0.052], [0.15, 460, 0.19, 0.044]],
+    water: [[0, 935, 0.08, 0.037], [0.09, 305, 0.22, 0.054], [0.24, 280, 0.095, 0.028]],
+    fuel: [[0, 390, 0.11, 0.075], [0.10, 255, 0.45, 0.073]],
+    cloth: [[0, 520, 0.32, 0.07]],
+    optics: [[0, 770, 0.12, 0.047], [0.09, 1400, 0.045, 0.04]],
+    cartridge: [[0, 1570, 0.04, 0.051, 390], [0.06, 1720, 0.057, 0.043]],
+    shell: [[0, 900, 0.05, 0.047], [0.07, 560, 0.065, 0.039]],
+    inventory: [[0, 680, 0.10, 0.046]],
+    shutter: [[0, 310, 0.21, 0.096], [0.16, 700, 0.05, 0.06]],
+  };
   const limit = (n, max = 1) => Math.max(0, Math.min(max, n));
 
   function create(context) {
@@ -44,17 +66,31 @@
     let stride = 0, time = 0;
     const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
 
+    function transient(delay, frequency, duration, volume, pitch) {
+      if (volume <= 0.0001) return;
+      const voice = channel(pitch ? 'sine' : 'noise', 'bandpass', false);
+      const now = context.currentTime + delay;
+      voice.filter.frequency.value = frequency * (0.92 + Math.random() * 0.16);
+      if (pitch) voice.source.frequency.value = pitch;
+      voice.gain.gain.setValueAtTime(0, now);
+      voice.gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.017, duration / 3));
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      voice.source.onended = () => { voice.source.disconnect(); voice.filter.disconnect(); voice.gain.disconnect(); };
+      if (pitch) voice.source.start(now);
+      else voice.source.start(now, 0.08 + Math.random() * 0.85);
+      voice.source.stop(now + duration + 0.01);
+    }
+
     function footstep(surface, fast) {
       const [frequency, volume] = surfaces[surface];
-      const foot = channel('noise', 'bandpass', false);
-      const now = context.currentTime;
-      foot.filter.frequency.value = frequency * (0.87 + Math.random() * 0.26);
-      foot.gain.gain.setValueAtTime(0, now);
-      foot.gain.gain.linearRampToValueAtTime(volume * (fast ? 1.25 : 0.85), now + 0.017);
-      foot.gain.gain.exponentialRampToValueAtTime(0.0001, now + (surface === 'snow' ? 0.17 : 0.12));
-      foot.source.onended = () => { foot.source.disconnect(); foot.filter.disconnect(); foot.gain.disconnect(); };
-      foot.source.start(now, Math.random());
-      foot.source.stop(now + 0.20);
+      transient(0, frequency, surface === 'snow' ? 0.17 : 0.12, volume * (fast ? 1.25 : 0.85));
+    }
+
+    function play(kind, level = 1) {
+      if (!Object.hasOwn(effects, kind)) return;
+      for (const [delay, frequency, duration, volume, pitch] of effects[kind]) {
+        transient(delay, frequency, duration, volume * limit(level), pitch);
+      }
     }
 
     function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote }) {
@@ -86,7 +122,7 @@
         if (stride >= 1) { stride %= 1; footstep(surface, gait === 'sprint'); }
       } else stride = 0;
     }
-    return { context, update, silence: () => aim(master.gain, 0, 0.045) };
+    return { context, update, play, silence: () => aim(master.gain, 0, 0.045) };
   }
 
   function surface(material, weather, indoor) {

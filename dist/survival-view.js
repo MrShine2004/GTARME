@@ -95,42 +95,14 @@
   }
 
   function shadeInterior(ctx, world, building) {
-    const { width, height, stores } = building;
-    const self = world.self;
-    if (self.inside !== building.id) {
-      const shade = ctx.createLinearGradient(0, height, 0, 0);
-      shade.addColorStop(0, '#171e2430');
-      shade.addColorStop(0.5, '#171e2480');
-      shade.addColorStop(1, '#171e24d6');
-      ctx.fillStyle = shade;
-      ctx.fillRect(0, 0, width, height);
-      return;
-    }
-    const heading = self.angle - window.RoomGeometry.rotation(building);
-    ctx.beginPath();
-    ctx.rect(0, 0, width, height);
-    for (let ray = 0; ray < 52; ray++) {
-      const angle = ray * Math.PI / 26;
-      const dx = Math.cos(angle), dy = Math.sin(angle);
-      const reach = Math.cos(angle - heading) >= -0.28 ? 18 : 3 / building.scale;
-      let x = self.x, y = self.y;
-      for (let d = 0.2; d <= reach; d += 0.22) {
-        const px = self.x + dx * d, py = self.y + dy * d;
-        if (px < 0 || px > width || py < 0 || py > height) {
-          x = Math.max(0, Math.min(width, px));
-          y = Math.max(0, Math.min(height, py));
-          break;
-        }
-        x = px;
-        y = py;
-        if (stores.some((store) => Math.abs(store.x - px) < 0.85 && Math.abs(store.y - py) < 0.57)) break;
-      }
-      if (ray) ctx.lineTo(x, y);
-      else ctx.moveTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fillStyle = '#171e2495';
-    ctx.fill('evenodd');
+    if (world.self.inside === building.id) return;
+    const { width, height } = building;
+    const shade = ctx.createLinearGradient(0, height, 0, 0);
+    shade.addColorStop(0, '#171e2430');
+    shade.addColorStop(0.5, '#171e2480');
+    shade.addColorStop(1, '#171e24d6');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, width, height);
   }
 
   function paintModifications(ctx, pose) {

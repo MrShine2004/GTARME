@@ -39,7 +39,9 @@
   <script src="world-actors.js" defer></script>
   <script src="races.js" defer></script>
   <script src="room-geometry.js" defer></script>
+  <script src="world-sight.js" defer></script>
   <script src="survival-view.js" defer></script>
+  <script src="game-inventory.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -93,7 +95,7 @@
           <summary>Управление</summary>
           <p><kbd>WASD</kbd> движение · <kbd>E</kbd> взаимодействие · <kbd>M</kbd> карта</p>
           <p>В транспорте <kbd>Пробел</kbd> тормоз. Пешком <kbd>Shift</kbd> бег.</p>
-          <p>В выживании <kbd>I</kbd> рюкзак · <kbd>F</kbd> дверь · <kbd>C</kbd> присесть · <kbd>R</kbd> перезарядка.</p>
+          <p>В выживании <kbd>I</kbd> рюкзак · <kbd>1</kbd>–<kbd>5</kbd> быстрые слоты · <kbd>F</kbd> дверь · <kbd>C</kbd> присесть · <kbd>R</kbd> перезарядка.</p>
         </details>
       </details>
       <button id="inventoryButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalInventory" aria-keyshortcuts="I" hidden>Инвентарь</button>
@@ -308,8 +310,13 @@
           <label><input id="overlayRoads" type="checkbox" checked> Дороги</label>
           <label><input id="overlayBuildings" type="checkbox" checked> Заливка контуров зданий</label>
           <label><input id="overlayTrees" type="checkbox" checked> Деревья</label>
-          <label><input id="overlayParkedCars" type="checkbox" checked> Припаркованные машины</label>
         </fieldset>
+        <label class="setting-row">Снег и влажность на поверхности
+          <input id="weatherCover" type="range" min="0" max="100" value="45">
+        </label>
+        <label class="setting-row">Туман и осадки
+          <input id="weatherEffects" type="range" min="0" max="100" value="85">
+        </label>
       </div>
     </dialog>
     <aside id="survivalMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Зомби-выживание" hidden>
@@ -342,23 +349,18 @@
         <div><h2>Рюкзак</h2><span id="inventoryWeight"></span></div>
         <button id="inventoryClose" type="button" aria-label="Закрыть инвентарь">Закрыть</button>
       </header>
+      <p class="inventory-help">Перетащите предмет в ячейку, в руки или в контейнер. Правая кнопка открывает действия.</p>
       <div class="equipment-slots" aria-label="Оснащение">
-        <div><small>В руках</small><span id="inventoryWeapon"></span></div>
-        <div><small>Одежда</small><span id="inventoryCoat"></span></div>
+        <button id="inventoryHands" type="button"><small>В руках</small><span id="inventoryWeapon"></span></button>
+        <button id="inventoryClothes" type="button"><small>Одежда</small><span id="inventoryCoat"></span></button>
       </div>
       <div id="inventoryGrid" class="inventory-grid" aria-label="Ячейки рюкзака"></div>
-      <div class="inventory-actions">
-        <button id="inventoryUse" type="button" hidden>Использовать</button>
-        <button id="inventoryReload" type="button" hidden>Перезарядить</button>
-        <button id="inventoryFortify" type="button" hidden>Укрепить дверь</button>
-        <button id="inventoryDrop" type="button">Выложить</button>
-        <button id="inventoryGive" type="button">Передать</button>
-      </div>
       <section id="inventorySource" hidden>
         <h3 id="inventorySourceTitle"></h3>
         <div id="inventorySourceGrid" class="inventory-grid" aria-label="Предметы в контейнере"></div>
         <p id="inventorySourceEmpty" hidden>Пусто.</p>
       </section>
+      <p id="inventoryFeedback" role="status" hidden></p>
       <details class="inventory-needs">
         <summary>Состояние персонажа</summary>
         <dl>
@@ -370,6 +372,9 @@
         </dl>
       </details>
     </aside>
+    <div id="survivalHotbar" class="inventory-hotbar" aria-label="Быстрый доступ" hidden></div>
+    <aside id="inventoryContext" class="inventory-context world-actors-dialogue" aria-label="Действия с предметом" hidden></aside>
+    <div id="inventoryDrag" class="inventory-drag" aria-hidden="true" hidden></div>
     <aside id="survivalDown" class="world-actors-panel world-actors-dialogue seat-menu" aria-live="polite" hidden>
       <p id="survivalDownText"></p>
       <button id="survivalDownLeave" type="button">Выйти из сессии</button>

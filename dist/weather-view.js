@@ -43,12 +43,13 @@
   function create(reducedMotion = false) {
     const current = { night: 0, twilight: 0, fog: 0, rain: 0, snow: 0, cloud: 0, wind: 0 };
     let seconds = 0;
-    function paint(ctx, frame, conditions, sun) {
+    function paint(ctx, frame, conditions, sun, effects = 1) {
       const { width, height, ratio, dt } = frame;
       if (!width || !height) return;
       seconds += dt;
-      const target = { night: sun.night, twilight: sun.twilight, fog: conditions.fogVisual || 0, rain: conditions.rainVisual || 0,
-        snow: conditions.snowVisual || 0, cloud: conditions.cloudVisual || 0, wind: conditions.windX || 0 };
+      const target = { night: sun.night, twilight: sun.twilight, fog: (conditions.fogVisual || 0) * effects,
+        rain: (conditions.rainVisual || 0) * effects, snow: (conditions.snowVisual || 0) * effects,
+        cloud: conditions.cloudVisual || 0, wind: conditions.windX || 0 };
       const blend = 1 - Math.exp(-dt * 1.7);
       for (const key in current) current[key] += (target[key] - current[key]) * blend;
       ctx.save();

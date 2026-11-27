@@ -84,7 +84,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
     car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
-    updateCrossing, paintScene, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
+    updateCrossing, paintScene, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
     survivalPace, updateSurvivalPace, receiveSurvival,
     setSurvivalForControls(self) { survivalWorld = { self }; },
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
@@ -341,8 +341,9 @@ game.receiveSurvival(null);
 game.setSurvivalForControls({ gait: 'walk' });
 assert.equal(game.survivalPace(), 'walk', 'leaving survival clears toggled crouch');
 const gains = [];
-const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; } });
-const audioNode = () => ({ connect(node) { return node; }, start() {}, frequency: param(), Q: param() });
+const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; },
+  setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+const audioNode = () => ({ connect(node) { return node; }, start() {}, stop() {}, frequency: param(), Q: param() });
 const mixer = window.GameAudio.create({
   sampleRate: 48000, currentTime: 0, destination: {},
   createBuffer: (channels, size) => ({ getChannelData: () => new Float32Array(size) }),
@@ -363,5 +364,9 @@ mixer.update({ ...soundFrame, type: null, windLevel: 0 });
 assert.equal(gains[1].value + gains[3].value + gains[4].value, 0, 'no vehicle voice on foot and wind is independently adjustable');
 assert.equal(window.GameAudio.surface('asphalt', { slush: 0.3 }, false), 'slush');
 assert.equal(window.GameAudio.surface('asphalt', { snow: 0.8 }, true), 'floor');
+const before = gains.length;
+mixer.play('reload', 0.55);
+assert.equal(gains.length - before, 3, 'reloading has its own timed cue');
+assert(window.test.cameraTargetZoom(720, 0, 5) > 2 * window.test.cameraTargetZoom(720, 0, 2));
 
 console.log(`Game smoke OK: driving, controls, settings, map, ferry, touch and audio (${Math.round(ready + firstFrames)} ms startup)`);

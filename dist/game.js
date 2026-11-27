@@ -16,6 +16,9 @@
   const soundButton = byId('soundButton');
   const audioVolume = byId('audioVolume');
   const windVolume = byId('windVolume');
+  const weatherCover = byId('weatherCover');
+  const weatherEffects = byId('weatherEffects');
+  const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55];
   const speedValue = byId('speedValue');
   const speedDial = speedValue.closest('.dashboard');
   const gearValue = byId('gearValue');
@@ -695,7 +698,6 @@
     roads: readPreference('hm-drive-overlay-roads') !== 'off',
     buildings: readPreference('hm-drive-overlay-buildings') !== 'off',
     trees: readPreference('hm-drive-overlay-trees') !== 'off',
-    parkedCars: readPreference('hm-drive-overlay-cars') !== 'off',
   };
 
   function makeSceneTile(column, row, satelliteOverlay = false) {
@@ -725,10 +727,8 @@
       }
       seed = oldSeed;
     }
-    if (!googleOnly && (!satelliteOverlay || satelliteOverlays.roads)) paintRoadTile(ctx, content);
-    if (!satelliteOverlay || satelliteOverlays.parkedCars) {
-      for (const prop of content.props) paintParkedCar(ctx, prop);
-    }
+    if (!satelliteOverlay || !googleOnly && satelliteOverlays.roads) paintRoadTile(ctx, content);
+    for (const prop of content.props) paintParkedCar(ctx, prop);
     for (const building of content.buildings) {
       if (satelliteOverlay) paintBuildingFootprint(ctx, building, satelliteOverlays.buildings);
       else paintBuilding(ctx, building);
@@ -819,7 +819,9 @@
     invalidateDetails();
   }
 
+  let geometryRevision = 0;
   function invalidateDetails() {
+    geometryRevision++;
     sceneCache.clear();
     satelliteSceneCache.clear();
     vegetation.clear();
@@ -887,7 +889,9 @@
   let driftBest = Math.max(0, Number(readPreference('hm-drive-drift-best')) || 0);
   let nitroCharge = 100;
   let nitroActive = false;
-  const camera = { x: 0, y: 0, zoom: 6, mode: 1 };
+  const camera = { x: 0, y: 0, zoom: 6, mode: 2 };
+  const worldSight = window.WorldSight.create();
+  let googleZoomFallback = false;
   let yandexReady = false;
   let yandexApiLoading = false;
   let yandexOverviewCreated = false;
@@ -962,6 +966,7 @@
   let survivalCommand = null;
   let survivalFireAt = 0;
   const survivalPoses = new Map();
+  const heardSurvival = new Set();
   const survivorMotion = new Map();
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
@@ -1003,9 +1008,10 @@
   const inventoryButton = byId('inventoryButton');
   const windowButton = byId('survivalWindow');
   const inventoryPanel = byId('survivalInventory');
-  const inventoryGrid = byId('inventoryGrid');
-  const inventorySourceGrid = byId('inventorySourceGrid');
-  let inventorySelection;
+  const inventoryUI = window.GameInventory.create({
+    get: byId, request: (action, item, options) => requestSurvival(action, null, item, options),
+    read: readPreference, write: storePreference,
+  });
   const paceLabel = byId('survivalPace');
   const paceName = byId('survivalPaceName');
   const touchPace = byId('touchSurvivalPace');
@@ -1014,7 +1020,6 @@
   const touchPaces = ['walk', 'slow', 'crouch'];
   let walkingStance = 'walk';
   const survivalItems = window.SurvivalItems;
-  let inventorySignature;
 
   function survivalPace(controlsOpen = true) {
     if (survivalWorld?.self.vehicle) return 'walk';
@@ -1051,6 +1056,8 @@
   function setInventory(open) {
     inventoryPanel.hidden = !(open && survivalWorld);
     inventoryButton.setAttribute('aria-expanded', String(!inventoryPanel.hidden));
+    inventoryUI.closeContext();
+    byId('inventoryFeedback').hidden = true;
     if (!inventoryPanel.hidden) {
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
@@ -1061,6 +1068,7 @@
   function updateInventory() {
     const self = survivalWorld?.self;
     inventoryButton.hidden = !self;
+    inventoryUI.render(survivalWorld);
     const down = byId('survivalDown');
     down.hidden = !self || self.health > 0;
     if (!down.hidden) {
@@ -1071,21 +1079,6 @@
     if (!self) return setInventory(false);
     if (inventoryPanel.hidden) return;
     const carried = Object.entries(self.inventory);
-    if (!self.inventory[inventorySelection]) inventorySelection = carried[0]?.[0];
-    const source = survivalWorld.container;
-    const signature = JSON.stringify([carried, inventorySelection, source, self.health > 0]);
-    if (signature !== inventorySignature) {
-      inventorySignature = signature;
-      inventoryGrid.replaceChildren(...carried.map(([item, count]) => inventorySlot(item, count, false)),
-        ...Array.from({ length: Math.max(0, self.slots - carried.length) }, () => document.createElement('span')));
-      byId('inventorySource').hidden = !source;
-      if (source) {
-        const entries = Object.entries(source.items);
-        byId('inventorySourceTitle').textContent = source.label;
-        byId('inventorySourceEmpty').hidden = Boolean(entries.length);
-        inventorySourceGrid.replaceChildren(...entries.map(([item, count]) => inventorySlot(item, count, true)));
-      }
-    }
     const values = { Weapon: equippedWeapon(self), Coat: self.coat ? 'Зимняя куртка' : self.baseLayer ? 'Тёплая одежда' : 'Лёгкая одежда',
       Weight: `${carried.length}/${self.slots} · ${self.weight.toFixed(1)}/${self.capacity} кг`,
       Fed: `${Math.round(self.needs.fed)}%`, Thirst: `${Math.round(self.needs.thirst)}%`,
@@ -1095,44 +1088,6 @@
       const value = byId('inventory' + field);
       if (value.textContent !== text) value.textContent = text;
     }
-    const item = inventorySelection;
-    byId('inventoryDrop').disabled = byId('inventoryGive').disabled = !self.inventory[item] || !self.health || Boolean(self.vehicle);
-    const use = byId('inventoryUse');
-    use.hidden = !survivalItems[item]?.use;
-    use.disabled = self.health === 0 || (item === 'kits' && self.health === 3 && !self.needs.wounds);
-    const useLabel = item && (item === self.weapon || item === 'binoculars' && self.optics) ? 'Убрать' :
-      item === 'jacket' && self.coat ? 'Снять' : survivalItems[item]?.use;
-    if (useLabel && use.textContent !== useLabel) use.textContent = useLabel;
-    const reload = byId('inventoryReload');
-    const weapon = survivalItems[self.weapon]?.weapon;
-    reload.hidden = !weapon?.ammo;
-    reload.disabled = !weapon?.ammo || !self.health || Boolean(self.vehicle) || self.reloading ||
-      self.equipment[self.weapon].rounds >= weapon.magazine || !self.inventory[weapon.ammo];
-    const room = survivalWorld.buildings.find((building) => building.id === self.inside);
-    byId('inventoryFortify').hidden = item !== 'boards';
-    byId('inventoryFortify').disabled = !self.boards || self.health === 0 || !room ||
-      Math.hypot(self.x - room.width / 2, self.y - (room.height - 0.9)) >= 1.65 ||
-      (survivalWorld.fortifications[room.id] || 0) >= 6;
-  }
-
-  function inventorySlot(item, count, source) {
-    const slot = document.createElement('button');
-    const title = survivalItems[item].label;
-    const number = document.createElement('strong');
-    slot.type = 'button';
-    slot.title = source ? `Взять ${title}` : title;
-    slot.textContent = title;
-    number.textContent = `×${count}`;
-    slot.append(number);
-    if (source) {
-      slot.setAttribute('aria-label', `Взять ${title}, ${count}`);
-      slot.disabled = survivalWorld.self.health <= 0;
-      slot.addEventListener('click', () => requestSurvival('loot', null, item));
-    } else {
-      slot.setAttribute('aria-pressed', String(item === inventorySelection));
-      slot.addEventListener('click', () => { inventorySelection = item; updateInventory(); });
-    }
-    return slot;
   }
   const gameRoot = document.querySelector('main');
 
@@ -1166,6 +1121,7 @@
         survivalWorld = null;
         survivalPoses.clear();
         survivorMotion.clear();
+        heardSurvival.clear();
         walkingStance = 'walk';
         gameRoot.classList.remove('is-survival');
         byId('gameModeLabel').textContent = 'Свободная поездка';
@@ -1211,6 +1167,11 @@
     }
     if (pending && state.self.ack?.id === pending.id && state.self.ack.message) {
       showActivityNotice(state.self.ack.message);
+      if (!inventoryPanel.hidden) {
+        const feedback = byId('inventoryFeedback');
+        feedback.hidden = false;
+        feedback.textContent = state.self.ack.message;
+      }
       if (validProfile(pending.profileKey)) {
         survivalProfile = pending.profileKey;
         writeTab(profileTab, survivalProfile);
@@ -1222,7 +1183,14 @@
     if (!state.buildings) state.buildings = survivalWorld?.buildings || [];
     if (!state.vehicles) state.vehicles = [];
     survivalWorld = state;
+    for (const { id, kind, level } of state.sounds || []) {
+      if (heardSurvival.has(id)) continue;
+      heardSurvival.add(id);
+      if (!muted && !document.hidden) audio?.play(kind, level);
+    }
+    while (heardSurvival.size > 120) heardSurvival.delete(heardSurvival.values().next().value);
     if (pending?.action === 'inspect' && state.self.ack?.id === pending.id && state.container) setInventory(true);
+    inventoryUI.render(survivalWorld);
     const stamp = performance.now();
     const people = [...state.team.filter((actor) => actor.id !== state.self.id), ...state.zombies, state.self];
     const visibleIds = new Set(people.map(({ id }) => id));
@@ -1857,6 +1825,7 @@
     pedestrian.angle = angle;
     pendingShots.push(shot);
     visibleShots.push({ ...shot, color: carColor, life: 0.16 });
+    if (!muted && !document.hidden) audio?.play('laser');
     seenShots.add(shot.id);
     if (pendingShots.length > 12) pendingShots.shift();
     if (seenShots.size > 500) seenShots.clear();
@@ -2058,13 +2027,75 @@
     }
   }
 
+  function roomOpenings(room) {
+    const axes = { tx: room.door.ny, ty: -room.door.nx };
+    const openings = (room.windows || []).filter(({ id }) => survivalWorld.openWindows.includes(id))
+      .map(({ worldX, worldY, width }) => ({ x: worldX, y: worldY, half: width * room.scale / 2, ...axes }));
+    if (!survivalWorld.closed.includes(room.id)) {
+      openings.push({ x: room.door.wallX, y: room.door.wallY, half: 0.74, ...axes });
+    }
+    return openings;
+  }
+
+  function paintVisibility(focus, bounds) {
+    if (focus.altitude > 3) return;
+    const self = survivalWorld?.self;
+    const range = self?.sight ?? 155;
+    const angle = self?.vehicle ? focus.angle : self ? pedestrian.angle : 0;
+    const cone = self ? Math.acos(self.optics ? 0.78 : -0.28) : Math.PI;
+    const revision = `${geometryRevision}|${self?.inside || ''}|${survivalWorld?.closed?.join(',') || ''}|${survivalWorld?.openWindows?.join(',') || ''}`;
+    worldSight.paint(view, bounds, { x: focus.x, y: focus.y, angle, range, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
+      const { rectangle, walls } = window.WorldSight;
+      const ownRoom = self?.inside && survivalWorld.buildings.find(({ id }) => id === self.inside);
+      const ringsWithOpenings = ownRoom ? [ownRoom] : (survivalWorld?.buildings || [])
+        .filter((room) => survivalWorld.revealed.includes(room.id));
+      const candidates = new Set();
+      const stationary = new Set();
+      useTiles(focus.x - range, focus.y - range, focus.x + range, focus.y + range, (tile) => {
+        for (const shape of tile.buildings) {
+          const { left, right, top, bottom } = shape.bounds;
+          if (left <= focus.x + range && right >= focus.x - range && top <= focus.y + range && bottom >= focus.y - range) candidates.add(shape);
+        }
+        if (playerMode === 'foot') {
+          for (const prop of tile.props) {
+            if (distance(prop.x, prop.y, focus.x, focus.y) < range) stationary.add(prop);
+          }
+        }
+      }, false);
+      const edges = [];
+      const toWorld = window.RoomGeometry.toWorld;
+      for (const shape of candidates) {
+        const rings = shape.rings || [rectangle(shape.x, shape.y, shape.width / 2, shape.height / 2, shape.angle)];
+        const openingRoom = ringsWithOpenings.find((room) =>
+          window.DriveGeography.containsBuilding(rings, room.door.wallX - room.door.nx * 0.35, room.door.wallY - room.door.ny * 0.35));
+        if (openingRoom === ownRoom && ownRoom) continue;
+        edges.push(...walls(rings, openingRoom ? roomOpenings(openingRoom) : []));
+      }
+      for (const prop of stationary) {
+        edges.push(...walls([rectangle(prop.x, prop.y, 2.08, 0.86, prop.angle)]));
+      }
+      if (ownRoom) {
+        const { width, height } = ownRoom;
+        const transform = (ring) => ring.map(([x, y]) => {
+          const point = toWorld(ownRoom, x, y);
+          return [point.x, point.y];
+        });
+        edges.push(...walls([transform([[0, 0], [width, 0], [width, height], [0, height]])], roomOpenings(ownRoom)));
+        for (const item of ownRoom.stores) edges.push(...walls([transform(rectangle(item.x, item.y, 0.85, 0.57))]));
+      }
+      return edges;
+    });
+  }
+
+  function cameraTargetZoom(center, altitude, mode) {
+    return clamp(center / 130, 5, 8.15) * cameraSteps[mode] / (1 + altitude / 80);
+  }
+
   function paintScene(dt) {
     const center = Math.min(viewportWidth, viewportHeight);
-    const baseZoom = clamp(center / 130, 5, 8.15);
     const focus = activeActor();
     const altitude = focus.altitude || 0;
-    const desiredZoom = baseZoom * [0.66, 1, 1.38][camera.mode] * (survivalWorld?.self.optics ? 0.60 : 1) / (1 + altitude / 80);
-    const zoom = googleType() ? Math.min(desiredZoom, googleDriving.maximumScale(focus.x, focus.y)) : desiredZoom;
+    const zoom = cameraTargetZoom(center, altitude, camera.mode);
     const motion = 1 - Math.exp(-dt * 5);
     const forward = clamp((focus.speed || 0) * 0.68, -8, 26 + altitude * 0.29);
     camera.zoom += (zoom - camera.zoom) * motion;
@@ -2090,7 +2121,14 @@
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: ratio,
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);
-      else googleDriving.update(googleType(), imageryCamera);
+      else {
+        const fallback = camera.zoom > googleDriving.maximumScale(focus.x, focus.y) * 1.015;
+        if (fallback && !googleZoomFallback) {
+          googleDriving.reset();
+          satelliteStatus('zoom-limit', 'Для этого приближения показана игровая карта.');
+        } else if (!fallback) googleDriving.update(googleType(), imageryCamera);
+        googleZoomFallback = fallback;
+      }
     }
     const online = drivingSatellite.active || googleDriving.active;
     const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
@@ -2106,7 +2144,7 @@
       view.fillRect(0, 0, canvas.width, canvas.height);
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-    paintSceneTiles(bounds, online || googleOnly);
+    paintSceneTiles(bounds, online || googleOnly && !googleZoomFallback);
     if (photo.length) {
       const coverage = new Path2D();
       for (const layer of photo) {
@@ -2118,8 +2156,8 @@
       paintSceneTiles(bounds, true);
       view.restore();
     }
-    groundWeather.paint(view, bounds);
-    paintTrees(bounds, online || googleOnly || photo.length > 0);
+    groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
+    paintTrees(bounds, online || googleOnly && !googleZoomFallback || photo.length > 0);
     if (survivalWorld) {
       window.SurvivalView.exterior(view, survivalWorld, paintPedestrian, (vehicle) => {
         const pose = { ...vehicle, ...survivalPoses.get(vehicle.id) };
@@ -2127,14 +2165,7 @@
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor);
-      const range = survivalWorld.self.sight;
-      if (Number.isFinite(range)) {
-        const shade = view.createRadialGradient(focus.x, focus.y, range * 0.75, focus.x, focus.y, range + 9);
-        shade.addColorStop(0, 'rgba(12,20,23,0)');
-        shade.addColorStop(1, 'rgba(12,20,23,0.97)');
-        view.fillStyle = shade;
-        view.fillRect(left, top, endX - left, endY - top);
-      }
+      paintVisibility(focus, bounds);
       return;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
@@ -2222,6 +2253,7 @@
       if (playerMode === 'foot') paintPedestrian(pedestrian, carColor);
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
     }
+    paintVisibility(focus, bounds);
   }
 
   function paintVehicle(vehicle, options) {
@@ -3163,7 +3195,6 @@
       ['overlayRoads', 'roads'],
       ['overlayBuildings', 'buildings'],
       ['overlayTrees', 'trees'],
-      ['overlayParkedCars', 'parkedCars'],
     ];
     for (const [id, key] of controls) {
       const input = byId(id);
@@ -3171,7 +3202,7 @@
       input.checked = satelliteOverlays[key];
       input.addEventListener('change', () => {
         satelliteOverlays[key] = input.checked;
-        storePreference(`hm-drive-overlay-${key === 'parkedCars' ? 'cars' : key}`, input.checked ? 'on' : 'off');
+        storePreference(`hm-drive-overlay-${key}`, input.checked ? 'on' : 'off');
         satelliteSceneCache.clear();
       });
     }
@@ -3267,6 +3298,7 @@
   }
 
   function syncImagerySettings() {
+    googleZoomFallback = false;
     drivingSatellite.reset();
     mapSatellite.reset();
     googleDriving.reset();
@@ -3408,6 +3440,8 @@
           const localBlock = shotBlockDistance(shot.x, shot.y, shot.angle, 28);
           const serverLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
           visibleShots.push({ ...shot, length: Math.min(serverLength, localBlock ?? 28), life: 0.16 });
+          const gap = distance(actor.x, actor.y, shot.x, shot.y);
+          if (!muted && !document.hidden && gap < 35) audio?.play('laser', 0.65 * (1 - gap / 35) ** 2);
         }
         receiveFleet(data);
         races.sync(data.race, data.players, multiplayerId);
@@ -3558,6 +3592,7 @@
     if (nearbyWindow) {
       const label = survivalWorld.openWindows.includes(nearbyWindow) ? 'Закрыть ставни' : 'Открыть ставни';
       if (windowButton.textContent !== label) windowButton.textContent = label;
+      windowButton.title = 'Закрытые ставни блокируют обзор через окно и приглушают звуки из дома.';
     }
     updateInventory();
     if (survivalWorld && !survivalMenu.hidden) {
@@ -3658,7 +3693,8 @@
     if (!mapOpen) {
       const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
       const sun = window.WeatherView.daylight(worldTime, lat, lon);
-      atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, weather.current, sun);
+      atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, weather.current, sun,
+        Number(weatherEffects.value) / 100);
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
     if (now - lastMap > 78 || !lastMap) {
@@ -3675,7 +3711,7 @@
   }
 
   function changeCamera(direction) {
-    camera.mode = clamp(camera.mode + direction, 0, 2);
+    camera.mode = clamp(camera.mode + direction, 0, cameraSteps.length - 1);
   }
 
   canvas.addEventListener('wheel', (event) => {
@@ -3698,8 +3734,18 @@
       }
       return;
     }
+    if (survivalWorld && event.code === 'Escape' && inventoryUI.closeContext()) {
+      event.preventDefault();
+      return;
+    }
     if (survivalWorld && !event.repeat && (event.code === 'KeyI' || event.code === 'Escape' && !inventoryPanel.hidden)) {
       setInventory(inventoryPanel.hidden);
+      return;
+    }
+    const quick = /^(?:Digit|Numpad)([1-5])$/.exec(event.code);
+    if (survivalWorld && quick && !event.repeat && !settingsOpen && !mapOpen && !gameMenu.open && survivalMenu.hidden) {
+      inventoryUI.shortcut(Number(quick[1]) - 1);
+      event.preventDefault();
       return;
     }
     if (survivalWorld && !event.repeat && event.code === 'KeyF' && !mapOpen && !settingsOpen) {
@@ -3940,11 +3986,6 @@
   windowButton.addEventListener('click', () => requestSurvival('window'));
   byId('inventoryClose').addEventListener('click', () => setInventory(false));
   byId('survivalDownLeave').addEventListener('click', () => requestSurvival('leave'));
-  byId('inventoryUse').addEventListener('click', () => requestSurvival('use-item', null, inventorySelection));
-  byId('inventoryReload').addEventListener('click', () => requestSurvival('reload'));
-  byId('inventoryFortify').addEventListener('click', () => requestSurvival('fortify'));
-  byId('inventoryDrop').addEventListener('click', () => requestSurvival('drop', null, inventorySelection));
-  byId('inventoryGive').addEventListener('click', () => requestSurvival('give', null, inventorySelection));
   policeStatus.addEventListener('click', () => {
     if (!localPoliceCall) return;
     setMap(true);
@@ -3962,7 +4003,7 @@
   });
   byId('rescueButton').addEventListener('click', rescueToRoad);
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
-  for (const slider of [audioVolume, windVolume]) {
+  for (const slider of [audioVolume, windVolume, weatherCover, weatherEffects]) {
     const key = 'hm-' + slider.id;
     const remembered = readPreference(key);
     if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));

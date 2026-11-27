@@ -6,6 +6,7 @@ const { decode } = require('../dist/weather.js');
 const { daylight, create, clock, formatTime } = require('../dist/weather-view.js');
 const worldWeather = require('../world-weather.cjs');
 const surface = require('../dist/surface-weather.js');
+const sight = require('../dist/world-sight.js');
 
 test('the shared clock advances at real speed and slews through changing network delays', () => {
   const midnight = Date.UTC(2026, 11, 20, 21);
@@ -56,6 +57,17 @@ test('daylight follows the coordinates and season using the same UTC time', () =
   assert(daylight(sameTime, 56.63, 47.89).night < daylight(sameTime, 56.63, 0).night);
 });
 
+test('visibility rays stop at walls and pass through a deliberately opened aperture', () => {
+  const ring = sight.rectangle(5, 0, 1, 5);
+  const observer = { x: 5, y: 0, angle: 0, range: 14 };
+  assert.deepEqual(sight.trace(observer, sight.walls([ring]))[0], [6, 0]);
+  const open = sight.walls([ring], [{ x: 6, y: 0, tx: 0, ty: 1, half: 0.6 }]);
+  assert.deepEqual(sight.trace(observer, open)[0], [19, 0]);
+  assert.deepEqual(sight.trace({ ...observer, y: 1 }, open)[0], [6, 1]);
+  const obscured = sight.trace({ ...observer, angle: Math.PI, cone: 0.6, close: 3 }, []);
+  assert.deepEqual(obscured[0], [8, 0]);
+});
+
 test('two distant players get independent weather on the same server', async () => {
   let now = 150000;
   const conditions = worldWeather.create({
@@ -100,6 +112,20 @@ test('surface cover is anchored to world coordinates and thaws into slush before
   assert.deepEqual(capture({ left: 0, top: 0, right: 45, bottom: 30 }), []);
   const dem = { columns: 2, rows: 2, heights: [0, 8, 4, 12] };
   assert.equal(surface.elevationAt(dem, { left: 10, top: 20, width: 2, height: 2 }, 11, 21), 6);
+});
+
+test('turning off continuous snow keeps local drifts and physical cover', () => {
+  const ground = surface.create({ ground: () => 'grass', clear: () => true, sheltered: () => 1, elevation: () => 50 });
+  const painted = new Set();
+  const ignore = () => {};
+  const ctx = { save: ignore, restore: ignore, beginPath: ignore, closePath: ignore, moveTo: ignore, lineTo: ignore,
+    fill() { painted.add(this.fillStyle); }, stroke: ignore };
+  ground.update(1, 0, 0, { temperature: -8, snow: 1 });
+  const box = { left: -50, top: -50, right: 50, bottom: 50 };
+  ground.paint(ctx, box, 0);
+  assert(painted.has('#f1f7fb'), 'snow drifts remain visible');
+  assert(!painted.has('#e5edef'), 'continuous cover is hidden');
+  assert(ground.at(5, 10).snow > 0.15, 'the physical snow state is unchanged');
 });
 
 test('snow and dampness use joined terrain tiles with less snow on pavement and no cover inside obstacles', () => {

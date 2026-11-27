@@ -139,7 +139,7 @@
       return tile;
     }
 
-    function paint(ctx, box) {
+    function paint(ctx, box, coverIntensity = 1) {
       if (current.wet + current.snow + current.ice + current.melt < 0.015) return;
       const shapes = [
         ['damp', 1, '#273b3c', 0.55], ['cover', 1, '#e5edef', 0.94],
@@ -147,14 +147,14 @@
         ['ice', 0.83, '#9dd9eb', 0.67], ['drift', 0.53, '#f1f7fb', 1],
       ];
       ctx.save();
-      if (canvas && (current.snow > 0.025 || current.wet > 0.025)) {
+      if (canvas && coverIntensity > 0 && (current.snow > 0.025 || current.wet > 0.025)) {
         ctx.imageSmoothingEnabled = true;
         for (let i = Math.floor(box.left / tileSize); i <= Math.floor(box.right / tileSize); i++) {
           for (let j = Math.floor(box.top / tileSize); j <= Math.floor(box.bottom / tileSize); j++) {
             const tile = terrainTile(i, j);
             for (const kind of ['wet', 'snow']) {
               if (current[kind] <= 0.025) continue;
-              ctx.globalAlpha = current[kind] ** (kind === 'snow' ? 0.84 : 1.15);
+              ctx.globalAlpha = coverIntensity * current[kind] ** (kind === 'snow' ? 0.84 : 1.15);
               ctx.drawImage(tile[kind], i * tileSize, j * tileSize, tileSize, tileSize);
             }
           }
@@ -168,7 +168,9 @@
           for (const [kind, size, color, strength] of shapes) {
             if (canvas && (kind === 'damp' || kind === 'cover' || kind === 'drift' && (p.paved || p.r > 0.32))) continue;
             if (state[kind] < 0.055) continue;
-            ctx.globalAlpha = cap(state[kind] * strength);
+            const intensity = kind === 'damp' || kind === 'cover' ? coverIntensity : 1;
+            if (!intensity) continue;
+            ctx.globalAlpha = cap(state[kind] * strength) * intensity;
             ctx.fillStyle = color;
             const radius = size * p.radius;
             ctx.beginPath();

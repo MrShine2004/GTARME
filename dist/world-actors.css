@@ -107,7 +107,7 @@
 .inventory-heading h2, #inventorySource h3 { margin: 0 0 0.2rem; }
 .inventory-heading span, .equipment-slots small { color: #abc4c4; }
 .equipment-slots { display: flex; gap: 0.55rem; margin: 0.55rem 0; }
-.equipment-slots > div { display: grid; place-content: center; text-align: center; gap: 0.25rem; width: 6.5rem; aspect-ratio: 1; padding: 0.45rem; border: 1px solid #55716e; border-radius: 0.35rem; }
+.equipment-slots > button { display: grid; place-content: center; text-align: center; gap: 0.25rem; width: 6.5rem; aspect-ratio: 1; padding: 0.45rem; border: 1px solid #55716e; border-radius: 0.35rem; }
 .equipment-slots small { font-size: .73rem; }
 .inventory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
 .inventory-grid > * { aspect-ratio: 1; min-width: 0; margin: 0; border-radius: .35rem; }
@@ -115,7 +115,7 @@
 .inventory-grid button { display: grid; align-content: center; justify-items: center; gap: .15rem; padding: .2rem; overflow-wrap: anywhere; font-size: clamp(.64rem, 1.6vw, .81rem); }
 .inventory-grid button[aria-pressed=true] { background: #445047; border-color: #ffd08f; }
 .inventory-grid button strong { color: #ffd197; }
-.inventory-actions button:disabled { opacity: .42; }
+.inventory-help, #inventoryFeedback { color: #bfd0cc; font-size: .78rem; }
 #inventorySource, .inventory-needs { margin-top: .65rem; padding-top: .6rem; border-top: 1px solid #53696e; }
 .game-menu { padding: .24rem .12rem; }
 .game-menu summary { display: flex; justify-content: space-between; padding: .45rem .25rem; cursor: pointer; }
@@ -125,7 +125,57 @@
 .game .game-heading h1, .game .game-region, .game .keyboard-guide { display: none; }
 .game .game-mode { margin-bottom: 0; }
 .is-on-foot .dashboard-middle, .is-on-foot .handling-bars { display: none; }
-.inventory-actions { display: flex; flex-wrap: wrap; margin-top: 0.35rem; }
+.inventory-hotbar {
+  position: absolute;
+  left: 50%;
+  bottom: var(--edge-bottom);
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  gap: .25rem;
+}
+.inventory-hotbar[hidden], .inventory-context[hidden] { display: none; }
+.inventory-grabbable { cursor: grab !important; user-select: none; touch-action: none; }
+.inventory-drop-target { outline: 2px solid #ffd08f; outline-offset: -2px; }
+.inventory-drag {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  padding: .4rem .55rem;
+  border: 1px solid #ffd08f;
+  border-radius: .35rem;
+  background: #162d34f2;
+  color: #ffe6bd;
+  font-size: .8rem;
+}
+.inventory-hotbar button {
+  position: relative;
+  display: grid;
+  place-content: center;
+  width: clamp(2.6rem, 8vw, 3.7rem);
+  aspect-ratio: 1;
+  color: #efddbd;
+  border: 1px solid #66818b;
+  border-radius: .38rem;
+  background: #152830ec;
+  font: 600 .65rem/1.1 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  padding: .8rem .1rem .22rem;
+}
+.inventory-hotbar button.is-equipped { border-color: #ffd08f; background: #3f5244; }
+.inventory-hotbar button.is-unavailable { opacity: .55; }
+.inventory-hotbar kbd { position: absolute; inset: .17rem auto auto .2rem; font-size: .65rem; }
+.inventory-context {
+  position: fixed;
+  z-index: 9;
+  width: min(15.25rem, calc(100vw - 1rem));
+  max-height: 56vh;
+  overflow: auto;
+  padding: .55rem;
+}
+.inventory-context button { display: block; width: 100%; margin: .12rem 0; text-align: left; }
+.inventory-context button:disabled { opacity: .45; }
 
 .is-survival #raceButton,
 .is-survival #resetButton,
@@ -140,6 +190,7 @@
 @media (pointer: coarse) {
   .world-actors-panel { bottom: clamp(155px, 25vh, 220px); }
   .survival-pace-keys { display: none; }
+  .inventory-hotbar { bottom: calc(var(--edge-bottom) + var(--touch-size) + 5px); }
 }
 
 @media (max-width: 630px) {
