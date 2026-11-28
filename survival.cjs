@@ -671,7 +671,7 @@ class Survival {
     for (const angle of pelletAngles(weapon, heading, member.move.run || member.needs.stamina < 30, room.serial)) {
       const { reach: length } = this.hitAlong(room, member, building, angle, weapon.range, weapon.damage, now, weapon.ammo ? 0 : weapon.stagger || 190);
       room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside,
-        length, melee: !weapon.ammo, projectile: weapon.projectile, until: now + 190 });
+        length, melee: !weapon.ammo, projectile: weapon.projectile, started: now, until: now + 190 });
     }
     room.noises.set(member.id, { x: member.x, y: member.y, inside: member.inside, range: weapon.noise, until: now + 6500 });
     emit(room, member, item, now, weapon.audible ?? (weapon.ammo ? Math.max(35, weapon.noise) : 12));

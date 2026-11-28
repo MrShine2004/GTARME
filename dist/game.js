@@ -2545,15 +2545,13 @@
         continue;
       }
       if (!inSight(shot)) continue;
-      view.beginPath();
-      if (shot.melee) view.arc(shot.x, shot.y, Math.max(0.2, shot.length), shot.angle - 0.44, shot.angle + 0.44);
-      else {
-        const start = Math.max(0, shot.length - (1 - shot.life / 0.16) * shot.length - 3.2);
-        const end = Math.min(shot.length, start + 3.2);
-        view.moveTo(shot.x + Math.cos(shot.angle) * start, shot.y + Math.sin(shot.angle) * start);
-        view.lineTo(shot.x + Math.cos(shot.angle) * end, shot.y + Math.sin(shot.angle) * end);
+      if (!shot.melee) {
+        window.SurvivalView.paintTracer(view, shot, shot.length, 1 - shot.life / 0.16);
+        continue;
       }
-      view.lineWidth = shot.melee ? 0.12 : 0.06;
+      view.beginPath();
+      view.arc(shot.x, shot.y, Math.max(0.2, shot.length), shot.angle - 0.44, shot.angle + 0.44);
+      view.lineWidth = 0.12;
       view.strokeStyle = `rgba(249,225,189,${Math.min(0.86, shot.life * 7)})`;
       view.stroke();
     }

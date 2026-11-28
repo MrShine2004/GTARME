@@ -2,6 +2,21 @@
   'use strict';
   const flights = new Map();
   const alwaysVisible = () => true;
+  const tracerDuration = 160;
+
+  function paintTracer(ctx, point, length, progress) {
+    if (!(length > 0) || progress < 0 || progress > 1) return;
+    const cos = Math.cos(point.angle), sin = Math.sin(point.angle);
+    const muzzle = Math.min(0.65, length * 0.45);
+    const head = muzzle + (length - muzzle) * progress;
+    const tail = Math.max(muzzle, head - 3.2);
+    ctx.beginPath();
+    ctx.moveTo(point.x + cos * tail, point.y + sin * tail);
+    ctx.lineTo(point.x + cos * head, point.y + sin * head);
+    ctx.strokeStyle = `rgba(255,225,171,${0.92 - progress * 0.43})`;
+    ctx.lineWidth = 0.085;
+    ctx.stroke();
+  }
 
   function marker(ctx, point, label, color) {
     ctx.fillStyle = color;
@@ -53,26 +68,27 @@
       const point = project(shot, true);
       if (!inSight(point)) continue;
       const length = shot.length * (shot.inside ? world.buildings.find(({ id }) => id === shot.inside).scale : 1);
+      const key = `${shot.id}:${shot.started}`;
+      const started = shot.started ?? world.simulationTime ?? 0;
+      if (!flights.has(key)) flights.set(key, now - Math.max(0, (world.simulationTime || started) - started));
+      const progress = (now - flights.get(key)) / tracerDuration;
       if (shot.projectile === 'thrown') {
-        const key = `${shot.id}:${shot.started}`;
-        if (!flights.has(key)) flights.set(key, now - Math.max(0, (world.simulationTime || shot.started) - shot.started));
-        const progress = (now - flights.get(key)) / 160;
         if (progress < 1) paintThrown(ctx, point, length, shot.item, progress);
         continue;
       }
       if (shot.projectile === 'bolt') {
-        paintBolt(ctx, point, length);
+        if (progress <= 1) paintBolt(ctx, point, length * progress);
         continue;
       }
-      ctx.strokeStyle = shot.melee ? '#a0cbce' : '#ffdb93';
-      ctx.lineWidth = shot.melee ? 0.13 : 0.095;
-      ctx.beginPath();
-      if (shot.melee) ctx.arc(point.x, point.y, length, point.angle - 0.28, point.angle + 0.28);
-      else {
-        ctx.moveTo(point.x, point.y);
-        ctx.lineTo(point.x + Math.cos(point.angle) * length, point.y + Math.sin(point.angle) * length);
+      if (shot.melee) {
+        ctx.strokeStyle = '#a0cbce';
+        ctx.lineWidth = 0.13;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, length, point.angle - 0.28, point.angle + 0.28);
+        ctx.stroke();
+      } else {
+        paintTracer(ctx, point, length, progress);
       }
-      ctx.stroke();
     }
   }
 
@@ -122,7 +138,6 @@
           building.door.y < bounds.top - 16 || building.door.y > bounds.bottom + 16) continue;
       if (world.revealed.includes(building.id)) interior(ctx, world, building);
       else {
-        marker(ctx, building.door, building.name, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');
         ctx.save();
         useRoomTransform(ctx, building);
         paintShutters(ctx, world, building);
@@ -265,5 +280,5 @@
     ctx.restore();
   }
 
-  window.SurvivalView = { exterior, paintModifications, paintStoreSurface };
+  window.SurvivalView = { exterior, paintModifications, paintStoreSurface, paintTracer };
 })();

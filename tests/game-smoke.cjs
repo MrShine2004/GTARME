@@ -418,10 +418,18 @@ mixer.play('reload-bolt');
 assert(gains.length > beforeBolt, 'the crossbow has its own reload cue');
 paintCalls = [];
 const roomBounds = { left: 0, top: 0, right: 20, bottom: 20 };
-window.SurvivalView.exterior(ctx, { bounds: roomBounds, openWorld: true, self: { inside: null },
+const boltWorld = { bounds: roomBounds, openWorld: true, self: { inside: null }, simulationTime: 500,
   team: [], zombies: [], buildings: [], ground: [], vehicles: [],
-  shots: [{ x: 8, y: 9, angle: 0, length: 4, inside: null, projectile: 'bolt' }],
-}, () => {}, () => {}, roomBounds, (actor) => actor);
+  shots: [{ id: 1, started: 500, x: 8, y: 9, angle: 0, length: 4, inside: null, projectile: 'bolt' }],
+};
+let boltFrame = 1000;
+sandbox.performance = { now: () => boltFrame };
+window.SurvivalView.exterior(ctx, boltWorld, () => {}, () => {}, roomBounds, (actor) => actor);
+const boltStart = paintCalls.findLast(({ key }) => key === 'lineTo');
+assert.deepEqual(boltStart.args, [8, 9], 'the bolt begins at the weapon');
+boltFrame += 160;
+window.SurvivalView.exterior(ctx, boltWorld, () => {}, () => {}, roomBounds, (actor) => actor);
+sandbox.performance = performance;
 const boltTip = paintCalls.findLast(({ key }) => key === 'lineTo');
 assert.deepEqual(boltTip.args, [12, 9], 'the bolt ends at the server-authoritative hit position');
 assert.notEqual(boltTip.stroke, '#ffdb93', 'the bolt uses its own trace style');
@@ -467,6 +475,13 @@ document.dispatch('pointerup', { pointerId: 9, clientX: 12, clientY: 10 });
 assert.deepEqual(inventoryActions, [['equip', 'backpack']], 'dragging the backpack to the back slot equips it');
 
 const battleElements = new Map();
+paintCalls = [];
+window.SurvivalView.paintTracer(ctx, { x: 10, y: 2, angle: 0 }, 5, 0.2);
+window.SurvivalView.paintTracer(ctx, { x: 10, y: 2, angle: 0 }, 5, 1);
+const tracerHeads = paintCalls.filter(({ key }) => key === 'lineTo').map(({ args }) => args);
+assert(tracerHeads[0][0] > 10 && tracerHeads[0][0] < tracerHeads[1][0], 'the tracer moves away from the weapon');
+assert.deepEqual(tracerHeads[1], [15, 2], 'the tracer ends at the clipped impact distance');
+
 const getBattle = (id) => {
   if (!battleElements.has(id)) battleElements.set(id, new Element(id));
   return battleElements.get(id);
