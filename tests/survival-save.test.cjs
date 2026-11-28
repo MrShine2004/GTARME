@@ -317,6 +317,37 @@ test('returning a loaded weapon to a shared container preserves its rounds and w
   assert.deepEqual(later.container.items, savedContent);
 });
 
+test('a restart keeps the independent condition of spare knives in a profile and on the ground', async (t) => {
+  const { filename } = temporarySave(t);
+  const open = () => createSave(filename, { report: assert.fail });
+  const save = open();
+  const service = new Survival(undefined, { save });
+  const stamp = Date.now();
+  const profileKey = randomBytes(32).toString('hex');
+  let serial = 0;
+  const send = (server, id, action, options = {}) => server.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, stamp, true);
+  send(service, 'owner', 'create', { profileKey });
+  const actor = service.membership.get('owner').members.get('owner');
+  actor.knife = 4;
+  actor.gear.knife = { rounds: 0, condition: 28 };
+  actor.spareGear = { knife: [83, 90, 11].map((condition) => ({ rounds: 0, condition })) };
+  send(service, 'owner', 'equip', { item: 'knife' });
+  send(service, 'owner', 'drop', { item: 'knife', count: 2 });
+  assert(await save.flush(service.rooms, stamp));
+
+  const restarted = new Survival(undefined, { save: open() });
+  const resumed = send(restarted, 'restored', 'resume', { profileKey });
+  assert.equal(resumed.self.inventory.knife, 2);
+  assert.equal(resumed.self.weapon, 'knife');
+  assert.deepEqual(resumed.self.equipment.knife, { rounds: 0, condition: 28, spares: [83] });
+  const { key: ground } = resumed.ground[0];
+  const collected = send(restarted, 'restored', 'loot-ground', { ground });
+  assert.equal(collected.self.inventory.knife, 4);
+  assert.deepEqual(collected.self.equipment.knife, { rounds: 0, condition: 28, spares: [83, 90, 11] });
+});
+
 test('an equipped backpack safely retains a heavier ten-slot load and worn gear after restart', async (t) => {
   const { filename } = temporarySave(t);
   const open = () => createSave(filename, { report: assert.fail });

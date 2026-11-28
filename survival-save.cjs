@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { difficulty, locations } = require('./dist/survival-scenarios.js');
-const { items, carry, itemWeight, stackLimit, outerwear } = require('./survival-inventory.cjs');
+const { items, carry, itemWeight, stackLimit, outerwear, setCopies, gearList, compactGear } = require('./survival-inventory.cjs');
 const { models } = require('./dist/car-models.js');
 const { stopped, riding, exitFor, worldSite } = require('./survival-transport.cjs');
 const { drySegment } = require('./survival-population.cjs');
@@ -67,15 +67,21 @@ function readZombie(area, data, now) {
   return z;
 }
 
+function readGear(weapon, data) {
+  if (!data || !integer(data.rounds, weapon.magazine || 0) || !finite(data.condition, 100)) return null;
+  return { rounds: data.rounds, condition: data.condition };
+}
+
 function readGround(area, data) {
   const place = position(area, data);
   if (!place || typeof data.item !== 'string' || !Object.hasOwn(items, data.item) || !integer(data.count, 10000) || !data.count) return null;
   const { item, count } = data;
   const weapon = items[item].weapon;
   if (!weapon) return { ...place, item, count };
-  if (count !== 1 || !data.gear || !integer(data.gear.rounds, weapon.magazine || 0) || !finite(data.gear.condition, 100)) return null;
-  const { rounds, condition } = data.gear;
-  return { ...place, item, count, gear: { rounds, condition } };
+  const source = gearList(data.gear);
+  if (count > stackLimit(item) || source.length !== count) return null;
+  const gear = source.map((copy) => readGear(weapon, copy));
+  return gear.every(Boolean) ? { ...place, item, count, gear: compactGear(gear) } : null;
 }
 
 function writeVehicle(vehicle) {
@@ -109,7 +115,7 @@ function writeCharacters(room) {
       health: member.health, needs: member.needs, weapon: member.weapon, coat: member.coat, baseLayer: member.baseLayer, optics: member.optics,
       outerwear: outerwear(member), pack: carry(member) === items.backpack.carry,
       items: Object.fromEntries(Object.keys(items).filter((item) => member[item] > 0).map((item) => [item, member[item]])),
-      gear: member.gear };
+      gear: member.gear, spareGear: member.spareGear };
   });
 }
 
@@ -132,14 +138,15 @@ function readCharacter(area, data, now) {
     const count = data.items[item];
     if (!count || !integer(count, stackLimit(item)) || slots >= limits.slots) continue;
     const weapon = definition.weapon;
-    const gear = data.gear[item];
-    if (weapon && (!gear || !integer(gear.rounds, weapon.magazine || 0) || !finite(gear.condition, 100))) continue;
-    const kg = itemWeight(item, count, gear);
+    const gear = weapon ? [readGear(weapon, data.gear[item]), ...limit(data.spareGear?.[item], count - 1)
+      .map((copy) => readGear(weapon, copy))] : [];
+    if (weapon && (gear.length !== count || !gear.every(Boolean))) continue;
+    const kg = itemWeight(item, count, gear[0]);
     if (weight + kg > limits.capacity + 1e-7) continue;
     weight += kg;
     slots++;
     member[item] = count;
-    if (weapon) member.gear[item] = { rounds: gear.rounds, condition: gear.condition };
+    if (weapon) setCopies(member, item, gear);
   }
   member.weapon = typeof data.weapon === 'string' && Object.hasOwn(member.gear, data.weapon) ? data.weapon : null;
   member.outerwear = data.outerwear === 'raincoat' && member.raincoat ? 'raincoat' : null;
@@ -161,7 +168,7 @@ function writeRoom(room, now) {
     zombies: room.zombies.filter(({ health, block }) => health > 0 && !block).slice(0, maxZombies).map((z) => writeZombie(z, now)),
     clearedBlocks: [...(room.clearedBlocks || [])],
     ground: room.ground.slice(0, 80).map(({ x, y, inside, item, count, gear }) => ({
-      x, y, inside, item, count, gear: gear && { rounds: gear.rounds, condition: gear.condition },
+      x, y, inside, item, count, gear: compactGear(gearList(gear).map(({ rounds, condition }) => ({ rounds, condition }))),
     })),
     stock: [...room.stock].map(([key, stock]) =>
       [key, Object.fromEntries(Object.entries(stock).filter(([, count]) => count > 0))]),

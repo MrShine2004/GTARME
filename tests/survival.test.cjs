@@ -350,6 +350,45 @@ test('guns require the right ammunition and melee condition remains with transfe
   assert.equal(send('second', 'use').self.equipment.knife.condition, 94);
 });
 
+test('spare knives retain their own condition when equipped, traded, stored and split on the ground', () => {
+  const service = new Survival();
+  let serial = 0;
+  const send = (who, action, fields = {}) => service.sync(who, {
+    survivalCommand: { id: String(++serial), action, ...fields },
+  }, 10000, true);
+  const { code } = send('first', 'create');
+  send('second', 'join', { code });
+  const room = service.membership.get('first');
+  const building = combatTestRooms(room).find((candidate) => candidate.stores.length);
+  const store = building.stores[0];
+  const container = `${building.id}:0`;
+  const item = { item: 'knife' };
+  for (const member of room.members.values()) {
+    Object.assign(member, { inside: building.id, x: store.x, y: store.y, container });
+  }
+  room.stock.set(container, { knife: 2 });
+  room.storedGear.set(container, { knife: [{ rounds: 0, condition: 28 }, { rounds: 0, condition: 83 }] });
+  send('first', 'loot', { ...item, container, count: 1 });
+  send('first', 'equip', item);
+  const two = send('first', 'loot', { ...item, container, count: 1 }).self;
+  assert.equal(two.inventory.knife, 2);
+  assert.equal(Object.keys(two.inventory).length, 1);
+  assert.equal(two.weight, 0.48);
+  assert.deepEqual(two.equipment.knife, { rounds: 0, condition: 28, spares: [83] });
+  const equipped = send('first', 'switch-copy', item).self;
+  assert.equal(equipped.weapon, 'knife');
+  assert.deepEqual(equipped.equipment.knife, { rounds: 0, condition: 83, spares: [28] });
+
+  send('first', 'deposit', { ...item, container });
+  assert.equal(send('second', 'loot', { ...item, container }).self.equipment.knife.condition, 28);
+  send('first', 'give', item);
+  assert.deepEqual(send('second', 'inspect').self.equipment.knife, { rounds: 0, condition: 28, spares: [83] });
+  const { key: ground } = send('second', 'drop', { ...item, count: 'all' }).ground[0];
+  assert.equal(send('first', 'loot-ground', { ground, count: 1 }).self.equipment.knife.condition, 28);
+  assert.equal(send('second', 'loot-ground', { ground }).self.equipment.knife.condition, 83);
+  assert.equal(room.ground.length, 0);
+});
+
 test('a survivor starts in weather-appropriate clothes and can load a found pistol', () => {
   const service = new Survival(() => ({ weather: { temperature: -9 } }));
   let now = 30000, serial = 0;

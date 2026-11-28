@@ -102,6 +102,23 @@ test('a thrown melee item is shared and recoverable, while a wall prevents damag
   assert.equal(room.ground.length, 1);
 });
 
+test('throwing a knife drops the equipped copy and preserves the condition of its spare', () => {
+  const { room, first, second, sync, step } = field();
+  Object.assign(first, { knife: 2, weapon: 'knife' });
+  first.gear.knife = { rounds: 0, condition: 61 };
+  first.spareGear = { knife: [{ rounds: 0, condition: 90 }] };
+
+  const thrown = sync('first', 'throw');
+  assert.equal(thrown.self.inventory.knife, 1);
+  assert.equal(thrown.self.weapon, 'knife');
+  assert.equal(thrown.self.equipment.knife.condition, 90);
+  const [pile] = room.ground;
+  assert.equal(pile.gear.condition, 52);
+  step(165);
+  Object.assign(second, { x: pile.x, y: pile.y });
+  assert.equal(sync('second', 'use').self.equipment.knife.condition, 52);
+});
+
 test('a zombie swing damages an intact enclosed car before it can hurt a survivor', () => {
   const { service, room, first, origin } = field();
   room.fleet.vehicles.set('cabin', { id: 'cabin', type: 'car', ...origin, condition: 100 });

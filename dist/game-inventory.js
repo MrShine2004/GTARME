@@ -239,7 +239,10 @@
       const title = document.createElement('strong');
       title.textContent = definition.label;
       const description = document.createElement('p');
-      description.textContent = definition.purpose;
+      const gear = place !== 'source' && definition.copies ? state?.self.equipment?.[item] : null;
+      const spares = gear?.spares || [];
+      const wear = gear ? ` Состояние ${gear.condition}%${spares.length ? ` · запасные ${spares.map((value) => `${value}%`).join(', ')}` : ''}.` : '';
+      description.textContent = definition.purpose + wear;
       const actions = [];
       const add = (name, run, enabled = canHandle()) => {
         const button = document.createElement('button');
@@ -263,6 +266,9 @@
         const active = equippedIn(slot) === item;
         if (active) add(slot === 'hands' ? 'Убрать из рук' : 'Снять', () => request('unequip', item));
         else if (definition.use) add(definition.use, () => quickAction(item));
+        if (active && spares.some((value) => value > gear.condition)) {
+          add('Взять менее изношенный', () => request('switch-copy', item));
+        }
         if (definition.weapon?.ammo && active) {
           const ready = !state.self.reloading && state.self.equipment[item].rounds < definition.weapon.magazine &&
             carried(definition.weapon.ammo);

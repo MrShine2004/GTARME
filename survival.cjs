@@ -14,7 +14,8 @@ const { nearestActor } = require('./actor-targeting.cjs');
 const { finishReload, weaponAction, pelletAngles } = require('./weapon-action.cjs');
 const { BattleSessions, isCommand: isBattleCommand } = require('./battle-sessions.cjs');
 const { advance: advanceBattle } = require('./battle-rules.cjs');
-const { items, itemKeys, carry, inventory, weight, fits, canLosePack, outerwear } = require('./survival-inventory.cjs');
+const { items, itemKeys, carry, inventory, weight, fits, canLosePack, outerwear, stackLimit,
+  copiesOf, setCopies, gearList, compactGear } = require('./survival-inventory.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const near = ({ x, y }, radius) => ({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
@@ -46,14 +47,20 @@ function groundId(pile) {
 
 function takeItem(member, item, count, gear) {
   member[item] += count;
-  if (items[item].weapon) member.gear[item] = gear || { rounds: 0, condition: 100 };
+  if (!items[item].weapon) return;
+  const taken = gearList(gear);
+  const copies = copiesOf(member, item);
+  for (let index = 0; index < count; index++) copies.push(taken[index] || { rounds: 0, condition: 100 });
+  setCopies(member, item, copies);
 }
 
-function removeItem(member, item, count) {
+function removeItem(member, item, count, heldFirst = false) {
   const worn = outerwear(member);
+  const copies = copiesOf(member, item);
+  const moved = copies.splice(heldFirst ? 0 : -count, count);
+  if (moved.length) setCopies(member, item, copies);
   member[item] -= count;
-  if (member[item]) return;
-  delete member.gear[item];
+  if (member[item]) return moved;
   if (member.weapon === item) {
     member.weapon = null;
     member.reload = null;
@@ -64,6 +71,19 @@ function removeItem(member, item, count) {
     member.outerwear = null;
   }
   if (item === 'backpack') member.pack = false;
+  return moved;
+}
+
+function bestSpare(member, item) {
+  const copies = copiesOf(member, item);
+  let best = 0;
+  for (let index = 1; index < copies.length; index++) {
+    if (copies[index].condition > copies[best].condition) best = index;
+  }
+  if (!best) return false;
+  [copies[0], copies[best]] = [copies[best], copies[0]];
+  setCopies(member, item, copies);
+  return true;
 }
 
 function equip(member, item, action) {
@@ -72,6 +92,7 @@ function equip(member, item, action) {
     const active = member.weapon === item || member.optics === item;
     if (action === 'equip' && active || action === 'unequip' && !active) return 'Снаряжение уже в нужном состоянии.';
     member.weapon = !active && definition.weapon ? item : null;
+    if (member.weapon && definition.copies && !member.gear[item]?.condition) bestSpare(member, item);
     member.optics = !active && (definition.optics || definition.light) ? item : null;
     member.reload = null;
     return active ? 'Предмет убран.' : `${definition.label}: в руках.`;
@@ -114,9 +135,8 @@ function takeLoot(room, member, container, requested, now, quantity) {
     const gear = stored?.[type]?.[0];
     const count = transferCount(quantity, Math.min(stock[type] || 0, fits(member, type, gear)), Infinity);
     if (!count) continue;
-    takeItem(member, type, count, gear);
-    if (gear) {
-      stored[type].shift();
+    takeItem(member, type, count, stored?.[type]?.splice(0, count));
+    if (stored?.[type]) {
       if (!stored[type].length) delete stored[type];
       if (!Object.keys(stored).length) room.storedGear.delete(key);
     }
@@ -129,6 +149,8 @@ function takeLoot(room, member, container, requested, now, quantity) {
     room.searched.set(key, true);
   } else if (taken) room.stock.set(key, stock);
   if (taken) emit(room, member, items[requested[0]].handling || 'inventory', now);
+  const [item] = requested;
+  if (!taken && requested.length === 1 && stock[item] > 0 && member[item] >= stackLimit(item)) return 'Такой предмет уже есть при себе.';
   return taken ? 'Припасы добавлены в инвентарь.' : remaining ?
     'Предмет недоступен или в рюкзаке нет места.' : 'Контейнер уже пуст.';
 }
@@ -140,27 +162,28 @@ function depositLoot(room, member, container, item, now, quantity) {
   const count = transferCount(quantity, Math.min(member[item], 250 - (stock[item] || 0)), 1);
   if (count <= 0) return 'В контейнере больше нет места для этого предмета.';
   if (item === 'backpack' && member.pack && !canLosePack(member, true)) return unloadPack;
-  const gear = member.gear[item];
-  if (gear) {
+  const gear = removeItem(member, item, count);
+  if (gear.length) {
     const stored = room.storedGear.get(key) || {};
-    (stored[item] ||= []).push(gear);
+    (stored[item] ||= []).push(...gear);
     room.storedGear.set(key, stored);
   }
   stock[item] = (stock[item] || 0) + count;
   room.stock.set(key, stock);
   room.searched.delete(key);
-  removeItem(member, item, count);
   emit(room, member, items[item].handling || 'inventory', now);
   return 'Предмет оставлен в контейнере.';
 }
 
 function pickGround(room, member, pile, now, quantity) {
-  const count = transferCount(quantity, Math.min(pile.count, fits(member, pile.item, pile.gear)), Infinity);
+  const gear = gearList(pile.gear);
+  const count = transferCount(quantity, Math.min(pile.count, fits(member, pile.item, gear[0])), Infinity);
   if (!count) return 'Укажите доступное количество. Проверьте место в рюкзаке.';
-  takeItem(member, pile.item, count, pile.gear);
+  takeItem(member, pile.item, count, gear.slice(0, count));
   emit(room, member, items[pile.item].handling || 'inventory', now);
   pile.count -= count;
   if (!pile.count) room.ground.splice(room.ground.indexOf(pile), 1);
+  else if (gear.length) pile.gear = compactGear(gear.slice(count));
   return 'Предмет подобран.';
 }
 
@@ -537,18 +560,21 @@ class Survival {
           .sort((a, b) => distance(a, member) - distance(b, member))[0];
         if (!recipient) return 'Рядом нет напарника со свободным местом.';
         count = Math.min(count, fits(recipient, item, gear));
-        takeItem(recipient, item, count, gear);
+        takeItem(recipient, item, count, removeItem(member, item, count));
       } else {
         const pile = !gear && room.ground.find((p) => p.inside === member.inside && p.item === item && distance(p, member) < 0.5);
+        if (!pile && room.ground.length >= 80) return 'На земле уже слишком много предметов.';
+        const dropped = removeItem(member, item, count);
         if (pile) pile.count += count;
-        else {
-          if (room.ground.length >= 80) return 'На земле уже слишком много предметов.';
-          room.ground.push({ x: member.x, y: member.y, inside: member.inside, item, count, gear });
-        }
+        else room.ground.push({ x: member.x, y: member.y, inside: member.inside, item, count, gear: compactGear(dropped) });
       }
-      removeItem(member, item, count);
       emit(room, member, items[item].handling || 'inventory', now);
       return command.action === 'give' ? 'Предмет передан.' : 'Предмет оставлен на земле.';
+    }
+    if (command.action === 'switch-copy' && member.weapon === item && Object.hasOwn(items, item) && items[item].copies) {
+      if (!bestSpare(member, item)) return 'В руке уже экземпляр с лучшим состоянием.';
+      emit(room, member, items[item].handling || 'inventory', now);
+      return 'Запасной нож в руке.';
     }
     if (['use-item', 'equip', 'unequip'].includes(command.action) && Object.hasOwn(items, item) && member[item] > 0) {
       const before = [member.weapon, member.optics, outerwear(member), member.pack];
@@ -704,7 +730,7 @@ class Survival {
       break;
     }
     gear.condition = Math.max(0, gear.condition - Math.max(1, Math.round(definition.weapon.wear * 1.5)));
-    removeItem(member, item, 1);
+    removeItem(member, item, 1, true);
     room.ground.push({ x, y, inside: member.inside, item, count: 1, gear, availableAt: now + 150 });
     room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside,
       length: reach, projectile: 'thrown', item, started: now, until: now + 240 });
@@ -894,7 +920,7 @@ class Survival {
     member.reload = null;
     for (const item of inventory(member)) {
       if (room.ground.length >= 80) break;
-      room.ground.push({ x: member.x, y: member.y, inside: member.inside, item, count: member[item], gear: member.gear[item] });
+      room.ground.push({ x: member.x, y: member.y, inside: member.inside, item, count: member[item], gear: compactGear(copiesOf(member, item)) });
     }
   }
 
@@ -955,7 +981,10 @@ class Survival {
         sight, beamSight,
         optics: viewOptics(self) > 1,
         weight: weight(self), ...carry(self), weapon: self.weapon,
-        equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => [item, { ...gear }])),
+        equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => {
+          const spares = self.spareGear?.[item];
+          return [item, spares?.length ? { ...gear, spares: spares.map(({ condition }) => condition) } : { ...gear }];
+        })),
         reloading: Boolean(self.reload),
         dodgeReady: !self.vehicle && self.health > 0 && self.needs.stamina >= 14 && !(self.dodgeAt > room.last),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
