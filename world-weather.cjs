@@ -46,8 +46,11 @@ function create(district, { load = fetchWeather, wallTime = Date.now } = {}) {
         running--;
       });
     }
-    return entry?.weather ? { key, observed: entry.observed, weather: entry.weather,
-      stale: now >= entry.observed + refreshInterval } : null;
+    if (!entry?.weather) return null;
+    const age = now - entry.observed;
+    const weather = age > 4 * 60 * 60 * 1000 && entry.weather.waterFreeze ?
+      { ...entry.weather, waterFreeze: 0 } : entry.weather;
+    return { key, observed: entry.observed, weather, stale: age >= refreshInterval };
   };
 }
 

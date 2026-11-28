@@ -35,12 +35,12 @@ for (const [index, point] of parking.entries()) {
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const modelOf = (vehicle) => vehicle.type === 'van' ? van : models[vehicle.model];
 const stopped = () => ({ speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0 });
-const geometry = (area, pose, model) => {
+const geometry = (area, pose, model, weather) => {
   const cos = Math.cos(pose.angle), sin = Math.sin(pose.angle);
   for (const along of [-0.47, 0, 0.47]) for (const cross of [-0.47, 0, 0.47]) {
     const dx = along * model.lengthM / meters, dy = cross * model.widthM / meters;
     const x = pose.x + cos * dx - sin * dy, y = pose.y + sin * dx + cos * dy;
-    if (area.dry(x, y)) continue;
+    if (area.dry(x, y) || weather?.waterFreeze >= 0.78 && area.permitsIce?.(x, y, weather, 3)) continue;
     const building = area.buildingAt ? area.buildingAt(x, y) :
       area.shapes.find(({ bounds: b, rings }) => x >= b.left && x <= b.right &&
         y >= b.top && y <= b.bottom && containsBuilding(rings, x, y));
@@ -338,7 +338,8 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
   return 'Место недоступно.';
 }
 
-function surfaceAt(area, x, y) {
+function surfaceAt(area, x, y, weather) {
+  if (weather?.waterFreeze >= 0.78 && area.permitsIce?.(x, y, weather, 3) && !area.dry(x, y)) return 'lakeIce';
   if (area.roadSurface) return area.roadSurface(x, y);
   for (const route of area.corridors) {
     const halfWidth = route.width / 2 + 0.5;
@@ -384,6 +385,13 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
     if (!driver) continue;
     const local = localConditions(v);
     const weather = local ? { ...neutral, ...local } : neutral;
+    if (area.permitsIce) {
+      if (area.dry(v.x, v.y)) v.lastIceShore = { x: v.x, y: v.y, angle: v.angle };
+      else if (v.lastIceShore && !area.permitsIce(v.x, v.y, weather, 3)) {
+        Object.assign(v, v.lastIceShore, { speed: 0, motion: stopped() });
+        v.lastIceShore = null;
+      }
+    }
     const base = modelOf(v);
     const model = { ...base, massKg: base.massKg + (v.ramp ? 95 : 0) + (v.cage ? 64 : 0),
       powerKw: base.powerKw * (0.58 + v.condition * 0.0042) };
@@ -397,7 +405,7 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
     let pose = current;
     let collision;
     const contact = (p) => {
-      const obstacle = geometry(area, p, model);
+      const obstacle = geometry(area, p, model, weather);
       if (obstacle) {
         collision ||= obstacle;
         return obstacle;
@@ -413,7 +421,7 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
       return null;
     };
     for (let i = 0; i < count; i++) {
-      const next = physics.step(pose, model, step, (a, b) => surfaceAt(area, a, b), weather, input);
+      const next = physics.step(pose, model, step, (a, b) => surfaceAt(area, a, b, weather), weather, input);
       collision = null;
       const result = physics.resolveMotion(pose, next, model, step, meters, contact);
       if (result.impact > 2) {

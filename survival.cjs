@@ -10,6 +10,7 @@ const { footstep, updateZombies } = require('./survival-ai.cjs');
 const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
 const { emit, audible } = require('./survival-sound.cjs');
+const { nearestActor } = require('./actor-targeting.cjs');
 const { items, itemKeys, carry, inventory, weight, fits, canLosePack, outerwear } = require('./survival-inventory.cjs');
 const { toWorld, toLocal, rotation } = require('./dist/room-geometry.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -221,16 +222,18 @@ function inView(area, viewer, target) {
   return Math.cos(direction - viewer.angle) >= (viewOptics(viewer) > 1 ? 0.78 : -0.28);
 }
 
-function move(area, actor, dx, dy) {
-  const clear = actor.inside ? (x, y) => indoorClear(area.byBuilding.get(actor.inside), x, y) : area.dry;
+function move(area, actor, dx, dy, outside = area.dry) {
+  const clear = actor.inside ? (x, y) => indoorClear(area.byBuilding.get(actor.inside), x, y) : outside;
   if (clear(actor.x + dx, actor.y)) actor.x += dx;
   if (clear(actor.x, actor.y + dy)) actor.y += dy;
 }
 
 const inOpening = (room, x) => Math.abs(x - room.width / 2) <= 0.74 / room.scale;
 
-function walk(member, dx, dy, closed = new Set(), area = areaFor('kozmo')) {
-  const { byBuilding, dry } = area;
+function walk(member, dx, dy, closed = new Set(), area = areaFor('kozmo'), weather) {
+  const { byBuilding } = area;
+  const dry = weather?.waterFreeze >= 0.42 && area.permitsIce ?
+    (x, y) => area.dry(x, y) || area.permitsIce(x, y, weather, 2) : area.dry;
   const room = byBuilding.get(member.inside);
   const from = room ? toWorld(room, member.x, member.y) : member;
   const next = { x: from.x + dx, y: from.y + dy };
@@ -253,7 +256,7 @@ function walk(member, dx, dy, closed = new Set(), area = areaFor('kozmo')) {
       return;
     }
   }
-  move(area, member, dx, dy);
+  move(area, member, dx, dy, dry);
 }
 
 function newMember(id, origin, now, temperature) {
@@ -631,16 +634,9 @@ class Survival {
         length = meters;
         break;
       }
-      let hit;
-      for (const zombie of room.zombies) {
-        if (zombie.inside !== member.inside || zombie.health <= 0) continue;
-        const dx = zombie.x - member.x, dy = zombie.y - member.y;
-        const along = dx * cos + dy * sin;
-        if (along > 0 && along < length && Math.abs(dx * sin - dy * cos) < 0.62) {
-          length = along;
-          hit = zombie;
-        }
-      }
+      const { target: hit, reach } = nearestActor(member, cos, sin, length, room.zombies, 0.62,
+        (actor) => actor.inside === member.inside && actor.health > 0);
+      length = reach;
       if (hit) hit.health = Math.max(0, hit.health - weapon.damage);
       room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside,
         length, melee: !weapon.ammo, projectile: weapon.projectile, until: now + 190 });
@@ -730,6 +726,13 @@ class Survival {
       for (const member of living) {
         const at = coordinates(area, member);
         const localWeather = this.conditionsAt(at.x, at.y, now)?.weather;
+        if (!member.inside && !member.vehicle && area.permitsIce) {
+          if (area.dry(at.x, at.y)) member.lastIceShore = { x: at.x, y: at.y };
+          else if (member.lastIceShore && !area.permitsIce(at.x, at.y, localWeather, 2)) {
+            Object.assign(member, member.lastIceShore);
+            member.lastIceShore = null;
+          }
+        }
         const { lat, lon } = area.latLon(at.x, at.y);
         const sun = daylight(now, lat, lon);
         member.visibility = Math.max(0.30, (1 - 0.43 * sun.night - (localWeather?.cloudVisual || 0) * 0.10) *
@@ -743,7 +746,7 @@ class Survival {
         const step = dt * sustain(member, dt, localWeather) / Math.max(1, Math.hypot(x, y));
         if (!member.vehicle && member.moving) {
           const { x: beforeX, y: beforeY } = coordinates(area, member);
-          walk(member, x * step, y * step, room.closed, area);
+          walk(member, x * step, y * step, room.closed, area, localWeather);
           const after = coordinates(area, member);
           member.moving = Math.hypot(after.x - beforeX, after.y - beforeY) > 0.005;
           if (member.moving) noises.push({ x: member.x, y: member.y, inside: member.inside, range: footstep(member) });

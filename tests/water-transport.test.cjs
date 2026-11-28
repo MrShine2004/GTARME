@@ -9,8 +9,43 @@ const Fleet = require('../fleet.cjs');
 const sites = require('../dist/water-transport.js');
 const riverSites = require('../dist/river-transport.js');
 const { isWater: mappedWater } = require('../scripts/build-water-sites.cjs');
-const { water } = require('../world-geography.cjs');
+const { water, frozenAt } = require('../world-geography.cjs');
+const { strength } = require('../dist/water-ice.js');
+const Survival = require('../survival.cjs');
 const { containsBuilding } = require('../dist/geography.js');
+
+test('sustained cold freezes water, one cold hour does not and accumulated heat thaws it', () => {
+  const now = Math.floor(Date.UTC(2026, 11, 28, 10) / 1000);
+  const last = Array.from({ length: 288 }, (_, index) => now - (288 - index) * 3600);
+  const sample = (temperature_2m, time = last) => strength({ time, temperature_2m }, now);
+  assert.equal(sample(last.map((_, i) => i === 287 ? -12 : 3)), 0.011);
+  assert.equal(sample(last.map(() => -6)), 1);
+  assert.equal(sample(last.map((_, i) => i < 210 ? -6 : 12)), 0);
+  assert.equal(sample(last.map(() => -6), last.map((hour, i) => i < 285 ? hour : hour + 3600)), 0);
+});
+
+test('a mapped pond allows survivors on firm ice and thaw returns them to shore', () => {
+  const shore = { x: 59468, y: 112592.6 };
+  const pond = { x: 59488, y: 112592.6 };
+  let weather = { waterFreeze: 0.52, temperature: -6 };
+  const service = new Survival(() => ({ weather }));
+  const time = 60000;
+  assert(service.sync('skater', { survivalCommand: { id: 'join', action: 'join', spawn: shore } }, time, true));
+  const room = service.membership.get('skater');
+  const member = room.members.get('skater');
+  assert.equal(frozenAt(pond.x, pond.y, { waterFreeze: 0.3 }), 1);
+  assert.equal(frozenAt(pond.x, pond.y, weather), 2);
+  assert.equal(frozenAt(pond.x, pond.y, { waterFreeze: 1 }), 3);
+  assert(sites.every(({ x, y }) => frozenAt(x, y, { waterFreeze: 1 }) === 0), 'main mapped launches remain liquid');
+  assert(room.area.dry(member.x, member.y));
+  service.tick(time + 33);
+  for (let n = 0; n < 50; n++) Survival.walk(member, 0.4, 0, room.closed, room.area, weather);
+  assert(member.x > 59480 && !room.area.dry(member.x, member.y));
+  weather = { waterFreeze: 0, temperature: 5 };
+  service.tick(time + 66);
+  assert(room.area.dry(member.x, member.y));
+  assert.equal(member.x, shore.x);
+});
 
 test('indexed water agrees with source contours at riverbanks and islands', () => {
   const largest = water.slice().sort((a, b) => b.rings[0].length - a.rings[0].length).slice(0, 5);

@@ -782,7 +782,8 @@ kbd {
 .setting-label small { color: var(--muted); font-size: .79rem; }
 
 .world-satellite-settings { padding-top: 8px; border-top: 1px solid var(--line); }
-.setting-row #imageryMode { color: var(--ink); background: #243232; max-width: 65%; }
+.setting-row select { color: var(--ink); background: #243232; max-width: 65%; }
+#graphicsQuality { min-height: 36px; }
 .world-satellite-settings .setting-row { padding-block: 8px; }
 .world-satellite-status:empty { display: none; }
 .world-satellite-status { display: block; min-height: 1.3em; margin-top: 6px; color: var(--muted); font-size: .76rem; line-height: 1.4; }

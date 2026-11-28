@@ -260,6 +260,18 @@ game.reset(); run(6);
 assert(!document.querySelector('.nitro-readout').hidden, 'NOS visible in the car');
 elements.settingsButton.dispatch('click');
 assert(elements.settingsPanel.open);
+const qualityOptions = elements.graphicsQuality;
+assert.equal(qualityOptions.value, 'balanced');
+window.devicePixelRatio = 2;
+for (const [quality, expectedWidth] of [['performance', 1360], ['balanced', 2040], ['detail', 2720]]) {
+  qualityOptions.value = quality;
+  qualityOptions.dispatch('change');
+  assert.equal(elements.gameCanvas.width, expectedWidth);
+  assert.equal(storage.get('hm-drive-graphics'), quality);
+}
+window.devicePixelRatio = 1;
+qualityOptions.value = 'balanced';
+qualityOptions.dispatch('change');
 elements.carColor.value='#0c7945';elements.carColor.dispatch('input');
 assert.equal(game.color,'#0c7945');
 assert.equal(storage.get('hm-drive-color'),'#0c7945');

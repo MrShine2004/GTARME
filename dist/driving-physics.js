@@ -11,6 +11,7 @@
     grass: { grip: 0.48, drag: 0.056, wet: 0.46, snow: 0.28 },
     sand: { grip: 0.40, drag: 0.098, wet: 0.15, snow: 0.24 },
     mud: { grip: 0.33, drag: 0.115, wet: 0.38, snow: 0.25 },
+    lakeIce: { grip: 0.19, drag: 0.014, wet: 0.30, snow: 0.10 },
   };
 
   function gripFor(surface, conditions = {}) {

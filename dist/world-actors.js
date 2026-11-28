@@ -269,9 +269,10 @@
 
     function clearGround(x, y, radius = 0) {
       if (x < 2 + radius || y < 2 + radius || x > district.width - 2 - radius || y > district.height - 2 - radius) return false;
-      if (blocked(x, y)) return false;
+      const type = active?.type;
+      if (blocked(x, y, type)) return false;
       if (!radius) return true;
-      return !blocked(x + radius, y) && !blocked(x - radius, y) && !blocked(x, y + radius) && !blocked(x, y - radius);
+      return !blocked(x + radius, y, type) && !blocked(x - radius, y, type) && !blocked(x, y + radius, type) && !blocked(x, y - radius, type);
     }
 
     function prepareSite(site) {
@@ -437,6 +438,7 @@
       const snow = conditions?.snow || conditions?.snowfall || conditions?.snowDepth || name === 'snow';
       const wet = (conditions?.wet || conditions?.wetness || conditions?.rain) > 0.15;
       const paved = /asphalt|pav|concrete|stone/.test(name || '');
+      if (name === 'lakeIce') return vehicle.type === 'skis' ? [1.1, 0.37] : [0.56, 0.30];
       if (vehicle.type === 'skis') return snow > 0.15 ? [1.25, 0.95] : paved ? [0.29, 0.47] : [0.48, 0.66];
       if (vehicle.type === 'mountainbike') {
         return paved ? [0.94, wet ? 0.76 : 0.96] : [snow > 0.15 ? 0.65 : 0.91, snow > 0.15 ? 0.67 : 0.92];

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const geo = require('./dist/geography.js');
+const waterIce = require('./dist/water-ice.js');
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'dist/district-data.js'), 'utf8'), context);
 const { DistrictData: district } = context.window;
@@ -40,7 +41,9 @@ function indexWaterRing(ring) {
 const water = district.water.map((shape) => {
   const rings = geo.ringsOf(shape);
   const [outer, ...holes] = rings.map(indexWaterRing);
-  return { rings, bounds: geo.boundsOf(rings[0]), contains: (x, y) => outer(x, y) && !holes.some((ring) => ring(x, y)) };
+  const bounds = geo.boundsOf(rings[0]);
+  return { rings, bounds, canFreeze: waterIce.suitable(rings[0], bounds, shape.kind),
+    contains: (x, y) => outer(x, y) && !holes.some((ring) => ring(x, y)) };
 });
 const buckets = new Map();
 const size = 1000;
@@ -55,9 +58,12 @@ for (const body of water) {
   }
 }
 
-function isWater(x, y) {
+function waterAt(x, y) {
   const nearby = buckets.get(`${Math.floor(x / size)}:${Math.floor(y / size)}`) || [];
-  return nearby.some(({ bounds: b, contains }) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom && contains(x, y));
+  return nearby.find(({ bounds: b, contains }) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom && contains(x, y));
 }
 
-module.exports = { district, water, isWater };
+const isWater = (x, y) => Boolean(waterAt(x, y));
+const frozenAt = (x, y, weather) => weather?.waterFreeze >= 0.2 ? waterIce.stage(waterAt(x, y), weather) : 0;
+
+module.exports = { district, water, waterAt, frozenAt, isWater };

@@ -1,6 +1,6 @@
 'use strict';
 
-const { district, isWater } = require('./world-geography.cjs');
+const { district, isWater, frozenAt } = require('./world-geography.cjs');
 const { buildingsIn, shotBlocked, buildingAt } = require('./building-geometry.cjs');
 const { containsBuilding, world } = require('./dist/geography.js');
 const { toWorld, toLocal } = require('./dist/room-geometry.js');
@@ -119,6 +119,8 @@ function roads() {
 let roadAt;
 const dry = (x, y) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
   (!isWater(x, y) || Boolean(roadAt(x, y, true))) && !buildingAt(x, y);
+const permitsIce = (x, y, weather, minStage) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
+  frozenAt(x, y, weather) >= minStage && !buildingAt(x, y);
 
 function spawnAt(point) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
@@ -257,7 +259,7 @@ function get(id) {
 function onWorld(start) {
   roadAt ||= roads();
   const nearDoors = (view) => [...buildingsIn(view)].map(worldRoom).filter(Boolean);
-  return { ...start, layout: 'shared-map-1', box, buildingAt, dry,
+  return { ...start, layout: 'shared-map-1', box, buildingAt, dry, permitsIce,
     latLon: grid.toGeo, nearbyShapes: (view) => [...buildingsIn(view)], wall: shotBlocked, nearDoors, interior: worldRoom,
     byBuilding: { get, has: (id) => Boolean(get(id)) }, roadSurface: (x, y) => roadAt(x, y) || 'grass',
     nearRoads: roadAt.nearby, roadById: roadAt.byId };

@@ -25,6 +25,7 @@
   <script src="art.js" defer></script>
   <script src="game-audio.js" defer></script>
   <script src="traffic.js" defer></script>
+  <script src="water-ice.js" defer></script>
   <script src="weather.js" defer></script>
   <script src="weather-view.js" defer></script>
   <script src="survival-items.js" defer></script>
@@ -324,6 +325,14 @@
         </label>
         <label class="setting-row">Туман и осадки
           <input id="weatherEffects" type="range" min="0" max="100" value="85">
+        </label>
+        <label class="setting-row" for="graphicsQuality">
+          <span>Графика</span>
+          <select id="graphicsQuality">
+            <option value="performance">Быстрая</option>
+            <option value="balanced" selected>Сбалансированная</option>
+            <option value="detail">Детальная</option>
+          </select>
         </label>
       </div>
     </dialog>

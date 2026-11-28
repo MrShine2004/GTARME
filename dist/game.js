@@ -18,6 +18,15 @@
   const windVolume = byId('windVolume');
   const weatherCover = byId('weatherCover');
   const weatherEffects = byId('weatherEffects');
+  const graphicsQualityInput = byId('graphicsQuality');
+  const graphicsProfiles = {
+    performance: { pixelLimit: 1, tileScale: 3, roofDetail: 0, treeDetail: 0, specks: 65, particles: 0.4 },
+    balanced: { pixelLimit: 1.5, tileScale: 5, roofDetail: 1, treeDetail: 1, specks: 210, particles: 1 },
+    detail: { pixelLimit: 2, tileScale: 7, roofDetail: 2, treeDetail: 2, specks: 350, particles: 1.22 },
+  };
+  const storedGraphics = readPreference('hm-drive-graphics');
+  let graphics = Object.hasOwn(graphicsProfiles, storedGraphics) ? graphicsProfiles[storedGraphics] : graphicsProfiles.balanced;
+  const deviceRatio = () => Math.min(2, window.devicePixelRatio || 1);
   const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55];
   const speedValue = byId('speedValue');
   const speedDial = speedValue.closest('.dashboard');
@@ -138,6 +147,7 @@
   function surfaceAt(x, y) {
     const road = roadUnder(x, y);
     if (road) return road.paving;
+    if (frozenWaterAt(x, y) >= 2) return 'lakeIce';
     const cell = Math.floor(y / landCellSize) * landColumns + Math.floor(x / landCellSize);
     for (const feature of landIndex.get(cell) || []) {
       if (feature.layer === 'fields' && containsLand(feature, x, y)) return 'dirt';
@@ -223,7 +233,10 @@
       if (!rings.length) return null;
       const bounds = boundsOf(rings[0]);
       const feature = { rings, bounds, layer, kind: geometry.kind, width: Number(geometry.width) || 1.1 };
-      if (layer === 'water') feature.edges = rings.map(riverEdges);
+      if (layer === 'water') {
+        feature.edges = rings.map(riverEdges);
+        feature.canFreeze = window.WaterIce.suitable(rings[0], bounds, geometry.kind);
+      }
       if (overviewOnly || layer === 'water' || layer === 'boundary' || layer === 'districtBoundary') land[layer].push(feature);
       if (overviewOnly || layer === 'boundary' || layer === 'districtBoundary') return null;
       useLandCells(bounds.left - 5, bounds.top - 5, bounds.right + 5, bounds.bottom + 5, (key) => {
@@ -277,6 +290,27 @@
   }
 
   function dry(x, y) { return !waterAt(x, y); }
+
+  function frozenWaterAt(x, y) {
+    const conditions = activeWeather();
+    if (!(conditions.waterFreeze >= 0.2)) return 0;
+    return window.WaterIce.stage(waterAt(x, y), conditions);
+  }
+
+  function paintFrozenWater(box) {
+    const conditions = activeWeather();
+    if (!(conditions.waterFreeze >= 0.2)) return;
+    for (const feature of landIn(box.left, box.top, box.right, box.bottom)) {
+      if (feature.layer !== 'water') continue;
+      const stage = window.WaterIce.stage(feature, conditions);
+      if (!stage) continue;
+      view.fillStyle = ['transparent', '#a3ccdc74', '#9fc9d9c9', '#c5dfe4e6'][stage];
+      view.fill(drawPath(feature), 'evenodd');
+      view.strokeStyle = '#d9ece971';
+      view.lineWidth = 0.55;
+      view.stroke(drawPath(feature));
+    }
+  }
 
   function indexBuilding(building) {
     const { x, y, width, height, points } = building;
@@ -609,6 +643,14 @@
     const mappedColor = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
     ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
     ctx.fill('evenodd');
+    if (graphics.roofDetail && width + height > 7) {
+      const light = ctx.createLinearGradient(x - width / 2, y - height / 2, x + width / 2, y + height / 2);
+      light.addColorStop(0, building.roof === 'flat' ? '#ecd8a72b' : '#fff0cc44');
+      light.addColorStop(0.46, '#fff0cc00');
+      light.addColorStop(1, '#2531423d');
+      ctx.fillStyle = light;
+      ctx.fill('evenodd');
+    }
     ctx.strokeStyle = '#2d372d77';
     ctx.lineWidth = 0.36;
     ctx.stroke();
@@ -632,6 +674,13 @@
     ctx.fillRect(-roofSpan / 2, 0, roofSpan, roofSpan / 2);
     ctx.fillStyle = '#eadac158';
     ctx.fillRect(-roofSpan / 2, -0.16, roofSpan, 0.32);
+    if (graphics.roofDetail === 2 && Math.min(width, height) > 5) {
+      const interval = Math.max(1.65, roofSpan / 17);
+      ctx.fillStyle = '#302a262c';
+      for (let seam = -roofSpan / 2; seam < roofSpan / 2; seam += interval) {
+        ctx.fillRect(seam, -roofSpan / 2, 0.08, roofSpan);
+      }
+    }
     ctx.restore();
   }
 
@@ -695,7 +744,6 @@
 
   const sceneCache = new Map();
   const satelliteSceneCache = new Map();
-  const tileResolution = 5;
   const satelliteOverlays = {
     roads: readPreference('hm-drive-overlay-roads') !== 'off',
     buildings: readPreference('hm-drive-overlay-buildings') !== 'off',
@@ -706,11 +754,12 @@
     const index = tileKey(column, row);
     const content = tiles.get(index) || emptyTile;
     const scene = document.createElement('canvas');
+    const tileResolution = graphics.tileScale;
     scene.width = tileSize * tileResolution;
     scene.height = tileSize * tileResolution;
     // The overlay draws only game objects; transparent pixels must reveal map tiles.
     const ctx = scene.getContext('2d', { alpha: true });
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = graphics.roofDetail ? 'high' : 'low';
     const x = column * tileSize;
     const y = row * tileSize;
     ctx.setTransform(tileResolution, 0, 0, tileResolution, -x * tileResolution, -y * tileResolution);
@@ -721,7 +770,7 @@
       const oldSeed = seed;
       seed = 170581 + index * 12227;
       paintLand(ctx, x, y);
-      for (let i = 0; i < 260; i++) {
+      for (let i = 0; i < graphics.specks; i++) {
         const speckX = x + random() * tileSize;
         const speckY = y + random() * tileSize;
         ctx.fillStyle = ['#bbaa7a20', '#31423630', '#a4ab8022'][i % 3];
@@ -755,7 +804,7 @@
     const season = exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
       month <= 2 || month === 11 ? 'winter' : month >= 8 && month <= 10 ? 'autumn' : 'green';
     const snow = activeWeather().snow || 0;
-    for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow);
+    for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail);
   }
 
   function sceneTile(column, row, satelliteOverlay = false) {
@@ -769,7 +818,7 @@
     }
     const scene = makeSceneTile(column, row, satelliteOverlay);
     cache.set(key, scene);
-    const cacheLimit = Math.max(16, Math.floor(15_000_000 / (tileSize * tileResolution) ** 2));
+    const cacheLimit = Math.max(16, Math.floor(15_000_000 / (tileSize * graphics.tileScale) ** 2));
     if (cache.size > cacheLimit) cache.delete(cache.keys().next().value);
     return scene;
   }
@@ -897,7 +946,8 @@
     clear: { ...plainWeather, label: 'Сухо · исследование' },
     rain: { ...plainWeather, label: 'Дождь · исследование', wet: 0.9, rainVisual: 0.68, cloudVisual: 0.75 },
     snow: { ...plainWeather, label: 'Снег · исследование', temperature: -5, snow: 0.92, snowVisual: 0.64, cloudVisual: 0.6 },
-    ice: { ...plainWeather, label: 'Гололёд · исследование', temperature: -2, wet: 0.12, ice: 1, cloudVisual: 0.55 },
+    ice: { ...plainWeather, label: 'Гололёд и замёрзшие пруды · исследование',
+      temperature: -2, wet: 0.12, ice: 1, waterFreeze: 1, cloudVisual: 0.55 },
   };
   function activeWeather() {
     return (exploring && explorationPresets[explorationWeather.value]) || weather.current;
@@ -1325,7 +1375,8 @@
   const seatMenu = byId('seatMenu');
   let seatMenuSignature = '';
   const worldActors = window.WorldActors.create({
-    district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y), onNotice: showActivityNotice, surfaceAt,
+    district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y) && frozenWaterAt(x, y) < 2,
+    onNotice: showActivityNotice, surfaceAt,
     weather: activeWeather,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
@@ -1786,9 +1837,42 @@
 
   function hitsProps(x, y) { return Boolean(propAt(x, y)); }
 
-  function pedestrianBlocked(x, y) {
+  function pedestrianBlocked(x, y, type) {
     if (exploring && !explorationCollision.checked) return x < 0 || y < 0 || x > width || y > height;
-    return !dry(x, y) || hitsBuilding(x, y) || hitsProps(x, y);
+    return !dry(x, y) && frozenWaterAt(x, y) < iceTravelLevel(type) || hitsBuilding(x, y) || hitsProps(x, y);
+  }
+
+  function iceTravelLevel(type) {
+    return !type || type === 'skis' || type === 'bicycle' || type === 'mountainbike' ? 2 : 3;
+  }
+
+  const iceEntry = new WeakMap();
+  function recoverThaw(actor) {
+    if (survivalWorld || crossing || passenger || actor.altitude > 0.15 ||
+        actor.type && window.WorldActors.types[actor.type]?.water || exploring && !explorationCollision.checked) return;
+    const body = waterAt(actor.x, actor.y);
+    let entry = iceEntry.get(actor);
+    if (!body || roadUnder(actor.x, actor.y)?.bridge) {
+      if (!entry || entry.onIce || distance(actor.x, actor.y, entry.x, entry.y) > 0.8) {
+        iceEntry.set(actor, { x: actor.x, y: actor.y, angle: actor.angle, onIce: false });
+      }
+      return;
+    }
+    const required = playerMode === 'car' ? 3 : iceTravelLevel(actor.type);
+    if (window.WaterIce.stage(body, activeWeather()) >= required) {
+      if (!entry) {
+        entry = { onIce: true };
+        iceEntry.set(actor, entry);
+      }
+      entry.onIce = true;
+    } else if (entry?.onIce) {
+      const safe = Number.isFinite(entry.x) && dry(entry.x, entry.y) ? entry : nearestRoadPosition(actor) || district.spawn;
+      Object.assign(actor, { x: safe.x, y: safe.y, angle: safe.angle });
+      if (actor === car) Object.assign(actor, stoppedCar);
+      else if (Number.isFinite(actor.speed)) actor.speed = 0;
+      iceEntry.delete(actor);
+      showActivityNotice('Лёд ослаб. Вы вернулись на берег.');
+    }
   }
 
   function toggleVehicleMode() {
@@ -2004,7 +2088,9 @@
           } else contact = boxContact(sampleX, sampleY, prop, 2.08, 0.86);
         } else {
           const water = waterAt(sampleX, sampleY);
-          if (water && roadClearance(sampleX, sampleY) > -0.18) contact = polygonNormal(water.rings, sampleX, sampleY);
+          if (water && roadClearance(sampleX, sampleY) > -0.18 && window.WaterIce.stage(water, activeWeather()) < 3) {
+            contact = polygonNormal(water.rings, sampleX, sampleY);
+          }
         }
         if (contact && (!deepest || contact.depth > deepest.depth)) deepest = contact;
       }
@@ -2088,9 +2174,10 @@
     const rect = canvas.getBoundingClientRect();
     viewportWidth = rect.width || window.innerWidth;
     viewportHeight = rect.height || window.innerHeight;
-    ratio = Math.min(2, window.devicePixelRatio || 1);
+    ratio = Math.min(graphics.pixelLimit, deviceRatio());
     canvas.width = Math.round(viewportWidth * ratio);
     canvas.height = Math.round(viewportHeight * ratio);
+    view.imageSmoothingQuality = graphics.roofDetail ? 'high' : 'low';
     lastMap = 0;
   }
 
@@ -2209,7 +2296,7 @@
     }
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
-        x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: ratio,
+        x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);
       else {
@@ -2247,6 +2334,7 @@
       paintSceneTiles(bounds, true);
       view.restore();
     }
+    paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     paintTrees(bounds, online || googleOnly && !googleZoomFallback || photo.length > 0);
     if (survivalWorld) {
@@ -2449,12 +2537,12 @@
     }
   }
 
-  function sizeMap(target) {
+  function sizeMap(target, mapRatio) {
     const box = target.getBoundingClientRect();
     const mapWidth = Math.max(1, Math.round(box.width));
     const mapHeight = Math.max(1, Math.round(box.height));
-    const pixelWidth = Math.round(mapWidth * ratio);
-    const pixelHeight = Math.round(mapHeight * ratio);
+    const pixelWidth = Math.round(mapWidth * mapRatio);
+    const pixelHeight = Math.round(mapHeight * mapRatio);
     if (target.width !== pixelWidth || target.height !== pixelHeight) {
       target.width = pixelWidth;
       target.height = pixelHeight;
@@ -2693,7 +2781,8 @@
 
   function paintMap(target, full) {
     if (googleOnly && !full) return;
-    const { mapWidth, mapHeight } = sizeMap(target);
+    const mapRatio = deviceRatio();
+    const { mapWidth, mapHeight } = sizeMap(target, mapRatio);
     const ctx = target.getContext('2d');
     const transform = mapTransform(mapWidth, mapHeight, full);
     const { scale, left, top } = transform;
@@ -2701,7 +2790,7 @@
     const box = mapExtents(transform, mapWidth, mapHeight);
     const districtView = full && overviewView.zoom <= 4.1;
     if (full && mapOpen) {
-      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: ratio };
+      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio };
       if (wantsYandex() && yandexReady) {
         ensureYandexOverview();
         mapSatellite.update(imageryCamera);
@@ -2710,7 +2799,7 @@
     const google = full && googleOverview.active;
     if (full && checkingTransport) updateTransportStatus();
     const online = google || (full && mapSatellite.active);
-    const metersPerPixel = metersPerUnit / (scale * ratio);
+    const metersPerPixel = metersPerUnit / (scale * mapRatio);
     const imageryView = { box, overview: full, detail: !full || metersPerPixel <= 50, metersPerPixel, network: full && !online };
     if (full) overviewImageryView = imageryView;
     const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready(imageryView) : [];
@@ -2719,7 +2808,7 @@
         : online ? 'Снимки Яндекс Карт' : photo.length ? 'Снимки Copernicus Sentinel‑2' : 'Игровая карта';
       if (overviewImageryStatus.textContent !== status) overviewImageryStatus.textContent = status;
     }
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     ctx.clearRect(0, 0, mapWidth, mapHeight);
     if (!online) {
       ctx.fillStyle = '#15242a';
@@ -2743,7 +2832,7 @@
       ctx.strokeRect(zone.left, zone.top, zone.right - zone.left, zone.bottom - zone.top);
     }
 
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     if (full) for (const call of policeCalls) {
@@ -2807,7 +2896,7 @@
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fill();
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     if (survivalWorld) {
       for (const ally of survivalWorld.team) {
         if (ally.id === survivalWorld.self.id || ally.vehicle && ally.vehicle === survivalWorld.self.vehicle) continue;
@@ -3687,7 +3776,8 @@
     gearValue.setAttribute('aria-label', flying ? 'Высота' : 'Передача');
     byId('gearLabel').textContent = flying ? 'Высота' : passenger || mounted && !utility ? '' : 'Передача';
     speedDial.style.setProperty('--speed-progress', `${clamp(speed / topSpeedKph, 0, 1) * 100}%`);
-    const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок', mud: 'грязь' };
+    const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок',
+      mud: 'грязь', lakeIce: 'лёд водоёма' };
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
     byId('surfaceStatus').textContent = playerMode === 'car' ? surfaces.join(' / ') : utility ? surfaceNames[surfaceAt(actor.x, actor.y)] || '' : '';
     driftStatus.hidden = !driftToggle.checked || playerMode !== 'car';
@@ -3807,6 +3897,7 @@
     }
     const focus = activeActor();
     if (location.protocol === 'file:') weather.update(now, focus.x, focus.y);
+    recoverThaw(focus);
     const conditions = activeWeather();
     groundWeather.update(dt, focus.x, focus.y, conditions);
     const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
@@ -3843,7 +3934,7 @@
       const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
       const sun = window.WeatherView.daylight(worldTime, lat, lon);
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
-        Number(weatherEffects.value) / 100);
+        Number(weatherEffects.value) / 100, graphics.particles);
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
     if (now - lastMap > 78 || !lastMap) {
@@ -4262,6 +4353,16 @@
     if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));
     slider.addEventListener('input', () => storePreference(key, slider.value));
   }
+  graphicsQualityInput.value = Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : 'balanced';
+  graphicsQualityInput.addEventListener('change', () => {
+    const quality = graphicsQualityInput.value;
+    if (!Object.hasOwn(graphicsProfiles, quality)) return;
+    graphics = graphicsProfiles[quality];
+    storePreference('hm-drive-graphics', quality);
+    sceneCache.clear();
+    satelliteSceneCache.clear();
+    resize();
+  });
   settingsButton.addEventListener('click', () => { gameMenu.open = false; setSettings(true); });
   byId('raceButton').addEventListener('click', () => { gameMenu.open = false; });
   closeSettingsButton.addEventListener('click', () => setSettings(false));

@@ -5,6 +5,7 @@
   const fields = 'temperature_2m,rain,showers,snowfall,snow_depth,weather_code,wind_speed_10m,wind_direction_10m,cloud_cover';
   const neutral = Object.freeze({ label: 'Погода недоступна', wet: 0, snow: 0, ice: 0, windX: 0, windY: 0, windSpeed: 0 });
   const cap = (value, max = 1) => Math.min(max, Math.max(0, value));
+  const waterIce = typeof module === 'object' && module.exports ? require('./water-ice.js') : window.WaterIce;
 
   function decode(data) {
     const { temperature_2m: temperature, weather_code: code, wind_speed_10m: wind, wind_direction_10m: direction } = data;
@@ -34,10 +35,12 @@
 
   async function fetchWeather(region, fetchData = fetch) {
     const { latitude, longitude } = region;
-    const query = new URLSearchParams({ latitude, longitude, current: fields, wind_speed_unit: 'ms' });
+    const query = new URLSearchParams({ latitude, longitude, current: fields, wind_speed_unit: 'ms',
+      hourly: 'temperature_2m', past_days: 12, forecast_days: 1, timeformat: 'unixtime' });
     const response = await fetchData(`https://api.open-meteo.com/v1/forecast?${query}`, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error('Weather service unavailable');
-    return decode((await response.json()).current);
+    const sample = await response.json();
+    return { ...decode(sample.current), waterFreeze: waterIce.strength(sample.hourly, Date.now() / 1000) };
   }
 
   function create(grid, onChange) {
@@ -47,7 +50,7 @@
     let running = false;
     let sharedSample = '';
     function accept(sample) {
-      const key = sample ? `${sample.key}:${sample.observed}:${sample.stale}` : 'unavailable';
+      const key = sample ? `${sample.key}:${sample.observed}:${sample.stale}:${sample.weather?.waterFreeze}` : 'unavailable';
       if (sharedSample === key) return;
       sharedSample = key;
       active = sample?.weather || neutral;

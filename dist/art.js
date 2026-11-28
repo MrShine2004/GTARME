@@ -15,6 +15,11 @@
     ['#213d38', '#31584f', '#426e5b'],
     ['#394936', '#586a44', '#71845a'],
   ];
+  const foliage = [
+    [-0.55, -0.12, 0.14], [-0.32, 0.38, 0.12], [-0.08, -0.54, 0.13],
+    [0.20, -0.30, 0.11], [0.45, 0.40, 0.13], [0.62, -0.08, 0.10],
+    [-0.42, -0.48, 0.09], [0.10, 0.48, 0.10],
+  ];
 
   function polygon(ctx, coords, color) {
     ctx.beginPath();
@@ -149,7 +154,7 @@
     ctx.restore();
   }
 
-  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0) {
+  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1) {
     const style = Math.abs(Math.trunc(variant));
     const evergreen = style % 3 === 0;
     const bare = !evergreen && (season === 'winter' || snow > 0.38);
@@ -169,6 +174,10 @@
         ctx.moveTo(x, y);
         ctx.lineTo(x + Math.cos(heading) * size * 0.62, y + Math.sin(heading) * size * 0.62);
         ctx.lineTo(x + Math.cos(heading + 0.15) * size * 0.90, y + Math.sin(heading + 0.15) * size * 0.90);
+        if (detail === 2 && i % 2 === 0) {
+          ctx.moveTo(x + Math.cos(heading) * size * 0.62, y + Math.sin(heading) * size * 0.62);
+          ctx.lineTo(x + Math.cos(heading - 0.25) * size * 0.81, y + Math.sin(heading - 0.25) * size * 0.81);
+        }
       }
       ctx.stroke();
       oval(ctx, x, y, Math.max(0.46, size * 0.16), Math.max(0.46, size * 0.16), '#302c27');
@@ -184,15 +193,12 @@
       oval(ctx, x - size * 0.18, y - size * 0.27, size * 0.59, size * 0.43, '#d4e2dd');
       ctx.globalAlpha = 1;
     }
-    const foliage = [
-      [-0.55, -0.12, 0.14], [-0.32, 0.38, 0.12], [-0.08, -0.54, 0.13],
-      [0.20, -0.30, 0.11], [0.45, 0.40, 0.13], [0.62, -0.08, 0.10],
-      [-0.42, -0.48, 0.09], [0.10, 0.48, 0.10],
-    ];
-    foliage.forEach(([dx, dy, radius], index) => {
-      const color = index % 3 === 0 ? dark : index % 3 === 1 ? middle : light;
-      oval(ctx, x + dx * size * offset, y + dy * size, size * radius, size * radius * 0.72, color);
-    });
+    if (detail) {
+      for (const [index, [dx, dy, radius]] of foliage.entries()) {
+        const color = index % 3 === 0 ? dark : index % 3 === 1 ? middle : light;
+        oval(ctx, x + dx * size * offset, y + dy * size, size * radius, size * radius * 0.72, color);
+      }
+    }
     if (size > 6) {
       oval(ctx, x - size * 0.36 * offset, y + size * 0.25, size * 0.32, size * 0.29, middle);
     }

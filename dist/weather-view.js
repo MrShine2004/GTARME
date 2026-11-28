@@ -43,7 +43,7 @@
   function create(reducedMotion = false) {
     const current = { night: 0, twilight: 0, fog: 0, rain: 0, snow: 0, cloud: 0, wind: 0 };
     let seconds = 0;
-    function paint(ctx, frame, conditions, sun, effects = 1) {
+    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1) {
       const { width, height, ratio, dt } = frame;
       if (!width || !height) return;
       seconds += dt;
@@ -68,7 +68,7 @@
         ctx.fillStyle = haze;
         ctx.fillRect(0, 0, width, height);
       }
-      const area = Math.min(1.25, width * height / 760000);
+      const area = Math.min(1.25, width * height / 760000) * particleDensity;
       if (!reducedMotion && current.rain > 0.04) {
         ctx.beginPath();
         const slant = 24 + current.wind * 5;

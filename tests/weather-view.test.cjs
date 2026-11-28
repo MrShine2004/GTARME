@@ -215,17 +215,19 @@ test('falling snow differs from snow cover, and rain, snow and fog reach the ren
   assert(conditions(85).snowVisual > 0);
   const frame = { width: 1280, height: 720, ratio: 1, dt: 0.2 };
   const sun = { night: 0, twilight: 0 };
-  function draw(conditions, reduced) {
+  function draw(conditions, reduced, density = 1) {
     const effects = { drops: 0, flakes: 0, fog: 0 };
     const ignore = () => {};
     const ctx = { save: ignore, restore: ignore, setTransform: ignore, fillRect: ignore, beginPath: ignore,
       moveTo: ignore, lineTo: () => effects.drops++, arc: () => effects.flakes++, stroke: ignore, fill: ignore,
       createRadialGradient: () => { effects.fog++; return { addColorStop: ignore }; } };
-    create(reduced).paint(ctx, frame, conditions, sun);
+    create(reduced).paint(ctx, frame, conditions, sun, 1, density);
     return effects;
   }
   assert(draw(conditions(63, { rain: 1 })).drops > 0);
   assert(draw(conditions(73, { snowfall: 1 })).flakes > 0);
+  const downpour = conditions(63, { rain: 1 });
+  assert(draw(downpour, false, 0.4).drops < draw(downpour, false).drops / 2);
   assert.equal(draw(conditions(48)).fog, 1);
   assert.equal(draw(conditions(63, { rain: 1 }), true).drops, 0);
 });
