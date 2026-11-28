@@ -348,3 +348,22 @@ test('a decorative address chunk can load after collision geometry is ready', as
   while (pending.length) pending.shift()();
   assert.deepEqual(installed, ['house', '42']);
 });
+
+test('the visible neighboring regions have real streets and dry spawns', () => {
+  const { district } = require('../world-geography.cjs');
+  const { onWorld, spawnAt } = require('../survival-world.cjs');
+  const { corridors, settlements } = require('../dist/neighbor-geography.js');
+  assert.deepEqual(corridors.map(({ id }) => id).sort(), ['kirov', 'nizhny-novgorod', 'tatarstan']);
+  assert(corridors.every(({ roads, water, settlements: places }) => roads > 1000 && water > 100 && places > 100));
+  assert(!settlements.some(({ name, kind }) => name === 'Волжск' && kind === 'town'), 'previously mapped towns are reused');
+  const area = onWorld({});
+  for (const [name, street] of [['Воротынец', 'Комсомольская улица'], ['Яранск', 'улица Кирова'], ['Арск', 'Школьная улица']]) {
+    const place = district.settlements.find((entry) => entry.name === name);
+    assert(place, name);
+    const spawn = spawnAt(place);
+    assert(spawn && area.dry(spawn.x, spawn.y), `${name} spawn`);
+    const road = area.nearRoads(place, 200).find((segment) => segment.name === street);
+    assert(road, street);
+    assert.notEqual(area.roadSurface(road.x + road.dx * 0.5, road.y + road.dy * 0.5), 'grass');
+  }
+});

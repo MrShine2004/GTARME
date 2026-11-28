@@ -1,10 +1,22 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
 import { extractPbf } from './pbf-region.mjs';
+import { newWaterBodies } from './deduplicate-neighbor-water.mjs';
 import geography from '../dist/geography.js';
 
-const [chuvashia, mariEl] = process.argv.slice(2);
-if (!chuvashia || !mariEl) throw new Error('Pass an OSM PBF for Chuvashia and one for Mari El');
+const [chuvashia, mariEl, ...adjoining] = process.argv.slice(2);
+if (!chuvashia || !mariEl) throw new Error('Pass the Chuvashia and Mari El PBF files, then any RU-NIZ=file, RU-KIR=file or RU-TA=file');
+const adjacentRegions = { 'RU-NIZ': 'nizhny-novgorod', 'RU-KIR': 'kirov', 'RU-TA': 'tatarstan' };
+const extractions = new Map();
+for (const entry of adjoining) {
+  const separator = entry.indexOf('=');
+  const code = entry.slice(0, separator), filename = entry.slice(separator + 1);
+  if (separator < 0 || !Object.hasOwn(adjacentRegions, code) || !filename || extractions.has(code)) {
+    throw new Error(`Invalid adjoining PBF: ${entry}`);
+  }
+  extractions.set(code, filename);
+}
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync('dist/district-data.js', 'utf8'), context);
 const district = context.window.DistrictData;
@@ -74,6 +86,16 @@ const chuv = extractPbf(chuvashia, (lat, lon) => inside(lat, lon), (type, tags) 
   ? address(tags) || places.has(tags.place) : (type === 'way' && isRoad(tags)) || isWater(tags) || Boolean(tags.building) || address(tags));
 const oldAddresses = extractPbf(mariEl, (lat, lon) => inside(lat, lon), (type, tags) => type !== 'relation' && address(tags));
 const roadGeometry = [], waterGeometry = [], settlements = [];
+const placesByName = new Map();
+function addPlace(place, imported) {
+  const key = place.name.normalize('NFC').trim().toLocaleLowerCase('ru-RU').replaceAll('ё', 'е');
+  const existing = placesByName.get(key) || [];
+  if (existing.some(({ x, y }) => Math.hypot(x - place.x, y - place.y) <= 350)) return;
+  existing.push(place);
+  placesByName.set(key, existing);
+  if (imported) settlements.push(place);
+}
+for (const place of district.settlements) addPlace(place, false);
 const chuvash = boundsOfRegion({ ...bbox, east: 48.6, north: 56.42 }, 'chuvash', 'RU-CU', chuv.snapshot);
 const mariAddresses = { ...boundsOfRegion(bbox, 'mari-addresses', 'RU-ME', oldAddresses.snapshot), decorationOnly: true };
 const visible = ([x, y]) => x >= -30 && y >= -30 && x <= district.width + 30 && y <= district.height + 30;
@@ -151,33 +173,45 @@ function simplifyRing(points) {
   return first.length + second.length >= 3 ? [...first, ...second] : points;
 }
 
+function extractRoad(tags, geometry) {
+  const kind = tags.highway;
+  const road = { kind, width: widths[kind.replace(/_link$/, '')], name: tags.name || undefined, surface: tags.surface || undefined,
+    oneway: ['yes', '1', '-1'].includes(tags.oneway) || undefined, bridge: tags.bridge && tags.bridge !== 'no' || undefined,
+    tunnel: tags.tunnel && tags.tunnel !== 'no' || undefined };
+  const result = [];
+  let points = [];
+  for (const point of geometry.map(position)) {
+    if (visible(point)) points.push(point);
+    else if (points.length) {
+      if (points.length > 1) result.push({ ...road, points });
+      points = [];
+    }
+  }
+  if (points.length > 1) result.push({ ...road, points });
+  return result;
+}
+
+function extractRings({ type, geometry, members }) {
+  if (type === 'way') return { outer: rings([geometry]), inner: [] };
+  if (type !== 'relation') return { outer: [], inner: [] };
+  const memberRings = (isHole) => rings(members.filter(({ role }) => (role === 'inner') === isHole).map((member) => member.geometry));
+  return { outer: memberRings(false), inner: memberRings(true) };
+}
+
 for (const element of chuv.elements) {
   const { type, id, tags, geometry, members } = element;
   const uid = `osm-${type}-${id}`;
   if (type === 'node' && places.has(tags.place) && tags.name) {
     const [x, y] = position(element);
-    settlements.push({ name: tags.name, kind: tags.place, x, y, population: Number(tags.population) || undefined });
+    addPlace({ name: tags.name, kind: tags.place, x, y, population: Number(tags.population) || undefined }, true);
   }
   if (type === 'way' && isRoad(tags) && usefulRoad(tags, geometry)) {
-    const kind = tags.highway;
-    const road = { kind, width: widths[kind.replace(/_link$/, '')], name: tags.name || undefined, surface: tags.surface || undefined,
-      oneway: ['yes', '1', '-1'].includes(tags.oneway) || undefined, bridge: tags.bridge && tags.bridge !== 'no' || undefined,
-      tunnel: tags.tunnel && tags.tunnel !== 'no' || undefined };
-    let points = [];
-    for (const point of geometry.map(position)) {
-      if (visible(point)) points.push(point);
-      else if (points.length) {
-        if (points.length > 1) roadGeometry.push({ ...road, points });
-        points = [];
-      }
-    }
-    if (points.length > 1) roadGeometry.push({ ...road, points });
+    roadGeometry.push(...extractRoad(tags, geometry));
   }
   const house = tags.building && !['no', 'demolished', 'construction'].includes(tags.building);
   if (!house && !isWater(tags)) continue;
   if (house && !(geometry || members?.find(({ geometry: points }) => points?.length)?.geometry)?.some(({ lat, lon }) => inside(lat, lon, city))) continue;
-  const outer = type === 'way' ? rings([geometry]) : type === 'relation' ? rings(members.filter(({ role }) => role !== 'inner').map((m) => m.geometry)) : [];
-  const inner = type === 'relation' ? rings(members.filter(({ role }) => role === 'inner').map((m) => m.geometry)) : [];
+  const { outer, inner } = extractRings(element);
   for (const [index, points] of outer.entries()) {
     if (!visible(centerOf(points))) continue;
     const holes = inner.filter((ring) => geography.containsRing(points, ...ring[0]));
@@ -186,6 +220,49 @@ for (const element of chuv.elements) {
     if (house) add(chuvash, 'buildings', `${uid}-${index}`, shape, points);
     else if (usefulWater(points, shape.kind)) waterGeometry.push({ ...shape,
       points: simplifyRing(points), holes: holes.length ? holes.map(simplifyRing) : undefined });
+  }
+}
+
+const corridors = [];
+if (extractions.size) {
+  const arterial = (tags) => isRoad(tags) && !localWays.has(tags.highway);
+  const regionalWater = (tags) => isWater(tags) && (broadWater.has(tags.water) || tags.name || tags.waterway === 'riverbank');
+  function roadKey({ points, kind }) {
+    const [a, b] = [points[0].join(':'), points.at(-1).join(':')].sort();
+    const { left, top, right, bottom } = geography.boundsOf(points);
+    return `${kind}:${a}:${b}:${left}:${top}:${right}:${bottom}`;
+  }
+  const seenRoads = new Set([...district.roads, ...roadGeometry].map(roadKey));
+
+  for (const [code, filename] of extractions) {
+    const { elements, snapshot } = extractPbf(filename, inside, (type, tags) => type === 'node'
+      ? places.has(tags.place) && Boolean(tags.name) : (type === 'way' && arterial(tags)) || regionalWater(tags));
+    const old = { roads: roadGeometry.length, water: waterGeometry.length, settlements: settlements.length };
+    for (const element of elements) {
+      const { type, tags, geometry } = element;
+      if (type === 'node') {
+        const [x, y] = position(element);
+        addPlace({ x, y, name: tags.name, kind: tags.place, population: Number(tags.population) || undefined }, true);
+      } else if (type === 'way' && arterial(tags)) {
+        for (const road of extractRoad({ ...tags, name: tags.name || tags.ref?.replaceAll(';', ' / ') }, geometry)) {
+          const key = roadKey(road);
+          if (seenRoads.has(key)) continue;
+          seenRoads.add(key);
+          roadGeometry.push(road);
+        }
+      } else if (regionalWater(tags)) {
+        const { outer, inner } = extractRings(element);
+        for (const points of outer) {
+          if (!visible(centerOf(points))) continue;
+          const holes = inner.filter((ring) => geography.containsRing(points, ...ring[0])).map(simplifyRing);
+          waterGeometry.push({ points: simplifyRing(points), holes: holes.length ? holes : undefined,
+            kind: tags.water || (tags.waterway === 'riverbank' ? 'river' : 'water') });
+        }
+      }
+    }
+    corridors.push({ id: adjacentRegions[code], snapshot, extract: `https://www.osmlab.ru/regions/${code}.pbf`,
+      roads: roadGeometry.length - old.roads, water: waterGeometry.length - old.water, settlements: settlements.length - old.settlements });
+    console.log(JSON.stringify(corridors.at(-1)));
   }
 }
 
@@ -213,9 +290,13 @@ for (const { points } of roadGeometry) {
 }
 for (const road of roadGeometry) road.points = simplify(road.points, 0.85, junctions);
 
-const data = { roads: roadGeometry, water: waterGeometry, settlements, regions: [chuvash, mariAddresses] };
-fs.writeFileSync('dist/neighbor-geography.js', `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.NeighborGeography = data;\n}\n`);
-for (const [name, records] of chunks) fs.writeFileSync(`dist/${name}`, JSON.stringify(records));
-console.log(JSON.stringify({ roads: roadGeometry.length, water: waterGeometry.length, settlements: settlements.length,
+const addedWater = newWaterBodies(district.water, waterGeometry);
+const data = { roads: roadGeometry, water: addedWater, settlements, regions: [chuvash, mariAddresses],
+  ...(corridors.length ? { corridors } : {}) };
+const destination = process.env.GTA7MP_GEO_DEST || 'dist';
+fs.mkdirSync(destination, { recursive: true });
+fs.writeFileSync(path.join(destination, 'neighbor-geography.js'), `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.NeighborGeography = data;\n}\n`);
+for (const [name, records] of chunks) fs.writeFileSync(path.join(destination, name), JSON.stringify(records));
+console.log(JSON.stringify({ roads: roadGeometry.length, water: addedWater.length, settlements: settlements.length,
   buildings: [...chunks.values()].flat().filter(({ layer }) => layer === 'buildings').length,
   chunks: chunks.size, snapshot: chuv.snapshot }));

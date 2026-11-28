@@ -6,7 +6,10 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest) {
   const elements = [];
   const memberWays = new Map();
   const relationCandidates = [];
-  const nodeIndexes = new Map();
+  // Large regional extracts exceed the capacity of one V8 Map.
+  const nodeIndexes = Array.from({ length: 16 }, () => new Map());
+  const indexFor = (id) => nodeIndexes[id & 15];
+  let nodeCount = 0;
   const locationChunks = [];
   const chunkBits = 17;
   const chunkSize = Math.pow(2, chunkBits);
@@ -143,18 +146,18 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest) {
   }
 
   function cacheNode(id, lat, lon) {
-    const index = nodeIndexes.size;
+    const index = nodeCount++;
     const chunkIndex = index >>> chunkBits;
     if (!locationChunks[chunkIndex]) locationChunks.push(new Int32Array(chunkSize * 2));
     const withinChunk = (index & (chunkSize - 1)) * 2;
     const chunk = locationChunks[chunkIndex];
     chunk[withinChunk] = lat;
     chunk[withinChunk + 1] = lon;
-    nodeIndexes.set(id, index);
+    indexFor(id).set(id, index);
   }
 
   function findNode(id) {
-    const index = nodeIndexes.get(id);
+    const index = indexFor(id).get(id);
     if (index === undefined) return null;
     const chunk = locationChunks[index >>> chunkBits];
     const withinChunk = (index & (chunkSize - 1)) * 2;
