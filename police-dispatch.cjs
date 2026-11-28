@@ -10,7 +10,8 @@ const { drySegment } = require('./survival-population.cjs');
 const { exitPositions } = require('./dist/vehicle-seats.js');
 
 const wantedTtl = 180000;
-const searchLimit = 48;
+const stationResponseDistance = 1600;
+const searchLimit = 68;
 const seeRange = 34;
 const detainRange = 2.1;
 const detainTime = 1800;
@@ -65,7 +66,7 @@ class PoliceDispatch {
     const angle = moving ? Math.atan2(path[1].y - start.y, path[1].x - start.x) : 0;
     const car = this.npc.spawnUnit('car', { ...start, angle }, now, 'Экипаж полиции', { model: 'vesta', color: '#f0efe7' });
     car.service = { kind: 'police', callId: call.id };
-    Object.assign(call, { unit: car.id, station, status: moving ? 'dispatched' : 'arrived' });
+    Object.assign(call, { unit: car.id, station, origin: { x: start.x, y: start.y }, status: moving ? 'dispatched' : 'arrived' });
     if (moving) call.motion = trip(path, { speed: 16, dwell: 0 });
     else call.next = now + (call.offender ? 42000 : 23000);
     return call.status;
@@ -75,7 +76,8 @@ class PoliceDispatch {
     if (this.fleet.vehicles.size >= 72) return 'busy';
     const goal = this.npc.routes.roadPoint(call, 'police');
     if (!goal) return 'unreachable';
-    const nearby = this.stations.filter((station) => distance(station, call) < 21000)
+    const maxDistance = call.offender ? stationResponseDistance : 27000;
+    const nearby = this.stations.filter((station) => distance(station, call) < Math.min(21000, maxDistance + 120))
       .sort((a, b) => distance(a, call) - distance(b, call)).slice(0, 6);
     let blocked = false;
     for (const station of nearby) {
@@ -85,7 +87,7 @@ class PoliceDispatch {
         blocked = true;
         continue;
       }
-      const path = this.npc.routes.path(start, goal, { type: 'police', maxDistance: 27000 });
+      const path = this.npc.routes.path(start, goal, { type: 'police', maxDistance });
       const moving = path?.length > 1;
       if (!moving && distance(start, call) > 20) continue;
       return this.launch(call, start, path, now, station.name);
@@ -97,7 +99,9 @@ class PoliceDispatch {
     if (this.fleet.vehicles.size >= 74 || !this.npc.routes.nearby) return false;
     const target = call.lastReport || call;
     const goal = this.npc.routes.roadPoint(target, 'police');
-    if (!goal || distance(goal, target) > 42) return false;
+    if (!goal) return false;
+    const gapToRoad = distance(goal, target);
+    if (gapToRoad > 60 || gapToRoad > 42 && !drySegment(this.area, goal, target)) return false;
     const { x, y } = target;
     const road = this.npc.routes.nearby({ left: x - 390, right: x + 390, top: y - 390, bottom: y + 390 });
     const choices = [];
@@ -116,7 +120,7 @@ class PoliceDispatch {
       if (!start || distance(start, point) > 10) continue;
       tried.push(start);
       const path = this.npc.routes.path(start, goal, { type: 'police', maxDistance: 1200 });
-      if (path?.length > 1 && distance(path.at(-1), target) <= 42) {
+      if (path?.length > 1 && distance(path.at(-1), goal) <= 0.3) {
         const former = this.fleet.vehicles.get(call.unit);
         if (former && !Object.keys(former.passengers || {}).length) this.fleet.vehicles.delete(former.id);
         Object.assign(call, target, { urgentAt: null, patrolSent: now });
@@ -138,6 +142,7 @@ class PoliceDispatch {
       }
       if (call.status === 'received' && now >= call.next) {
         const result = this.dispatch(call, now, obstacles);
+        if (call.offender && (result === 'unreachable' || result === 'busy') && this.patrol(call, now, obstacles)) continue;
         if (result === 'unreachable' || result === 'busy' && now - call.received > 30000) {
           call.status = result;
           call.next = now + 75000;
@@ -299,7 +304,10 @@ class PoliceDispatch {
   }
 
   snapshot() {
-    return [...this.calls.values()].map(({ next, motion, offender, officer, pursuit, nextFollow, urgentAt, lastReport, patrolSent, ...call }) => call);
+    return [...this.calls.values()].map(({ next, motion, offender, officer, pursuit, nextFollow, urgentAt, lastReport, patrolSent, ...call }) => {
+      const unit = this.fleet.vehicles.get(call.unit);
+      return unit ? { ...call, unitPosition: { x: unit.x, y: unit.y } } : call;
+    });
   }
 }
 

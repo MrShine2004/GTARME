@@ -995,6 +995,9 @@
   let deathTimer = 0;
   let combatCommand = null;
   let streetCombat = null;
+  let ammoSupplyMap = null;
+  const findAmmoButton = byId('findAmmoButton');
+  const ammoMapLegend = byId('ammoMapLegend');
   let bodyAck = null;
   const visibleShots = [];
   const seenShots = new Set();
@@ -1010,7 +1013,6 @@
   let nitroActive = false;
   const camera = { x: 0, y: 0, zoom: 6, mode: 2 };
   const worldSight = window.WorldSight.create();
-  let googleZoomFallback = false;
   let yandexReady = false;
   let yandexApiLoading = false;
   let yandexOverviewCreated = false;
@@ -2046,6 +2048,11 @@
       showActivityNotice('Вы вышли из машины.');
       return;
     }
+    const ammo = nearestAmmo(pedestrian, ammoSupplyMap?.radius);
+    if (ammo && streetCombat?.canRefill && !exploring) {
+      requestCombat('resupply', ammo.id);
+      return;
+    }
     if (worldActors.interact(pedestrian)) {
       if (worldActors.active) playerMode = 'transport';
       return;
@@ -2086,6 +2093,39 @@
     if (!streetCombat || exploring || survivalWorld || battleUI.state || playerMode !== 'foot' || playerHealth <= 0 || combatCommand) return false;
     combatCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, item };
     return true;
+  }
+
+  function nearestAmmo(actor, reach = Infinity) {
+    let nearest = null;
+    for (const point of ammoSupplyMap?.points || []) {
+      const gap = distance(actor.x, actor.y, point.x, point.y);
+      if (gap <= reach) {
+        nearest = point;
+        reach = gap;
+      }
+    }
+    return nearest;
+  }
+
+  function drawAmmoCrates(bounds, inSight) {
+    for (const { x, y } of ammoSupplyMap?.points || []) {
+      if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom || !inSight({ x, y })) continue;
+      view.fillStyle = '#14231bc9';
+      view.fillRect(x - 0.68, y - 0.36, 1.45, 0.98);
+      view.fillStyle = '#615d37';
+      view.fillRect(x - 0.64, y - 0.44, 1.24, 0.8);
+      view.strokeStyle = '#e0b967';
+      view.lineWidth = 0.12;
+      view.strokeRect(x - 0.64, y - 0.44, 1.24, 0.8);
+      view.font = '700 1.6px system-ui, sans-serif';
+      view.textAlign = 'center';
+      view.lineWidth = 0.34;
+      view.strokeStyle = '#17201a';
+      view.strokeText('Патроны', x, y - 0.72);
+      view.fillStyle = '#f3d39b';
+      view.fillText('Патроны', x, y - 0.72);
+    }
+    view.textAlign = 'start';
   }
 
   function shotBlockDistance(x, y, angle, range) {
@@ -2419,18 +2459,10 @@
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);
-      else {
-        const fallback = camera.zoom > googleDriving.maximumScale(focus.x, focus.y) * 1.015;
-        if (fallback && !googleZoomFallback) {
-          googleDriving.reset();
-          satelliteStatus('zoom-limit', 'Для этого приближения показана игровая карта.');
-        } else if (!fallback) googleDriving.update(googleType(), imageryCamera);
-        googleZoomFallback = fallback;
-      }
+      else googleDriving.update(googleType(), imageryCamera);
     }
     const online = drivingSatellite.active || googleDriving.active;
-    const photo = !googleOnly && imageryMode !== 'vector' && !online && !(wantsYandex() && drivingSatellite.limited)
-      ? localImagery.ready({ box: bounds }) : [];
+    const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
     const localSource = photo.findLast(({ left, top, width, height }) =>
       camera.x >= left && camera.x < left + width && camera.y >= top && camera.y < top + height)?.source;
     const localStatus = localSource ? `Сейчас показан Sentinel‑2 · ${localSource.resolutionM} м/пиксель`
@@ -2443,7 +2475,7 @@
       view.fillRect(0, 0, canvas.width, canvas.height);
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-    paintSceneTiles(bounds, online || googleOnly && !googleZoomFallback);
+    paintSceneTiles(bounds, online || googleOnly);
     if (photo.length) {
       const coverage = new Path2D();
       for (const layer of photo) {
@@ -2457,7 +2489,7 @@
     }
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
-    paintTrees(bounds, online || googleOnly && !googleZoomFallback || photo.length > 0);
+    paintTrees(bounds, online || googleOnly || photo.length > 0);
     const limitedSight = updateVisibility(focus);
     const inSight = limitedSight ? worldSight.contains : allVisible;
     if (survivalWorld) {
@@ -2529,7 +2561,10 @@
       if (vehicle.x < left - 5 || vehicle.x > endX + 5 || vehicle.y < top - 5 || vehicle.y > endY + 5 || !inSight(vehicle)) continue;
       paintVehicle(vehicle, { color: vehicle.color, model: vehicle.model });
     }
-    if (!exploring && !battleUI.state) paintStreetPedestrians(bounds, dt, inSight);
+    if (!exploring && !battleUI.state) {
+      drawAmmoCrates(bounds, inSight);
+      paintStreetPedestrians(bounds, dt, inSight);
+    }
     for (const player of multiplayerPlayers.values()) {
       const blend = 1 - Math.exp(-dt * 24);
       player.drawX = Number.isFinite(player.drawX) ? player.drawX + (player.x - player.drawX) * blend : player.x;
@@ -3064,6 +3099,15 @@
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     if (!full) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight);
     if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
+    if (!exploring && !survivalWorld && !battleUI.state) for (const point of ammoSupplyMap?.points || []) {
+      const x = left + point.x * scale, y = top + point.y * scale;
+      if (x < 7 || x > mapWidth - 7 || y < 7 || y > mapHeight - 27) continue;
+      ctx.fillStyle = '#3a3020';
+      ctx.strokeStyle = '#e4bd72';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(x - 5, y - 4, 10, 8);
+      ctx.strokeRect(x - 5, y - 4, 10, 8);
+    }
     if (full) for (const call of policeCalls) {
       const personal = wanted?.call === call.id;
       if (!personal && (call.status === 'unreachable' || call.status === 'busy')) continue;
@@ -3074,6 +3118,18 @@
       ctx.beginPath();
       ctx.arc(x, y, 7, 0, tau);
       ctx.stroke();
+      if (personal && call.origin) {
+        const originX = left + call.origin.x * scale, originY = top + call.origin.y * scale;
+        ctx.strokeStyle = '#86aeff';
+        ctx.strokeRect(originX - 3, originY - 3, 6, 6);
+      }
+      if (call.unitPosition) {
+        const unitX = left + call.unitPosition.x * scale, unitY = top + call.unitPosition.y * scale;
+        ctx.fillStyle = '#86aeff';
+        ctx.beginPath();
+        ctx.arc(unitX, unitY, 3.5, 0, tau);
+        ctx.fill();
+      }
     }
     if (full && !survivalWorld && transportServices) {
       const points = transportServices.lines.flatMap((line) => line.stops);
@@ -3749,7 +3805,6 @@
   }
 
   function syncImagerySettings() {
-    googleZoomFallback = false;
     drivingSatellite.reset();
     mapSatellite.reset();
     googleDriving.reset();
@@ -3833,7 +3888,7 @@
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           id: multiplayerId, sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
-          bodyAck, exploreCollisions: explorationCollision.checked,
+          bodyAck, exploreCollisions: explorationCollision.checked, supplyMap: ammoSupplyMap ? 1 : undefined,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
           serviceCommand,
           exploring: sentExploration,
@@ -3883,6 +3938,7 @@
           return;
         }
         streetCombat = exploring ? null : data.combat;
+        if (data.combatSupplies?.points && Number.isFinite(data.combatSupplies.radius)) ammoSupplyMap = data.combatSupplies;
         if (sentCombat && streetCombat?.ack?.id === sentCombat.id && combatCommand === sentCombat) {
           combatCommand = null;
           if (streetCombat.ack.message) showActivityNotice(streetCombat.ack.message);
@@ -4033,6 +4089,10 @@
     const actor = activeActor();
     gameRoot.classList.toggle('is-on-foot', survivalWorld ? !survivalWorld.self.vehicle : playerMode === 'foot');
     const ordinary = !exploring && !survivalWorld && !battleUI.state;
+    const suppliesAvailable = ordinary && ammoSupplyMap?.points.length > 0;
+    findAmmoButton.hidden = ammoMapLegend.hidden = !suppliesAvailable;
+    const nearAmmo = suppliesAvailable && playerMode === 'foot' && playerHealth > 0 && streetCombat?.canRefill &&
+      nearestAmmo(pedestrian, ammoSupplyMap.radius);
     const wantedLevel = ordinary ? wanted?.level || 0 : 0;
     const wantedLabel = ordinary && wanted ? `${wantedLevel ? `Розыск ${wantedLevel}/3 · ` : ''}${wantedLabels[wanted.stage]}` : '';
     const personalCall = ordinary && wanted?.call ? policeCalls.find((call) => call.id === wanted.call) : null;
@@ -4045,7 +4105,10 @@
     if (localPoliceCall) {
       const glyph = wantedLevel ? '★' : '●';
       if (policeStatus.textContent !== glyph) policeStatus.textContent = glyph;
-      const label = `${personalCall ? wantedLabel : policeLabels[localPoliceCall.status]} · ${localPoliceCall.area}`;
+      const start = localPoliceCall.origin;
+      const originStreet = start && closestStreet(start.x, start.y)?.name;
+      const origin = localPoliceCall.station ? ` · Выезд: ${localPoliceCall.station}${originStreet ? `, ${originStreet}` : ''}` : '';
+      const label = `${personalCall ? wantedLabel : policeLabels[localPoliceCall.status]} · ${localPoliceCall.area}${origin}`;
       policeStatus.title = label;
       policeStatus.setAttribute('aria-label', label + ' · показать на карте');
       const signature = localPoliceCall.id + ':' + localPoliceCall.status;
@@ -4099,10 +4162,12 @@
     const gun = streetCombat?.weapon;
     const armed = ordinary && gun ? ` · ${survivalItems[gun]?.label || 'Кулаки'}${streetCombat.reloading ? ' · перезарядка' :
       Number.isFinite(streetCombat.rounds) ? ` ${streetCombat.rounds}/${streetCombat.ammo}` : ''}` : '';
+    const ammoHint = nearAmmo ? ' · E — пополнить патроны' : suppliesAvailable && streetCombat?.rounds === 0 && streetCombat.ammo === 0
+      ? ' · Меню → Найти патроны' : '';
     const hint = passenger ? shuttle ? `Шаттл · ${shuttle.atStop ? shuttle.atStop + ' · E выйти' : 'следующая — ' + shuttle.next}` :
       `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
       ? `${actor.controls} · E — выйти`
-      : playerMode === 'foot' ? `Пешком · ♥ ${Math.ceil(playerHealth)}${armed}` : '';
+      : playerMode === 'foot' ? `Пешком · ♥ ${Math.ceil(playerHealth)}${armed}${ammoHint}` : '';
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     const score = exploring ? '' : ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
@@ -4112,7 +4177,7 @@
       `${wantedLabel ? `${wantedLabel} · ` : ''}${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
-    const interactionLabel = playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
+    const interactionLabel = nearAmmo ? 'Пополнить запас патронов' : playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
     vehicleToggle.setAttribute('aria-label', interactionLabel);
     vehicleToggle.title = `${interactionLabel} (E)`;
     worldActors.updateProximity(playerMode === 'foot' && !survivalWorld && !battleUI.state ? pedestrian : null);
@@ -4668,6 +4733,15 @@
   windowButton.addEventListener('click', () => requestSurvival('window'));
   byId('inventoryClose').addEventListener('click', () => setInventory(false));
   byId('survivalDownLeave').addEventListener('click', () => requestSurvival('leave'));
+  findAmmoButton.addEventListener('click', () => {
+    const site = nearestAmmo(activeActor());
+    if (!site) return;
+    gameMenu.open = false;
+    setMap(true);
+    overviewView.zoom = Math.max(140, overviewView.zoom);
+    panMap(site.x, site.y);
+    spawnStatus.textContent = `Патроны · ${site.area}${site.street ? `, ${site.street}` : ''}. Подойдите пешком и нажмите E.`;
+  });
   policeStatus.addEventListener('click', () => {
     if (!localPoliceCall) return;
     setMap(true);

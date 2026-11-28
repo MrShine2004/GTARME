@@ -93,6 +93,7 @@
           <button id="explorationButton" class="tool-button panel" type="button" aria-controls="explorationPanel" aria-expanded="false">Свободное исследование</button>
           <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
           <button id="battleButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="battlePanel">Королевская битва</button>
+          <button id="findAmmoButton" class="tool-button panel" type="button" hidden>Найти патроны</button>
           <button id="settingsButton" class="tool-button panel" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
           <button id="soundButton" class="tool-button panel" type="button" title="Звук игры (V)" aria-label="Выключить звук" aria-pressed="true">Звук</button>
           <button id="zoomOutButton" class="tool-button panel" type="button" title="Колесо или −">Камера −</button>
@@ -266,6 +267,7 @@
         <footer class="map-dialog-footer">
           <span class="player-key map-driving-legend"><i></i>Ваше положение</span>
           <span class="player-key remote-player-key map-driving-legend"><i></i>Другие игроки</span>
+          <span id="ammoMapLegend" class="player-key supply-key" hidden><i></i>Патроны</span>
           <span class="player-key map-survival-legend"><i></i>Ваше положение</span>
           <span id="overviewImageryStatus" class="map-attribution"></span>
           <div class="map-source-links">

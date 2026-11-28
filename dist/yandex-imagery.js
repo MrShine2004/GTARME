@@ -3,7 +3,10 @@
 
   const guard = 8;
   const nativeStep = 32;
-  const fit = (size, scale) => Math.ceil((size + guard * 4) / scale / nativeStep) * nativeStep;
+  function fit(size, scale) {
+    const step = Math.max(1, Math.min(nativeStep, Math.floor(nativeStep / scale)));
+    return Math.ceil((size + guard * 4) / scale / step) * step;
+  }
 
   function create(host, grid, onStatus) {
     let map = null;
@@ -18,7 +21,7 @@
     let incompleteSince = null;
     let viewSince = 0;
     let nextCheck = 0;
-    let limitingZoom = false;
+    let inset;
     let status = null;
 
     function report(stage, message) {
@@ -42,19 +45,19 @@
       incompleteSince = null;
       viewSince = now;
       nextCheck = now;
-      limitingZoom = false;
     }
 
     function setMap(instance) {
       map = instance;
       size = null;
+      inset = null;
       survey = detailed = null;
       lastSurvey = -Infinity;
       reset();
     }
 
     function check(now = performance.now()) {
-      if (!map || !previous || limitingZoom || now < nextCheck) return;
+      if (!map || !previous || now < nextCheck) return;
       nextCheck = now + 120;
       let total = 0;
       let ready = 0;
@@ -113,18 +116,6 @@
       if (request && desiredZoom === request.zoom - 1 && exactZoom > desiredZoom - 0.15) desiredZoom = request.zoom;
       const zoom = Math.max(min, Math.min(max, desiredZoom));
       previous = { x, y, scale };
-      const stretch = Math.max(view.scaleX, view.scaleY) / 2 ** zoom;
-      if (localRange && zoom === max && stretch > (limitingZoom ? 1.36 : 1.55)) {
-        limitingZoom = true;
-        setActive(false);
-        readySince = incompleteSince = null;
-        report('zoom-limit', 'На таком приближении показана игровая карта. У Яндекса здесь нет более детального снимка.');
-        return;
-      }
-      if (limitingZoom) {
-        limitingZoom = false;
-        viewSince = now;
-      }
       const nativeX = view.scaleX / 2 ** zoom;
       const nativeY = view.scaleY / 2 ** zoom;
       const center = projection.toGlobalPixels(view.center, zoom);
@@ -135,8 +126,6 @@
         size = { w, h };
         host.style.width = `${w}px`;
         host.style.height = `${h}px`;
-        const inset = [Math.ceil(guard * 2 / nativeY), Math.ceil(guard * 2 / nativeX)];
-        map.margin?.setDefaultMargin?.(inset);
         map.container.fitToViewport();
       }
       if (!request || request.zoom !== zoom || Math.hypot((center[0] - request.center[0]) * nativeX,
@@ -156,11 +145,17 @@
       const actualTarget = actualZoom === zoom ? center : projection.toGlobalPixels(view.center, actualZoom);
       const sx = view.scaleX / 2 ** actualZoom, sy = view.scaleY / 2 ** actualZoom;
       const dx = (actualCenter[0] - actualTarget[0]) * sx, dy = (actualCenter[1] - actualTarget[1]) * sy;
+      const marginY = Math.max(0, Math.ceil((size.h - height / sy) / 2 + guard / sy));
+      const marginX = Math.max(0, Math.ceil((size.w - width / sx) / 2 + guard / sx));
+      if (map.margin && (inset?.[0] !== marginY || inset?.[1] !== marginX)) {
+        inset = [marginY, marginX];
+        map.margin.setDefaultMargin(inset);
+      }
       host.style.transform = `translate(-50%, -50%) translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
       check(now);
     }
 
-    return { setMap, reset, update, check, get active() { return active; }, get limited() { return limitingZoom; } };
+    return { setMap, reset, update, check, get active() { return active; } };
   }
 
   window.YandexImagery = { create };

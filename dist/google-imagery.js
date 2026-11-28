@@ -53,6 +53,7 @@
 
   function create(host, grid, onStatus) {
     let map, maxZoomService, previous, loadedView, surveyed, detailedAt;
+    let size, creditInset;
     let active = false, mode = null, loading = false, failed = false;
     let detailedZoom = null, lastSurvey = -Infinity;
     let awaiting = false, timeout = 0;
@@ -93,6 +94,7 @@
           disableDefaultUI: true, keyboardShortcuts: false, gestureHandling: 'none',
           clickableIcons: false, tiltInteractionEnabled: false, headingInteractionEnabled: false,
         });
+        previous = null;
         maxZoomService = new MaxZoomService();
         authListeners.add(() => {
           failed = true;
@@ -120,7 +122,25 @@
       if (width < 2 || height < 2 || scale <= 0) return;
       const view = window.DriveGeography.providerView(grid, mercator, x, y, scale, scale, height / scale);
       const center = { lat: view.center[0], lng: view.center[1] };
-      const zoom = Math.max(1, view.zoom);
+      const desiredZoom = Math.max(1, view.zoom);
+      const covered = detailedAt && Math.hypot(x - detailedAt.x, y - detailedAt.y) <= 5500;
+      // Retain a conservative native zoom until the provider reports this area's actual limit.
+      const zoom = Math.max(1, Math.min(desiredZoom, covered ? detailedZoom : 18));
+      const nativeScaleX = view.scaleX / 2 ** zoom;
+      const nativeScaleY = view.scaleY / 2 ** zoom;
+      const w = Math.max(1, Math.round(width / nativeScaleX * 64) / 64);
+      const h = Math.max(1, Math.round(height / nativeScaleY * 64) / 64);
+      if (size?.w !== w || size?.h !== h) {
+        size = { w, h };
+        host.style.width = `${w}px`;
+        host.style.height = `${h}px`;
+      }
+      host.style.transform = `translate(-50%, -50%) scale(${nativeScaleX}, ${nativeScaleY})`;
+      const inset = Math.max(32, Math.ceil(20 * nativeScaleY));
+      if (creditInset !== inset) {
+        creditInset = inset;
+        host.parentElement?.style?.setProperty('--google-attribution-inset', `${inset}px`);
+      }
       const changed = mode !== type;
       mode = type;
       if (!map) {
@@ -137,12 +157,13 @@
           waitForTiles();
         }
       } else if (active && !awaiting && loadedView &&
-          Math.hypot(x - loadedView.x, y - loadedView.y) * scale > Math.min(width, height) * 0.5) {
+          (Math.hypot(x - loadedView.x, y - loadedView.y) * scale > Math.min(width, height) * 0.5 ||
+          Math.abs(zoom - loadedView.zoom) >= 0.75)) {
         waitForTiles();
       }
       if (changed) map.setMapTypeId(type);
       const now = performance.now();
-      if (zoom >= 16 && (!surveyed || Math.hypot(x - surveyed.x, y - surveyed.y) >= 5000) && now - lastSurvey >= 1500) {
+      if (desiredZoom >= 16 && (!surveyed || Math.hypot(x - surveyed.x, y - surveyed.y) >= 5000) && now - lastSurvey >= 1500) {
         const request = { x, y };
         surveyed = request;
         lastSurvey = now;
@@ -153,25 +174,14 @@
           }
         }).catch(() => {});
       }
-      const h = Math.max(1, Math.round(height * view.scaleX / view.scaleY));
-      if (!previous || h !== previous.h || height !== previous.height) {
-        host.style.height = `${h}px`;
-        host.style.transform = `translate(-50%, -50%) scaleY(${height / h})`;
-      }
       if (changed || !previous || Math.hypot(x - previous.x, y - previous.y) * scale >= 0.05 ||
-          Math.abs(zoom - previous.zoom) > 0.0001 || h !== previous.h || height !== previous.height) {
-        previous = { x, y, zoom, h, height, type };
+          Math.abs(zoom - previous.zoom) > 0.0001) {
+        previous = { x, y, zoom, type };
         map.moveCamera({ center, zoom, tilt: 0, heading: 0 });
       }
     }
 
-    function maximumScale(x, y) {
-      if (!detailedAt || Math.hypot(x - detailedAt.x, y - detailedAt.y) > 5500) return Infinity;
-      const view = window.DriveGeography.providerView(grid, mercator, x, y, 1, 1);
-      return 2 ** detailedZoom / view.scaleX;
-    }
-
-    return { update, reset, maximumScale, get active() { return active; } };
+    return { update, reset, get active() { return active; } };
   }
 
   window.GoogleImagery = { create };

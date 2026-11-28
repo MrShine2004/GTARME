@@ -216,7 +216,7 @@ test('Yandex follows subpixel motion without rebuilding the map and retains load
   assert(sets > 1, 'the native map recenters when the camera leaves its guard');
 });
 
-test('Yandex uses the zoom limit returned for the current area and falls back when excessive scaling would blur it', async () => {
+test('Yandex keeps the sharpest available tile visible when the game camera zooms farther in', async () => {
   const window = { DriveGeography: geo };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/yandex-imagery.js'), 'utf8'), { window, performance });
   const status = [];
@@ -228,7 +228,8 @@ test('Yandex uses the zoom limit returned for the current area and falls back wh
   layer.setMap({
     options: { get: () => projection },
     zoomRange: { getCurrent: () => [1, 24], get() { surveys++; return Promise.resolve([1, 18]); } },
-    layers: { each() {} }, container: { fitToViewport() {} },
+    layers: { each(visit) { visit({ getTileStatus: () => ({ totalTileNumber: 4, readyTileNumber: 4 }) }); } },
+    container: { fitToViewport() {} },
     setGlobalPixelCenter(_, zoom) { zooms.push(zoom); return Promise.resolve(); },
   });
   layer.reset(0);
@@ -236,13 +237,75 @@ test('Yandex uses the zoom limit returned for the current area and falls back wh
   const view = { ...position, scale: 1.3, width: 1200, height: 800, pixelRatio: 2 };
   layer.update(view, 0);
   await Promise.resolve();
-  layer.update({ ...view, scale: 24 }, 200);
-  assert(layer.limited);
-  assert.equal(status.at(-1), 'zoom-limit');
-  layer.update(view, 1100);
-  assert(!layer.limited);
+  layer.update(view, 100);
+  layer.update(view, 450);
+  assert(layer.active);
+  const close = { ...view, scale: 30 };
+  layer.update(close, 900);
+  assert.equal(zooms.at(-1), 18);
+  const [xScale, yScale] = host.style.transform.match(/scale\(([^,]+), ([^)]+)\)/).slice(1).map(Number);
+  assert(xScale > 1.55 && yScale > 1.55);
+  assert(close.width <= parseFloat(host.style.width) * xScale && parseFloat(host.style.width) * xScale < close.width + 65);
+  assert(close.height <= parseFloat(host.style.height) * yScale && parseFloat(host.style.height) * yScale < close.height + 65);
+  layer.update(close, 4400);
+  assert(layer.active);
+  assert.equal(status.at(-1), 'online');
+  layer.update(view, 4600);
+  assert(layer.active);
   assert.equal(surveys, 1);
   assert(zooms.every((zoom) => zoom <= 18));
+});
+
+test('Google keeps the native satellite or hybrid view at its local zoom limit', async () => {
+  const events = new Map(), cameras = [], types = [], timers = new Map();
+  let timerId = 0;
+  class GoogleMap {
+    constructor(_, { center, zoom, mapTypeId }) { cameras.push({ center, zoom }); types.push(mapTypeId); }
+    addListener(event, callback) { events.set(event, callback); }
+    moveCamera(camera) { cameras.push(camera); }
+    setMapTypeId(type) { types.push(type); }
+  }
+  class MaxZoomService {
+    getMaxZoomAtLatLng() { return Promise.resolve({ zoom: 19 }); }
+  }
+  const window = { DriveGeography: geo, google: { maps: {
+    importLibrary: async () => ({ Map: GoogleMap, MaxZoomService, RenderingType: { VECTOR: 'VECTOR' } }),
+  } } };
+  const document = { createElement: () => ({}), head: { append() { window.gtaGoogleMapsReady(); } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/google-imagery.js'), 'utf8'), {
+    window, document, URLSearchParams, AbortSignal, performance,
+    fetch: async () => ({ ok: true, json: async () => ({ googleMapsKey: 'test' }) }),
+    setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  const host = { style: {}, classList: { toggle() {} } };
+  const layer = window.GoogleImagery.create(host, grid, () => {});
+  const view = { ...grid.toWorld(47.8869, 56.6316), scale: 3.2, width: 1200, height: 800 };
+  layer.update('satellite', view);
+  await new Promise(setImmediate);
+  layer.update('satellite', view);
+  await Promise.resolve();
+  events.get('tilesloaded')();
+  assert(layer.active);
+  const close = { ...view, scale: 30 };
+  layer.update('satellite', close);
+  assert(layer.active, 'changing the game scale does not dismiss loaded native tiles');
+  assert.equal(cameras.at(-1).zoom, 19);
+  const [xScale, yScale] = host.style.transform.match(/scale\(([^,]+), ([^)]+)\)/).slice(1).map(Number);
+  assert(xScale > 1.55 && yScale > 1.55);
+  assert(Math.abs(parseFloat(host.style.width) * xScale - close.width) < 0.2);
+  assert(Math.abs(parseFloat(host.style.height) * yScale - close.height) < 0.2);
+  layer.update('hybrid', close);
+  events.get('tilesloaded')();
+  assert(layer.active);
+  assert.deepEqual(types, ['satellite', 'hybrid']);
+  assert(cameras.every(({ zoom }) => zoom <= 19));
+
+  layer.update('hybrid', { ...close, x: close.x + 8 });
+  layer.update('hybrid', { ...close, x: close.x + 16 });
+  assert(layer.active, 'panning retains the background while fresh tiles load');
+  for (const timeout of timers.values()) timeout();
+  assert.equal(layer.active, false, 'prolonged missing tiles still allow the fallback');
 });
 
 test('building outlines and server shot obstacles agree at four real locations', () => {

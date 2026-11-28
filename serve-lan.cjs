@@ -34,6 +34,7 @@ const weaponItems = require('./dist/survival-items.js');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { district, isWater } = require('./world-geography.cjs');
 const { moveBody } = require('./dist/vehicle-contacts.js');
+const { createSupplies, refillAmmo, reserveLimit, pickupRange } = require('./street-supplies.cjs');
 const { WorldActorSites } = require('./dist/world-actors-data.js');
 const conditionsAt = require('./world-weather.cjs').create(district);
 console.log('[BOOT] Модули успешно загружены.');
@@ -74,7 +75,7 @@ if (!fs.existsSync(root)) {
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
 // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
-let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, civilians, worldShots;
+let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, civilians, worldShots, ammoSupplies;
 let isReady = false;
 let combatSerial = 0;
 let bodySerial = 0;
@@ -129,14 +130,14 @@ function activePlayers(now, exploring = false) {
 }
 
 function streetKit() {
-  return { weapon: 'pistol', ammo: 24, gear: { pistol: { rounds: weaponItems.pistol.weapon.magazine, condition: 100 },
+  return { weapon: 'pistol', ammo: reserveLimit, gear: { pistol: { rounds: weaponItems.pistol.weapon.magazine, condition: 100 },
     bat: { rounds: 0, condition: 100 } }, lastShot: -Infinity, reload: null, recent: new Set(), ack: null };
 }
 
 function combatSnapshot(player) {
   const { weapon, ammo, gear, reload, ack } = player.combat;
   return { weapon: weapon || 'fists', ammo: weapon === 'pistol' ? ammo : null,
-    rounds: weapon === 'pistol' ? gear.pistol.rounds : null, reloading: Boolean(reload), ack };
+    rounds: weapon === 'pistol' ? gear.pistol.rounds : null, reloading: Boolean(reload), canRefill: ammo < reserveLimit, ack };
 }
 
 function receiveCombatHit(player, damage, now) {
@@ -205,12 +206,16 @@ function acceptCombat(data, shooter, now) {
   finishReload(combat, now);
   const command = data.combatCommand;
   if (!command || typeof command.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(command.id) || combat.recent.has(command.id)) return;
-  if (!['fire', 'reload', 'equip'].includes(command.action)) return;
+  if (!['fire', 'reload', 'equip', 'resupply'].includes(command.action)) return;
   combat.recent.add(command.id);
   if (combat.recent.size > 64) combat.recent.delete(combat.recent.values().next().value);
   const acknowledge = (message) => { combat.ack = { id: command.id, message }; };
   if (shooter.mode !== 'foot' || shooter.health <= 0 || !fleet.inWorld(shooter)) {
-    acknowledge('Оружие доступно пешком.');
+    acknowledge(command.action === 'resupply' ? 'Остановитесь и подойдите пешком.' : 'Оружие доступно пешком.');
+    return;
+  }
+  if (command.action === 'resupply') {
+    acknowledge(refillAmmo(shooter, ammoSupplies, command.item));
     return;
   }
   if (command.action === 'equip') {
@@ -399,7 +404,8 @@ const server = http.createServer((request, response) => {
           const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
-            combat: combatSnapshot(player), vehicleCorrection: player.vehicleCorrection,
+            combat: combatSnapshot(player), combatSupplies: data.supplyMap === 1 ? undefined : { points: ammoSupplies, radius: pickupRange },
+            vehicleCorrection: player.vehicleCorrection,
             services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
@@ -494,6 +500,7 @@ function initGame() {
   police = new PoliceDispatch(npc);
   npc.police = police;
   const { x, y, angle } = district.spawn;
+  ammoSupplies = createSupplies(district, npc.routes, fleet.exitClear);
   const serviceSites = WorldActorSites.filter(({ type }) => type === 'guide' || type === 'vendor');
   serviceSites.push({ id: 'guide-start', type: 'guide', name: 'Игровой помощник',
     x: x - Math.sin(angle) * 10 + Math.cos(angle) * 15, y: y + Math.cos(angle) * 10 + Math.sin(angle) * 15 });

@@ -117,10 +117,10 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .satellite-world.is-active { visibility: visible; }
 .google-satellite.is-active { pointer-events: auto; }
 .game:has(#mapPanel[open]) > #googleWorld { visibility: hidden; }
-.google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 32px); }
+.google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 var(--google-attribution-inset, 32px)); }
 .game.google-visible .dashboard, .game.google-visible .driving-tools,
-.game.google-visible .touch-controls, .game.google-visible .ferry-prompt { margin-bottom: 28px; }
-.overview-wrap.google-visible .map-view-tools { bottom: 35px; }
+.game.google-visible .touch-controls, .game.google-visible .ferry-prompt { margin-bottom: calc(var(--google-attribution-inset, 32px) - 4px); }
+.overview-wrap.google-visible .map-view-tools { bottom: calc(var(--google-attribution-inset, 32px) + 3px); }
 .game-canvas { z-index: 1; }
 .vignette { z-index: 2; }
 .game-heading, .navigation, .driving-tools, .dashboard, .touch-controls, .ferry-prompt { z-index: 3; }
@@ -874,6 +874,7 @@ kbd {
   background: var(--accent);
 }
 .remote-player-key i { border-color: #eaf5ff; background: #6dbfe2; }
+.supply-key i { border-color: #fae0a3; border-radius: 2px; background: #e4bd72; }
 
 .map-sources-page { overflow-y: auto; }
 

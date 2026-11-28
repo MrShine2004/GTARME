@@ -89,6 +89,10 @@ test('HTTP weapons share ammo, injuries, reactions and witness calls across clie
   const initial = await state(shooter);
   assert.equal(initial.combat.weapon, 'pistol');
   assert.equal(initial.combat.rounds, 8);
+  const places = initial.combatSupplies.points;
+  const supply = places.find((point) => point.area === 'Козьмодемьянск');
+  assert(supply && !buildingAt(supply.x, supply.y) && !isWater(supply.x, supply.y));
+  assert.equal((await state(shooter, { supplyMap: 1 })).combatSupplies, undefined);
   const { shot, visible } = await eventually(async () => {
     const one = await state(shooter);
     const two = await state(observer);
@@ -147,11 +151,21 @@ test('HTTP weapons share ammo, injuries, reactions and witness calls across clie
   }, 'the server finishes reloading after the delay');
   assert.equal(full.rounds, 8);
   assert.equal(full.ammo, 22);
+  const far = places.find((point) => gap(point, shooter) > 2000);
+  const rejected = await state(shooter, { combatCommand: { id: 'resupply-far', action: 'resupply', item: far.id } });
+  assert.equal(rejected.combat.ammo, 22);
+  assert.match(rejected.combat.ack.message, /Подойдите к пункту/);
+  const resupply = { id: 'resupply-near', action: 'resupply', item: supply.id };
+  const resupplied = await state({ ...shooter, x: supply.x, y: supply.y }, { combatCommand: resupply });
+  assert.equal(resupplied.combat.ammo, 24);
+  assert.equal(resupplied.combat.canRefill, false);
+  assert.equal((await state(shooter, { combatCommand: resupply })).combat.ammo, 24);
+  assert.equal((await state(observer)).combat.ammo, 24);
   const bat = await state(shooter, { combatCommand: { id: 'bat', action: 'equip', item: 'bat' } });
   assert.equal(bat.combat.weapon, 'bat');
   assert(bat.players.some(({ id, held }) => id === shooter.id && held === 'bat'));
 
   const explorer = await state(observer, { exploring: true });
   assert.equal(explorer.exploration, true);
-  assert(!explorer.pedestrians?.length && !explorer.policeCalls?.length && !explorer.combat);
+  assert(!explorer.pedestrians?.length && !explorer.policeCalls?.length && !explorer.combat && !explorer.combatSupplies);
 });

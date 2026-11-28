@@ -5,6 +5,7 @@ const test = require('node:test');
 const Fleet = require('../fleet.cjs');
 const NpcTransport = require('../npc-transport.cjs');
 const PoliceDispatch = require('../police-dispatch.cjs');
+const { anchors } = require('../service-anchors.json');
 const { district, isWater } = require('../world-geography.cjs');
 const { shotBlocked } = require('../building-geometry.cjs');
 
@@ -14,7 +15,7 @@ test('an NPC report dispatches a police unit from a mapped station and it reache
   const npc = new NpcTransport(fleet);
   const police = new PoliceDispatch(npc);
   npc.police = police;
-  const place = district.spawn;
+  const place = district.settlements.find(({ name }) => name === 'Козьмодемьянск');
   npc.displaced.set('witness', { ...place, reports: true, location: place, started: 1000, phase: 'flee', offender: 'suspect' });
   npc.react(5500, 0.1);
   npc.react(5600, 0.1);
@@ -26,6 +27,8 @@ test('an NPC report dispatches a police unit from a mapped station and it reache
   police.update(7100, 0.1, []);
   const [outbound] = police.snapshot();
   assert.equal(outbound.status, 'dispatched');
+  assert.equal(outbound.station, 'ГИБДД');
+  assert.deepEqual(outbound.origin, outbound.unitPosition);
   const unit = fleet.vehicles.get(outbound.unit);
   assert.equal(unit.service.kind, 'police');
   const startGap = Math.hypot(unit.x - place.x, unit.y - place.y);
@@ -41,6 +44,41 @@ test('an NPC report dispatches a police unit from a mapped station and it reache
   police.update(602000, 0.1, []);
   assert.equal(police.snapshot().find((call) => call.id === 'lake').status, 'unreachable');
   assert(![...fleet.vehicles.values()].some((v) => v.service?.callId === 'lake'));
+});
+
+test('level one sends a nearby patrol to northern Kozmodemyansk before the wanted state expires', () => {
+  const fleet = new Fleet({ exitClear: ({ x, y }) => !isWater(x, y) && shotBlocked(x, y, 0, 0) === null });
+  const npc = new NpcTransport(fleet);
+  const square = anchors.find(({ name }) => name === 'Площадь Карла Маркса');
+  for (const place of [district.spawn, square]) {
+    const police = new PoliceDispatch(npc);
+    const suspect = { x: place.x, y: place.y, mode: 'foot', health: 3 };
+    const players = new Map([['suspect', suspect]]);
+    police.report('witness', place, 1000, 'suspect');
+    police.update(2500, 0.1, [suspect]);
+    const [outbound] = police.snapshot();
+    assert.equal(police.wantedFor('suspect', 2500).level, 1);
+    assert.equal(outbound.status, 'dispatched');
+    assert.equal(outbound.station, 'Ближайший патруль');
+    assert.deepEqual(outbound.origin, outbound.unitPosition);
+    const startGap = Math.hypot(outbound.origin.x - place.x, outbound.origin.y - place.y);
+    assert(startGap >= 145 && startGap <= 400);
+
+    let reached, now;
+    for (now = 2600; now < 80000; now += 100) {
+      police.update(now, 0.1, []);
+      police.track(players, now);
+      [reached] = police.snapshot();
+      assert(fleet.exitClear(reached.unitPosition));
+      if (reached.status === 'arrived') break;
+    }
+    assert.equal(reached.status, 'arrived');
+    assert.deepEqual(reached.origin, outbound.origin);
+    assert(Math.hypot(reached.unitPosition.x - place.x, reached.unitPosition.y - place.y) <= 60);
+    assert(police.wantedFor('suspect', now));
+    assert.equal(police.officersAround(suspect).length, 1);
+    fleet.vehicles.delete(reached.unit);
+  }
 });
 
 test('a confirmed level three call brings a nearby patrol even with a full regular fleet', () => {
