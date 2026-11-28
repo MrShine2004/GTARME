@@ -27,6 +27,8 @@ const { createSave } = require('./survival-save.cjs');
 const NpcTransport = require('./npc-transport.cjs');
 const TransportServices = require('./transport-services.cjs');
 const PoliceDispatch = require('./police-dispatch.cjs');
+const CivilianActors = require('./civilian-actors.cjs');
+const { nearestActor } = require('./actor-targeting.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { district, isWater } = require('./world-geography.cjs');
 const conditionsAt = require('./world-weather.cjs').create(district);
@@ -68,8 +70,10 @@ if (!fs.existsSync(root)) {
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
 // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
-let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, worldShots, processedShots;
+let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, civilians, worldShots, processedShots;
 let isReady = false;
+let npcShotCounter = 0;
+const tagRange = 28;
 
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -112,46 +116,45 @@ function activePlayers(now, exploring = false) {
   const active = [];
   for (const [id, state] of players) {
     if (survival.membership.has(id) || Boolean(state.exploring) !== exploring) continue;
-    const { updated, respawnAt, sessionToken, exploring: mode, ...player } = state;
+    const { updated, respawnAt, sessionToken, exploring: mode, lastShotAt, ...player } = state;
     active.push({ id, ...(exploring ? exploration.fleet : fleet).present(id, player) });
   }
   return active;
 }
 
+function receiveTag(player, now) {
+  if (player.health <= 0) return false;
+  player.health--;
+  if (player.health > 0) return false;
+  player.respawnAt = now + 2800;
+  return true;
+}
+
 function acceptShots(data, now) {
-  if (players.get(data.id)?.mode !== 'foot' || !Array.isArray(data.shots)) return;
+  const shooter = players.get(data.id);
+  if (shooter.mode !== 'foot' || shooter.health <= 0 || !fleet.inWorld(shooter) ||
+      now - shooter.lastShotAt < 160 || !Array.isArray(data.shots)) return;
   for (const shot of data.shots.slice(0, 8)) {
     if (!shot || typeof shot.id !== 'string' || !shot.id.startsWith(`${data.id}-`) || !/^[a-f0-9-]{16,40}-\d+$/.test(shot.id) || processedShots.has(shot.id)) continue;
-    if (![shot.x, shot.y, shot.angle].every(Number.isFinite) || Math.abs(shot.x) > 10000000 || Math.abs(shot.y) > 10000000 || Math.hypot(shot.x - data.x, shot.y - data.y) > 3) continue;
+    if (![shot.x, shot.y, shot.angle].every(Number.isFinite) || !fleet.inWorld(shot) ||
+        Math.hypot(shot.x - shooter.x, shot.y - shooter.y) > 3) continue;
     processedShots.set(shot.id, now);
+    shooter.lastShotAt = now;
     const cosine = Math.cos(shot.angle);
     const sine = Math.sin(shot.angle);
-    let target = null;
-    let nearestAlong = 32;
-    for (const [id, player] of players) {
-      if (id === data.id || player.exploring || survival.membership.has(id) || player.mode !== 'foot' || player.health <= 0) continue;
-      const dx = player.x - shot.x;
-      const dy = player.y - shot.y;
-      const along = dx * cosine + dy * sine;
-      const across = Math.abs(dx * sine - dy * cosine);
-      if (along >= 0 && along < nearestAlong && across < 1.2) {
-        nearestAlong = along;
-        target = player;
-      }
-    }
-    const obstruction = shotBlocked(shot.x, shot.y, shot.angle, 32);
-    worldShots.set(shot.id, { id: shot.id, x: shot.x, y: shot.y, angle: shot.angle, length: Math.min(28, obstruction ?? 28), color: players.get(data.id)?.color || '#f6cf77', created: now });
-    if (target && obstruction !== null && obstruction < nearestAlong) continue;
-    if (!target) continue;
-    target.health = Math.max(0, target.health - 1);
-    if (target.health === 0) {
-      target.respawnAt = now + 2800;
-      const shooter = players.get(data.id);
-      if (shooter) shooter.score++;
-    }
+    const obstruction = shotBlocked(shot.x, shot.y, shot.angle, tagRange);
+    const playerHit = nearestActor(shot, cosine, sine, obstruction ?? tagRange, overworld().values(), 1.2,
+      (player) => player !== shooter && player.mode === 'foot' && player.health > 0);
+    const civilianHit = civilians.target(shot, cosine, sine, playerHit.reach);
+    const officerHit = police.target(shot, cosine, sine, civilianHit.reach);
+    if (officerHit.target) police.hit(officerHit.target, data.id, shot, now);
+    else if (civilianHit.target) civilians.hit(civilianHit.target, data.id, shot, now);
+    else if (playerHit.target && receiveTag(playerHit.target, now)) shooter.score++;
+    civilians.witness(data.id, shot, now, officerHit.target ? null : civilianHit.target);
+    worldShots.set(shot.id, { id: shot.id, x: shot.x, y: shot.y, angle: shot.angle,
+      length: officerHit.reach, color: shooter.color, created: now });
+    break;
   }
-  for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
-  for (const [id, created] of processedShots) if (now - created > 30000) processedShots.delete(id);
 }
 
 function multiplayerSnapshot(now = Date.now()) {
@@ -256,6 +259,7 @@ const server = http.createServer((request, response) => {
             mode, transport: mode === 'transport' ? transport : null, transportId: mode === 'transport' ? transportId : '', altitude: mode === 'transport' ? altitude : 0,
             health, score: previous?.score || 0,
             respawnAt: health === 0 ? previous.respawnAt : 0,
+            lastShotAt: previous?.lastShotAt ?? 0,
             updated: now,
           };
           const room = races.membership.get(data.id);
@@ -300,6 +304,7 @@ const server = http.createServer((request, response) => {
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
+            pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
             services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
@@ -392,6 +397,14 @@ function initGame() {
   console.log('[BOOT] Инициализация Police...');
   police = new PoliceDispatch(npc);
   npc.police = police;
+  civilians = new CivilianActors({ routes: npc.routes, clear: (x, y) => fleet.inWorld({ x, y, angle: 0 }) && fleet.exitClear({ x, y }),
+    wall: shotBlocked, onReport: (witness, position, now, offender) => police.report(witness, position, now, offender),
+    onCounterTag(actor, offender, player, now) {
+      receiveTag(player, now);
+      const id = `npc-${++npcShotCounter}`;
+      worldShots.set(id, { id, x: actor.x, y: actor.y, angle: actor.angle,
+        length: Math.hypot(player.x - actor.x, player.y - actor.y), color: '#a9d5ef', created: now });
+    } });
   
   worldShots = new Map();
   processedShots = new Map();
@@ -406,7 +419,15 @@ function initGame() {
 
   setInterval(() => {
     const now = Date.now();
-    npc.update(overworld(), now);
+    const roaming = overworld();
+    npc.update(roaming, now);
+    civilians.update(roaming, now, [...fleet.vehicles.values()].filter((vehicle) => vehicle.altitude < 2));
+    police.track(roaming, now, (offender, officer, arrestedAt) => {
+      const player = roaming.get(offender);
+      if (!player) return;
+      player.health = 0;
+      player.respawnAt = arrestedAt + 2800;
+    });
     if (!closing) save?.tick(survival.rooms, now);
   }, 80).unref();
   setInterval(() => survival.tick(Date.now()), 33).unref();

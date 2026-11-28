@@ -15,13 +15,14 @@ test('an NPC report dispatches a police unit from a mapped station and it reache
   const police = new PoliceDispatch(npc);
   npc.police = police;
   const place = district.spawn;
-  npc.displaced.set('witness', { ...place, reports: true, location: place, started: 1000, phase: 'flee' });
+  npc.displaced.set('witness', { ...place, reports: true, location: place, started: 1000, phase: 'flee', offender: 'suspect' });
   npc.react(5500, 0.1);
   npc.react(5600, 0.1);
   const [received] = police.snapshot();
   assert.equal(received.status, 'received');
   assert.equal(received.area, 'Козьмодемьянск');
   assert.equal(police.snapshot().length, 1);
+  assert.equal(police.wantedFor('suspect', 5600).call, received.id);
   police.update(7100, 0.1, []);
   const [outbound] = police.snapshot();
   assert.equal(outbound.status, 'dispatched');
@@ -40,4 +41,112 @@ test('an NPC report dispatches a police unit from a mapped station and it reache
   police.update(602000, 0.1, []);
   assert.equal(police.snapshot().find((call) => call.id === 'lake').status, 'unreachable');
   assert(![...fleet.vehicles.values()].some((v) => v.service?.callId === 'lake'));
+});
+
+function arrivedScene(routes = {}) {
+  const fleet = new Fleet({ sites: [], width: 1000, height: 1000 });
+  let blocked = false;
+  const dispatch = new PoliceDispatch({ fleet, routes }, { wall: () => blocked ? 1 : null });
+  const incident = { x: 215, y: 194 };
+  const player = { x: 219, y: 194, angle: 0, mode: 'foot', health: 3 };
+  dispatch.report('witness', incident, 1000, 'suspect');
+  const call = dispatch.calls.get('witness');
+  const unit = { id: 'police-test', x: 196, y: 194, angle: 0, speed: 0, type: 'car', service: { callId: call.id } };
+  function arrive() {
+    fleet.vehicles.set(unit.id, unit);
+    Object.assign(call, { status: 'arrived', unit: unit.id, next: 44000 });
+  }
+  return { fleet, dispatch, incident, player, call, unit, arrive, block: (value) => { blocked = value; } };
+}
+
+test('wanted level records confirmed reports and foot arrest requires an arrived cruiser and uninterrupted reach', () => {
+  const { dispatch, incident, player, call, arrive, block } = arrivedScene();
+  const players = new Map([['suspect', player]]);
+  const arrests = [];
+  const advance = (from, to) => {
+    for (let now = from; now < to; now += 80) dispatch.track(players, now, (id, officer, at) => arrests.push({ id, officer, at }));
+  };
+  assert.equal(dispatch.wantedFor('suspect', 1000).stage, 'reported');
+  assert.equal(dispatch.wantedFor('suspect', 1000).level, 1);
+  dispatch.report('witness', incident, 1100, 'suspect');
+  assert.equal(dispatch.wantedFor('suspect', 1100).level, 1);
+  for (const witness of ['second', 'third', 'fourth', 'fourth']) dispatch.report(witness, incident, 1200, 'suspect');
+  assert.equal(dispatch.wantedFor('suspect', 1400).level, 3);
+  assert.equal(dispatch.snapshot().length, 1);
+  call.status = 'dispatched';
+  advance(1440, 4000);
+  assert.equal(dispatch.wantedFor('suspect', 4000).stage, 'responding');
+  assert.equal(dispatch.officersAround(player).length, 0);
+  assert.equal(arrests.length, 0);
+
+  arrive();
+  advance(4000, 5000);
+  assert.equal(dispatch.wantedFor('suspect', 5000).stage, 'pursuing');
+  const [officer] = dispatch.officersAround(player);
+  assert.equal(officer.role, 'police');
+  assert(officer.speed > 0);
+  Object.assign(player, { x: officer.x + 0.5, y: officer.y });
+  advance(5000, 6240);
+  assert.equal(dispatch.wantedFor('suspect', 6200).stage, 'detaining');
+  block(true);
+  advance(6240, 8000);
+  assert.equal(dispatch.wantedFor('suspect', 8000).stage, 'searching');
+  assert.equal(arrests.length, 0);
+  block(false);
+  advance(8000, 9700);
+  assert.equal(arrests.length, 0, 'losing the suspect resets the detention timer');
+  advance(9760, 10320);
+  assert.equal(arrests.length, 1);
+  assert.equal(arrests[0].id, 'suspect');
+  assert.equal(dispatch.wantedFor('suspect', 10300).stage, 'detained');
+  assert.equal(dispatch.wantedFor('suspect', 10300).level, 0);
+  advance(10320, 14400);
+  assert.equal(dispatch.wantedFor('suspect', 14400), null);
+});
+
+test('vehicle pursuit starts through the road planner only with verified sight and disconnect stops it', () => {
+  const requests = [];
+  const { dispatch, player, unit, arrive, block } = arrivedScene({
+    path(from, to, settings) {
+      requests.push({ x: to.x, y: to.y, settings });
+      return [{ x: from.x, y: from.y }, { x: from.x + 7, y: from.y + 3 }, { x: to.x, y: to.y }];
+    },
+  });
+  player.mode = 'car';
+  arrive();
+  block(true);
+  const players = new Map([['suspect', player]]);
+  dispatch.track(players, 2000, assert.fail);
+  assert.equal(requests.length, 0);
+  block(false);
+  dispatch.track(players, 2080, assert.fail);
+  assert.equal(dispatch.wantedFor('suspect', 2080).stage, 'pursuing');
+  assert.deepEqual(requests[0].settings, { type: 'police', goalOnRoad: true, maxDistance: 220 });
+  for (let now = 2160; now <= 3000; now += 80) dispatch.update(now, 0.08, []);
+  assert(unit.x > 196 && unit.y > 194, 'the cruiser follows the planner waypoint');
+  dispatch.track(new Map(), 3080, assert.fail);
+  assert.equal(dispatch.wantedFor('suspect', 3080), null);
+  assert.equal(unit.speed, 0);
+  const x = unit.x;
+  dispatch.update(3160, 0.08, []);
+  assert.equal(unit.x, x);
+});
+
+test('an officer tagged out before detention cannot make an arrest', () => {
+  const { dispatch, player, arrive } = arrivedScene();
+  const players = new Map([['suspect', player]]);
+  arrive();
+  dispatch.track(players, 2000, assert.fail);
+  const [officer] = dispatch.officersAround(player);
+  Object.assign(player, { x: officer.x + 1, y: officer.y });
+  dispatch.track(players, 2080, assert.fail);
+  assert.equal(dispatch.wantedFor('suspect', 2080).stage, 'detaining');
+  const hit = dispatch.target(player, -1, 0, 10);
+  assert.equal(hit.target.id, officer.id);
+  assert.equal(dispatch.target(player, -1, 0, 0.5).target, null);
+  for (let i = 0; i < 3; i++) dispatch.hit(hit.target, 'suspect', player, 2100 + i * 340);
+  assert.equal(dispatch.officersAround(player)[0].phase, 'down');
+  assert.equal(dispatch.officersAround(player)[0].health, 0);
+  for (let now = 2800; now < 5400; now += 80) dispatch.track(players, now, assert.fail);
+  assert.equal(dispatch.wantedFor('suspect', 5400).stage, 'searching');
 });

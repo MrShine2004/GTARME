@@ -1074,7 +1074,9 @@
   let passenger = null;
   let networkTraffic = null;
   let npcReactions = [];
+  const streetPedestrians = new Map();
   let policeCalls = [];
+  let wanted = null;
   let localPoliceCall = null;
   let lastPoliceStatus = '';
   const policeStatus = byId('policeStatus');
@@ -1306,8 +1308,7 @@
       visibleShots.length = 0;
       multiplayerPlayers.clear();
       networkTraffic = [];
-      npcReactions = [];
-      policeCalls = [];
+      clearStreetLife();
       worldActors.setFleet([]);
       worldActors.travel();
       playerMode = 'foot';
@@ -1393,6 +1394,36 @@
   }
   const policeLabels = { received: 'Вызов принят', dispatched: 'Экипаж в пути', arrived: 'Экипаж прибыл',
     busy: 'Все экипажи заняты', unreachable: 'Нет доступного подъезда' };
+  const wantedLabels = { reported: 'Поступило сообщение', responding: 'Экипаж выехал', searching: 'Полиция ищет вас',
+    pursuing: 'Полиция преследует вас', detaining: 'Полиция задерживает вас', detained: 'Вы задержаны' };
+  const streetColors = { civilian: '#977961', worker: '#587b63', security: '#596754', police: '#405a87' };
+
+  function clearStreetLife() {
+    streetPedestrians.clear();
+    npcReactions = [];
+    policeCalls = [];
+    wanted = null;
+    lastPoliceStatus = '';
+  }
+
+  function receiveStreetLife(data) {
+    const active = new Set();
+    for (const person of data.pedestrians || []) {
+      const { id, role, x, y, angle } = person;
+      if (typeof id !== 'string' || !Object.hasOwn(streetColors, role) ||
+          !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) continue;
+      active.add(id);
+      const previous = streetPedestrians.get(id);
+      const continuity = previous && Math.hypot(previous.x - x, previous.y - y) < 18 &&
+        !(previous.health === 0 && person.health > 0);
+      const draw = continuity ? previous.draw : { x, y, angle, step: (person.look || 0) * 0.55 };
+      streetPedestrians.set(id, { ...person, draw, color: /^#[\da-f]{6}$/i.test(person.color) ? person.color : streetColors[role] });
+    }
+    for (const id of streetPedestrians.keys()) {
+      if (!active.has(id)) streetPedestrians.delete(id);
+    }
+    wanted = Object.hasOwn(wantedLabels, data.wanted?.stage) ? data.wanted : null;
+  }
   let transportServices = null;
   let serviceCommand = null;
   let serviceSignature = '';
@@ -2435,6 +2466,7 @@
       if (vehicle.x < left - 5 || vehicle.x > endX + 5 || vehicle.y < top - 5 || vehicle.y > endY + 5) continue;
       paintVehicle(vehicle, { color: vehicle.color, model: vehicle.model });
     }
+    if (!exploring && !battleUI.state) paintStreetPedestrians(bounds, dt);
     for (const player of multiplayerPlayers.values()) {
       const blend = 1 - Math.exp(-dt * 24);
       player.drawX = Number.isFinite(player.drawX) ? player.drawX + (player.x - player.drawX) * blend : player.x;
@@ -2513,17 +2545,40 @@
     bandage: [['#ddd9c8', 0.36, -0.14, 0.27, 0.28]],
   };
 
+  function paintStreetPedestrians(bounds, dt) {
+    const blend = 1 - Math.exp(-dt * 18);
+    for (const person of streetPedestrians.values()) {
+      const { draw } = person;
+      const dx = (person.x - draw.x) * blend, dy = (person.y - draw.y) * blend;
+      draw.x += dx;
+      draw.y += dy;
+      const turn = person.angle - draw.angle;
+      draw.angle += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
+      draw.step = (draw.step + Math.hypot(dx, dy) * 8) % tau;
+      if (draw.x < bounds.left - 2 || draw.x > bounds.right + 2 || draw.y < bounds.top - 2 || draw.y > bounds.bottom + 2) continue;
+      paintPedestrian({ ...person, ...draw, moving: person.speed > 0.08,
+        gait: person.speed > 2.45 ? 'run' : 'walk' }, person.color);
+    }
+  }
+
   function paintPedestrian(person, color) {
+    const streetRole = Object.hasOwn(streetColors, person.role) ? person.role : null;
+    const down = streetRole && (person.phase === 'down' || person.health === 0);
     view.save();
     view.translate(person.x, person.y);
     view.rotate(person.angle);
+    if (down) {
+      view.globalAlpha = 0.77;
+      view.scale(1.65, 0.82);
+    }
     if (person.gait === 'crouch') view.scale(0.72, 0.85);
     view.fillStyle = '#071116aa';
     view.beginPath();
     view.ellipse(-0.08, 0.18, 0.46, 0.34, 0, 0, tau);
     view.fill();
-    const variant = String(person.id || color).split('').reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
-    const gait = person.moving ? Math.sin(person.step || 0) * (person.gait === 'run' ? 0.25 : 0.16) : 0;
+    const variant = streetRole ? (person.look || 0) : String(person.id || color).split('')
+      .reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
+    const gait = person.moving && !down ? Math.sin(person.step || 0) * (person.gait === 'run' ? 0.25 : 0.16) : 0;
     view.strokeStyle = person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
     view.lineWidth = 0.16;
     view.lineCap = 'round';
@@ -2544,6 +2599,16 @@
     view.beginPath();
     view.ellipse(-0.07, 0, raincoat || person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
     view.fill();
+    if (streetRole) {
+      view.strokeStyle = '#112028bc';
+      view.lineWidth = 0.07;
+      view.stroke();
+      view.lineWidth = 0.16;
+      if (streetRole === 'worker' || streetRole === 'police') {
+        view.fillStyle = streetRole === 'worker' ? '#e8c76a' : '#97c4e1';
+        view.fillRect(-0.19, -0.24, 0.08, 0.48);
+      }
+    }
     const hands = person.held ? 0.48 : person.zombie ? 0.31 : 0.02;
     view.strokeStyle = person.zombie ? '#9d9a72' : '#caa482';
     view.beginPath();
@@ -2556,6 +2621,12 @@
     view.beginPath();
     view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
     view.fill();
+    if (streetRole === 'police' || streetRole === 'security' || streetRole === 'worker' && variant % 3 === 0) {
+      view.fillStyle = streetRole === 'worker' ? '#ddaa51' : streetRole === 'police' ? '#273c60' : '#363c39';
+      view.beginPath();
+      view.ellipse(0.12, 0, 0.12, 0.17, 0, 0, tau);
+      view.fill();
+    }
     if (!person.zombie && Object.hasOwn(heldItemSprites, person.held)) {
       for (const [partColor, x, y, width, height] of heldItemSprites[person.held]) {
         view.fillStyle = partColor;
@@ -2564,11 +2635,12 @@
     }
     view.restore();
     const health = person === pedestrian ? playerHealth : person.health;
-    if (Number.isFinite(health)) {
+    if (Number.isFinite(health) && (!streetRole || !down && health < person.maxHealth)) {
       view.fillStyle = '#17201dcc';
       view.fillRect(person.x - 0.62, person.y - 0.9, 1.24, 0.16);
       view.fillStyle = health > 1 ? '#8ee0a2' : '#f2bb6d';
-      view.fillRect(person.x - 0.58, person.y - 0.86, Math.max(0, health) * 0.37, 0.08);
+      const length = streetRole ? clamp(health / person.maxHealth, 0, 1) * 1.11 : Math.max(0, health) * 0.37;
+      view.fillRect(person.x - 0.58, person.y - 0.86, length, 0.08);
     }
   }
 
@@ -2872,10 +2944,11 @@
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     if (full) for (const call of policeCalls) {
-      if (call.status === 'unreachable' || call.status === 'busy') continue;
+      const personal = wanted?.call === call.id;
+      if (!personal && (call.status === 'unreachable' || call.status === 'busy')) continue;
       const x = left + call.x * scale, y = top + call.y * scale;
       if (x < -8 || y < -8 || x > mapWidth + 8 || y > mapHeight + 8) continue;
-      ctx.strokeStyle = '#86aeff';
+      ctx.strokeStyle = personal ? '#ffc584' : '#86aeff';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(x, y, 7, 0, tau);
@@ -3660,8 +3733,7 @@
             if (battle && !data.survival) {
               multiplayerPlayers.clear();
               networkTraffic = [];
-              npcReactions = [];
-              policeCalls = [];
+              clearStreetLife();
               transportServices = null;
               worldActors.setFleet([]);
             }
@@ -3704,15 +3776,23 @@
           multiplayerPlayers.set(player.id, player);
         }
         for (const shot of data.shots || []) {
-          if (typeof shot.id !== 'string' || seenShots.has(shot.id) || !Number.isFinite(shot.x) || !Number.isFinite(shot.y) || !Number.isFinite(shot.angle)) continue;
+          if (typeof shot.id !== 'string' || !Number.isFinite(shot.x) || !Number.isFinite(shot.y) || !Number.isFinite(shot.angle)) continue;
+          const serverLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
+          if (seenShots.has(shot.id)) {
+            if (sentIds.has(shot.id)) {
+              const local = visibleShots.find((candidate) => candidate.id === shot.id);
+              if (local) local.length = Math.min(local.length, serverLength);
+            }
+            continue;
+          }
           seenShots.add(shot.id);
           const localBlock = shotBlockDistance(shot.x, shot.y, shot.angle, 28);
-          const serverLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
           visibleShots.push({ ...shot, length: Math.min(serverLength, localBlock ?? 28), life: 0.16 });
           const gap = distance(actor.x, actor.y, shot.x, shot.y);
           if (!muted && !document.hidden && gap < 35) audio?.play('laser', 0.65 * (1 - gap / 35) ** 2);
         }
         receiveFleet(data);
+        if (!exploring) receiveStreetLife(data);
         if (exploreSpawn && data.exploreAck?.id === exploreSpawn.id) {
           exploreSpawn = null;
           const vehicle = fleetById.get(data.exploreAck.vehicleId);
@@ -3806,21 +3886,28 @@
     const { topSpeedKph, gearCount } = carModels[selectedCar];
     const actor = activeActor();
     gameRoot.classList.toggle('is-on-foot', survivalWorld ? !survivalWorld.self.vehicle : playerMode === 'foot');
-    localPoliceCall = policeCalls.reduce((best, call) => {
+    const ordinary = !exploring && !survivalWorld && !battleUI.state;
+    const wantedLevel = ordinary ? wanted?.level || 0 : 0;
+    const wantedLabel = ordinary && wanted ? `${wantedLevel ? `Розыск ${wantedLevel}/3 · ` : ''}${wantedLabels[wanted.stage]}` : '';
+    const personalCall = ordinary && wanted?.call ? policeCalls.find((call) => call.id === wanted.call) : null;
+    localPoliceCall = !ordinary ? null : personalCall || policeCalls.reduce((best, call) => {
       const away = distance(call.x, call.y, actor.x, actor.y);
       return away <= 3000 && (!best || away < distance(best.x, best.y, actor.x, actor.y)) ? call : best;
     }, null);
     policeStatus.hidden = !localPoliceCall;
+    policeStatus.classList.toggle('is-wanted', wantedLevel > 0);
     if (localPoliceCall) {
-      const label = policeLabels[localPoliceCall.status] + ' · ' + localPoliceCall.area;
+      const glyph = wantedLevel ? '★' : '●';
+      if (policeStatus.textContent !== glyph) policeStatus.textContent = glyph;
+      const label = `${personalCall ? wantedLabel : policeLabels[localPoliceCall.status]} · ${localPoliceCall.area}`;
       policeStatus.title = label;
       policeStatus.setAttribute('aria-label', label + ' · показать на карте');
       const signature = localPoliceCall.id + ':' + localPoliceCall.status;
       if (signature !== lastPoliceStatus) {
         lastPoliceStatus = signature;
-        showActivityNotice(label);
+        if (!wantedLabel) showActivityNotice(label);
       }
-    }
+    } else lastPoliceStatus = '';
     const drivingSurvival = Boolean(survivalWorld?.self.vehicle);
     const mounted = playerMode === 'transport';
     const flying = mounted && (actor.type === 'plane' || actor.type === 'helicopter');
@@ -3869,7 +3956,7 @@
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
+      `${wantedLabel ? `${wantedLabel} · ` : ''}${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const interactionLabel = playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
@@ -4311,7 +4398,7 @@
     exploreSpawn = null;
     serviceCommand = null;
     transportServices = null;
-    policeCalls = [];
+    clearStreetLife();
     pendingShots.length = 0;
     visibleShots.length = 0;
     fleetById.clear();

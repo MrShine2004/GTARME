@@ -174,7 +174,7 @@ class NpcTransport {
         continue;
       }
       const phase = age < 800 ? 'protest' : npc.reports && age > 4400 ? 'reported' : 'flee';
-      if (phase === 'reported' && npc.phase !== 'reported') this.police?.report(id, npc.location, now);
+      if (phase === 'reported' && npc.phase !== 'reported') this.police?.report(id, npc.location, now, npc.offender);
       npc.phase = phase;
       if (npc.phase !== 'flee') continue;
       for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
