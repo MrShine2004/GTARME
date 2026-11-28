@@ -11,8 +11,8 @@ const { sites } = require('../fleet-sites.json');
 test('Node routes, shared vehicles, and cooperative survival for multiple clients', { timeout: 100000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
-  delete env.GOOGLE_MAPS_PERMITTED;
-  delete env.MAP_PROFILE;
+  env.GOOGLE_MAPS_PERMITTED = 'false';
+  env.MAP_PROFILE = 'standard';
   delete env.SURVIVAL_SAVE_FILE;
   const root = path.resolve(__dirname, '..');
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });

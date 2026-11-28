@@ -17,6 +17,15 @@ const path = require('node:path');
 const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
 
+try {
+  process.loadEnvFile(path.join(__dirname, '.env'));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+
+const browserMapKey = process.env.GOOGLE_MAPS_BROWSER_KEY?.trim() || '';
+const googleOnly = process.env.MAP_PROFILE === 'google' && Boolean(browserMapKey);
+
 console.log('[BOOT] Загрузка локальных модулей...');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
@@ -300,14 +309,12 @@ const server = http.createServer((request, response) => {
   }
 
   if (pathname === '/map-config.js' && request.method === 'GET') {
-    const googleOnly = process.env.MAP_PROFILE === 'google';
     response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' })
       .end(`window.DriveMapConfig = ${JSON.stringify({ googleOnly })};`);
     return;
   }
   if (pathname === '/map-config' && request.method === 'GET') {
-    const googleMapsKey = process.env.MAP_PROFILE === 'google' || process.env.GOOGLE_MAPS_PERMITTED === 'true'
-      ? process.env.GOOGLE_MAPS_BROWSER_KEY?.trim() || '' : '';
+    const googleMapsKey = googleOnly || process.env.GOOGLE_MAPS_PERMITTED === 'true' ? browserMapKey : '';
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
       .end(JSON.stringify({ googleMapsKey }));
     return;
