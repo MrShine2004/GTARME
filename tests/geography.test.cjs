@@ -166,6 +166,85 @@ test('online imagery aims for device resolution and obeys the available zoom ran
   assert.equal(zooms[2], max);
 });
 
+test('Yandex follows subpixel motion without rebuilding the map and retains loaded coverage', () => {
+  const window = { DriveGeography: geo };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/yandex-imagery.js'), 'utf8'), { window, performance });
+  const host = { style: {}, classList: { toggle() {} } };
+  const statuses = [];
+  const layer = window.YandexImagery.create(host, grid, (stage) => statuses.push(stage));
+  const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
+  let center, zoom, sets = 0, fits = 0;
+  let readyTiles = 20;
+  layer.setMap({
+    options: { get: () => projection }, zoomRange: { getCurrent: () => [1, 24] },
+    layers: { each(visit) { visit({ getTileStatus: () => ({ totalTileNumber: 20, readyTileNumber: readyTiles }) }); } },
+    container: { fitToViewport() { fits++; } },
+    getZoom: () => zoom, getGlobalPixelCenter: () => center,
+    setGlobalPixelCenter(point, level) {
+      center = point.map(Math.round);
+      zoom = level;
+      sets++;
+      return Promise.resolve();
+    },
+  });
+  layer.reset(0);
+  const position = grid.toWorld(47.8869, 56.6316);
+  const camera = { ...position, scale: 8, width: 1200, height: 800, pixelRatio: 2 };
+  const translateX = () => Number(host.style.transform.match(/\) translate\(([-.\de+]+)px,/)[1]);
+  layer.update(camera, 0);
+  const startX = translateX();
+  for (let frame = 1; frame <= 20; frame++) layer.update({ ...camera, x: position.x + frame * 0.04 }, frame * 16);
+  assert.equal(fits, 1);
+  assert.equal(sets, 1);
+  assert(Math.abs(translateX() - startX + 0.8 * camera.scale) < 0.001);
+  layer.update(camera, 550);
+  assert(layer.active);
+  readyTiles = 19;
+  for (let now = 700; now <= 9500; now += 150) layer.update(camera, now);
+  assert(layer.active, 'one missing tile leaves the continuous background active');
+  readyTiles = 1;
+  layer.update(camera, 9700);
+  assert(layer.active);
+  layer.update(camera, 12700);
+  assert.equal(layer.active, false);
+  assert.equal(statuses.at(-1), 'tiles-unavailable');
+  readyTiles = 20;
+  for (let frame = 1; frame < 37; frame++) {
+    layer.update({ ...camera, x: position.x + frame * 2.5 }, 12800 + frame * 16);
+  }
+  assert(layer.active, 'streaming movement can activate tiles after a brief loss of coverage');
+  assert(sets > 1, 'the native map recenters when the camera leaves its guard');
+});
+
+test('Yandex uses the zoom limit returned for the current area and falls back when excessive scaling would blur it', async () => {
+  const window = { DriveGeography: geo };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/yandex-imagery.js'), 'utf8'), { window, performance });
+  const status = [];
+  const host = { style: {}, classList: { toggle() {} } };
+  const layer = window.YandexImagery.create(host, grid, (stage) => status.push(stage));
+  const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
+  const zooms = [];
+  let surveys = 0;
+  layer.setMap({
+    options: { get: () => projection },
+    zoomRange: { getCurrent: () => [1, 24], get() { surveys++; return Promise.resolve([1, 18]); } },
+    layers: { each() {} }, container: { fitToViewport() {} },
+    setGlobalPixelCenter(_, zoom) { zooms.push(zoom); return Promise.resolve(); },
+  });
+  layer.reset(0);
+  const position = grid.toWorld(47.8869, 56.6316);
+  const view = { ...position, scale: 1.3, width: 1200, height: 800, pixelRatio: 2 };
+  layer.update(view, 0);
+  await Promise.resolve();
+  layer.update({ ...view, scale: 24 }, 200);
+  assert(layer.limited);
+  assert.equal(status.at(-1), 'zoom-limit');
+  layer.update(view, 1100);
+  assert(!layer.limited);
+  assert.equal(surveys, 1);
+  assert(zooms.every((zoom) => zoom <= 18));
+});
+
 test('building outlines and server shot obstacles agree at four real locations', () => {
   for (const [lon, lat, id] of [
     [46.5456, 56.3390, 'buildings-30853'],
@@ -195,4 +274,77 @@ test('a courtyard remains open until a ray reaches an actual wall', () => {
   assert.equal(geo.containsBuilding(rings, 3, 10), true);
   assert.equal(geo.rayBuilding(rings, 10, 10, 1, 0, 4.9), null);
   assert.equal(geo.rayBuilding(rings, 10, 10, 1, 0, 8), 5);
+});
+
+test('Chuvashia adds playable streets and building collisions at both neighboring cities', () => {
+  const { district, isWater } = require('../world-geography.cjs');
+  const { buildingAt, buildingsIn } = require('../building-geometry.cjs');
+  const { onWorld, spawnAt } = require('../survival-world.cjs');
+  const { roads, regions: extra } = require('../dist/neighbor-geography.js');
+  const world = onWorld({});
+  const neighbor = extra.find(({ id }) => id === 'chuvash');
+  const mapDir = path.join(__dirname, '../dist');
+  const usedChunks = new Map();
+  for (const [name, street] of [['Чебоксары', 'улица Карла Маркса'], ['Новочебоксарск', 'улица Винокурова']]) {
+    const place = district.settlements.find((entry) => entry.name === name);
+    assert(place, name);
+    const spawn = spawnAt(place);
+    assert(spawn && world.dry(spawn.x, spawn.y), `${name} spawn`);
+    assert(Math.hypot(spawn.x - place.x, spawn.y - place.y) <= 80);
+    assert(world.nearRoads(place, 220).some((road) => road.name === street), street);
+    const box = { left: place.x - 250, top: place.y - 250, right: place.x + 250, bottom: place.y + 250 };
+    const footprint = [...buildingsIn(box)].filter((building) => building.key.startsWith('chuvash:'));
+    assert(footprint.length > 10, `${name} building polygons`);
+    assert.equal(footprint.length, new Set(footprint.map(({ key }) => key)).size);
+    const doors = world.nearDoors(box);
+    assert(doors.some(({ id }) => id.includes(':chuvash:')), `${name} indoor geometry`);
+    const crossing = footprint.flatMap(({ rings, bounds }) => {
+      const y = (bounds.top + bounds.bottom) / 2;
+      const x = bounds.left - 2;
+      const hit = geo.rayBuilding(rings, x, y, 1, 0, bounds.right - x);
+      return hit > 0 && geo.containsBuilding(rings, x + hit + 0.01, y) ? [{ x, y, hit }] : [];
+    })[0];
+    assert(crossing);
+    assert(buildingAt(crossing.x + crossing.hit + 0.01, crossing.y));
+    const hit = shotBlocked(crossing.x, crossing.y, 0, crossing.hit + 0.02);
+    assert(hit !== null && hit <= crossing.hit);
+    const addresses = geo.filesIn({ regions: [neighbor] }, box).flatMap(({ filename }) => {
+      if (!usedChunks.has(filename)) usedChunks.set(filename, JSON.parse(fs.readFileSync(path.join(mapDir, filename))));
+      return usedChunks.get(filename);
+    }).filter(({ layer, geometry }) => layer === 'addresses' && typeof geometry.label === 'string' &&
+      Math.hypot(geometry.point[0] - place.x, geometry.point[1] - place.y) < 240);
+    assert(addresses.length > 10, `${name} mapped house numbers`);
+  }
+  const river = grid.toWorld(47.263, 56.165);
+  assert(isWater(river.x, river.y), 'Volga surface near Cheboksary');
+  const outlying = district.settlements.find(({ name }) => name === 'Цивильск');
+  assert(outlying && roads.some(({ name, points }) => name === 'улица Гагарина' &&
+    points.some(([x, y]) => Math.hypot(x - outlying.x, y - outlying.y) < 260)));
+});
+
+test('a decorative address chunk can load after collision geometry is ready', async () => {
+  const window = { DriveGeography: geo };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/geo-chunks.js'), 'utf8'), { window });
+  const manifest = { regions: [
+    { id: 'roadside', cellSize: 100, tiles: { '0:0': 'obstacles' } },
+    { id: 'labels', cellSize: 100, tiles: { '0:0': 'addresses' }, decorationOnly: true },
+  ] };
+  const pending = [], requests = [], installed = [];
+  let loadAddresses;
+  const addresses = new Promise((resolve) => { loadAddresses = resolve; });
+  const chunks = window.DriveGeoChunks.create({ manifest, schedule: (work) => pending.push(work), clock: () => 0,
+    fetchChunk(file) { requests.push(file); return file === 'obstacles' ? ['house'] : addresses; },
+    attach(records) { installed.push(...records); }, detach: assert.fail,
+  });
+  const box = { left: 3, right: 70, top: 5, bottom: 86 };
+  assert.equal(chunks.ensure(box), false);
+  await new Promise(setImmediate);
+  while (pending.length) pending.shift()();
+  assert.equal(chunks.ensure(box), true);
+  assert.deepEqual(requests, ['obstacles', 'addresses']);
+  assert.deepEqual(installed, ['house']);
+  loadAddresses(['42']);
+  await new Promise(setImmediate);
+  while (pending.length) pending.shift()();
+  assert.deepEqual(installed, ['house', '42']);
 });

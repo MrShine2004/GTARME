@@ -139,9 +139,20 @@ assert.equal(storage.get('hm-drive-imagery'), 'archive');
 game.reset();
 
 let readyTiles = 4;
-game.drivingSatellite.setMap({ layers: { each: (visit) => visit({ getTileStatus: () => ({ readyTileNumber: readyTiles, totalTileNumber: 4 }) }) } });
-// Integral timestamps keep the exact 1,800 ms boundary independent of rounding.
+const positions = [];
+const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
+const provider = {
+  options: { get: () => projection },
+  container: { fitToViewport() {} },
+  layers: { each: (visit) => visit({ getTileStatus: () => ({ readyTileNumber: readyTiles, totalTileNumber: 4 }) }) },
+  setGlobalPixelCenter(center, zoom) {
+    positions.push(center[0] / 2 ** zoom);
+    return Promise.resolve();
+  },
+};
+game.drivingSatellite.setMap(provider);
 const tileClock = Math.ceil(performance.now());
+game.drivingSatellite.update({ x: car.x, y: car.y, scale: 4, width: 960, height: 540, pixelRatio: 1 }, tileClock);
 game.drivingSatellite.check(tileClock + 100);
 assert.equal(game.drivingSatellite.active, false);
 game.drivingSatellite.check(tileClock + 500);
@@ -151,23 +162,17 @@ game.drivingSatellite.check(tileClock + 700);
 game.drivingSatellite.check(tileClock + 1900);
 assert.equal(game.drivingSatellite.active, true, 'one delayed tile does not blink the full basemap');
 game.drivingSatellite.check(tileClock + 2500);
+assert.equal(game.drivingSatellite.active, true);
+readyTiles = 1;
+game.drivingSatellite.check(tileClock + 2700);
+game.drivingSatellite.check(tileClock + 5700);
 assert.equal(game.drivingSatellite.active, false, 'fallback after tile availability stops recovering');
 readyTiles = 4;
-game.drivingSatellite.check(tileClock + 2700);
+game.drivingSatellite.check(tileClock + 6000);
 assert.equal(game.drivingSatellite.active, false, 'a single positive sample does not switch back');
-game.drivingSatellite.check(tileClock + 3100);
+game.drivingSatellite.check(tileClock + 6400);
 assert.equal(game.drivingSatellite.active, true);
-const positions = [];
-const projection = { toGlobalPixels: ([lat, lon], zoom) => [lon * 2 ** zoom, -lat * 2 ** zoom] };
-const provider = {
-  options: { get: () => projection },
-  container: { fitToViewport() {} },
-  layers: { each() {} },
-  setGlobalPixelCenter(center, zoom) {
-    positions.push(center[0] / 2 ** zoom);
-    return Promise.resolve();
-  },
-};
+positions.length = 0;
 game.drivingSatellite.setMap(provider);
 elements.imageryMode.value = 'auto';
 elements.imageryMode.dispatch('change');
@@ -175,7 +180,7 @@ for (let i = 0; i < 10; i++) {
   car.x += 2;
   game.paintScene(1 / 120);
 }
-assert.equal(positions.length, 10, 'online map gets the render camera on each moving frame at 120 Hz');
+assert(positions.length >= 1 && positions.length < 10, 'CSS follows render motion between SDK recenter calls');
 assert(positions.every((position, i) => !i || position > positions[i - 1]));
 game.drivingSatellite.setMap(null);
 elements.imageryMode.value = 'archive';

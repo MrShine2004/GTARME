@@ -5,6 +5,15 @@
     const cache = new Map();
     const limit = 18;
     const batchSize = 64;
+    const keyOf = ({ filename, region }) => `${region}:${filename}`;
+    const decorative = new Set();
+    for (const { id, decorationOnly, buildingTiles, tiles } of manifest.regions) {
+      if (!decorationOnly && !buildingTiles) continue;
+      const physicalTiles = new Set(buildingTiles);
+      for (const [cell, filename] of Object.entries(tiles)) {
+        if (decorationOnly || !physicalTiles.has(cell)) decorative.add(keyOf({ filename, region: id }));
+      }
+    }
     const jobs = [];
     let needed = new Set(), required = new Set(), scheduled = false;
 
@@ -54,10 +63,10 @@
     }
 
     function ensure(box, preload = box) {
-      const keyOf = ({ filename, region }) => `${region}:${filename}`;
-      const files = window.DriveGeography.filesIn(manifest, box);
+      const visible = window.DriveGeography.filesIn(manifest, box);
+      const files = visible.filter((file) => !decorative.has(keyOf(file)));
       const prefetch = preload === box ? [] : window.DriveGeography.filesIn(manifest, preload);
-      const wanted = new Map([...files, ...prefetch].map((file) => [keyOf(file), file]));
+      const wanted = new Map([...files, ...visible, ...prefetch].map((file) => [keyOf(file), file]));
       required = new Set(files.map(keyOf));
       needed = new Set(wanted.keys());
       for (const [key, file] of wanted) {

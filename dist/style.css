@@ -118,7 +118,6 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .google-satellite.is-active { pointer-events: auto; }
 .game:has(#mapPanel[open]) > #googleWorld { visibility: hidden; }
 .google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 32px); }
-.game.google-visible .mini-map-wrap, .game.google-only .mini-map-wrap { display: none; }
 .game.google-visible .dashboard, .game.google-visible .driving-tools,
 .game.google-visible .touch-controls, .game.google-visible .ferry-prompt { margin-bottom: 28px; }
 .overview-wrap.google-visible .map-view-tools { bottom: 35px; }
@@ -209,6 +208,19 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 
 .mini-map-wrap { aspect-ratio: 1.61; }
+.navigation:has(.mini-map-wrap.is-wide) { width: min(345px, 59vw); }
+.mini-map-toggle {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+  padding: .3rem .4rem;
+  border: 1px solid #63807a;
+  border-radius: .35rem;
+  background: #172429ed;
+  color: #f3e8d2;
+  font-size: .72rem;
+  cursor: pointer;
+}
 
 #miniMap, #overviewCanvas {
   display: block;

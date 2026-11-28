@@ -8,6 +8,8 @@ const waterIce = require('./dist/water-ice.js');
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'dist/district-data.js'), 'utf8'), context);
 const { DistrictData: district } = context.window;
+const regional = require('./dist/neighbor-geography.js');
+for (const layer of ['roads', 'water', 'settlements']) district[layer].push(...regional[layer]);
 
 const rowSize = 128;
 function indexWaterRing(ring) {

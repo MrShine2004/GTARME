@@ -2,6 +2,9 @@
   'use strict';
 
   const district = window.DistrictData;
+  if (window.NeighborGeography) {
+    for (const layer of ['roads', 'water', 'settlements']) district[layer].push(...window.NeighborGeography[layer]);
+  }
   const art = window.CityArt;
   const geoGrid = window.DriveGeography.world(district);
   const byId = (id) => document.getElementById(id);
@@ -9,6 +12,8 @@
   const view = canvas.getContext('2d', { alpha: true });
   view.imageSmoothingQuality = 'high';
   const miniMap = byId('miniMap');
+  const miniMapToggle = byId('miniMapToggle');
+  let wideMiniMap = false;
   const overview = byId('overviewCanvas');
   const mapPanel = byId('mapPanel');
   const mapButton = byId('mapButton');
@@ -27,7 +32,7 @@
   const storedGraphics = readPreference('hm-drive-graphics');
   let graphics = Object.hasOwn(graphicsProfiles, storedGraphics) ? graphicsProfiles[storedGraphics] : graphicsProfiles.balanced;
   const deviceRatio = () => Math.min(2, window.devicePixelRatio || 1);
-  const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55];
+  const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55, 3.3, 4.25];
   const speedValue = byId('speedValue');
   const speedDial = speedValue.closest('.dashboard');
   const gearValue = byId('gearValue');
@@ -53,7 +58,7 @@
   const tileColumns = Math.ceil(width / tileSize);
   const tileRows = Math.ceil(height / tileSize);
   const tiles = new Map();
-  const emptyTile = { segments: [], buildings: [], props: [] };
+  const emptyTile = { segments: [], buildings: [], props: [], addresses: [] };
   const tileKey = (x, y) => y * tileColumns + x;
   const columnAt = (x) => clamp(Math.floor(x / tileSize), 0, tileColumns - 1);
   const rowAt = (y) => clamp(Math.floor(y / tileSize), 0, tileRows - 1);
@@ -69,7 +74,7 @@
         const key = tileKey(col, row);
         let tile = tiles.get(key);
         if (!tile && create) {
-          tile = { segments: [], buildings: [], props: [] };
+          tile = { segments: [], buildings: [], props: [], addresses: [] };
           tiles.set(key, tile);
         }
         if (tile) visit(tile);
@@ -836,6 +841,11 @@
       }
       let feature;
       if (layer === 'buildings') {
+      } else if (layer === 'addresses') {
+        const [x, y] = geometry.point;
+        installedDetails.set(key, { feature: geometry, references: 1 });
+        useTiles(x, y, x, y, (tile) => tile.addresses.push(geometry));
+        continue;
         const style = [...id].reduce((hash, char) => Math.imul(hash, 31) + char.charCodeAt(0), 0) >>> 0;
         feature = addBuilding(geometry, style % 8);
       } else if (layer === 'props') {
@@ -857,6 +867,11 @@
       const key = `${region}:${id}`;
       const entry = installedDetails.get(key);
       if (!entry || --entry.references > 0) continue;
+      if (layer === 'addresses') {
+        const [x, y] = feature.point;
+        useTiles(x, y, x, y, (tile) => { tile.addresses = tile.addresses.filter((item) => item !== feature); }, false);
+        continue;
+      }
       const { feature } = entry;
       installedDetails.delete(key);
       changes.push(layer === 'props' ? propBounds(feature) : feature.bounds);
@@ -2374,7 +2389,8 @@
       }
     }
     const online = drivingSatellite.active || googleDriving.active;
-    const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
+    const photo = !googleOnly && imageryMode !== 'vector' && !online && !(wantsYandex() && drivingSatellite.limited)
+      ? localImagery.ready({ box: bounds }) : [];
     const localSource = photo.findLast(({ left, top, width, height }) =>
       camera.x >= left && camera.x < left + width && camera.y >= top && camera.y < top + height)?.source;
     const localStatus = localSource ? `Сейчас показан Sentinel‑2 · ${localSource.resolutionM} м/пиксель`
@@ -2747,7 +2763,7 @@
   function mapTransform(mapWidth, mapHeight, full) {
     const fitScale = Math.min((mapWidth - 24) / width, (mapHeight - 24) / height);
     const actor = activeActor();
-    const scale = full ? fitScale * overviewView.zoom : Math.min(mapWidth, mapHeight) / (285 + (actor.altitude || 0) * 3);
+    const scale = full ? fitScale * overviewView.zoom : Math.min(mapWidth, mapHeight) / ((wideMiniMap ? 590 : 285) + (actor.altitude || 0) * 3);
     const x = full ? overviewView.x : actor.x;
     const y = full ? overviewView.y : actor.y;
     return { scale, left: mapWidth / 2 - x * scale, top: mapHeight / 2 - y * scale };
@@ -2780,6 +2796,14 @@
     const styles = { fields: '#4c4f35', forests: '#304839', parks: '#36523d', water: '#285361' };
     const layers = districtView ? ['forests', 'water'] : ['fields', 'forests', 'parks', 'water'];
     for (const layer of layers) {
+  function toggleMiniMap() {
+    wideMiniMap = !wideMiniMap;
+    miniMapToggle.parentElement.classList.toggle('is-wide', wideMiniMap);
+    miniMapToggle.textContent = wideMiniMap ? 'Обзор −' : 'Обзор +';
+    miniMapToggle.setAttribute('aria-pressed', String(wideMiniMap));
+    lastMap = 0;
+  }
+
       ctx.fillStyle = styles[layer];
       const geometries = features ? features.filter((feature) => feature.layer === layer) : land[layer];
       for (const feature of geometries) {
@@ -2903,6 +2927,53 @@
         mapSatellite.update(imageryCamera);
       } else if (googleType()) googleOverview.update(googleType(), imageryCamera);
     }
+  function paintMiniLabels(ctx, box, transform, mapWidth, mapHeight) {
+    const { left, top, scale } = transform;
+    const occupied = [{ x: mapWidth / 2 - 10, y: mapHeight / 2 - 9, width: 20, height: 18 }];
+    const label = (text, x, y, size, color) => {
+      ctx.font = `600 ${size}px system-ui, sans-serif`;
+      const width = ctx.measureText(text).width + 6;
+      x -= width / 2;
+      y -= size / 2;
+      if (x < 5 || x + width > mapWidth - 5 || y < 3 || y + size > mapHeight - 29 ||
+          occupied.some((other) => x < other.x + other.width && x + width > other.x &&
+            y < other.y + other.height && y + size > other.y)) return false;
+      occupied.push({ x, y, width, height: size });
+      ctx.textBaseline = 'top';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#13201e';
+      ctx.strokeText(text, x + 3, y);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x + 3, y);
+      return true;
+    };
+    const nearby = new Map();
+    for (const segment of lineworkIn(box)) {
+      if (!isNamed(segment.road)) continue;
+      const x = left + (segment.x + segment.endX) * 0.5 * scale;
+      const y = top + (segment.y + segment.endY) * 0.5 * scale - 10;
+      if (x < 6 || x > mapWidth - 6 || y < 4 || y > mapHeight - 29) continue;
+      const name = segment.road.name.trim();
+      if (segment.length > (nearby.get(name)?.length || 0)) nearby.set(name, { name, x, y, length: segment.length });
+    }
+    for (const { name, x, y } of [...nearby.values()].sort((a, b) => b.length - a.length).slice(0, 12)) {
+      label(name, x, y, 10, '#f1e5cc');
+    }
+    for (const { name, x, y } of landmarks) {
+      const px = left + x * scale, py = top + y * scale;
+      if (px >= 0 && px <= mapWidth && py >= 0 && py <= mapHeight) label(name, px, py, 9, '#a7def3');
+    }
+    if (!wideMiniMap && scale >= 0.31) {
+      let shown = 0;
+      useTiles(box.left, box.top, box.right, box.bottom, (tile) => {
+        for (const { label: number, point: [x, y] } of tile.addresses) {
+          if (shown >= 18) break;
+          if (label(number, left + x * scale, top + y * scale, 9, '#d5ddd1')) shown++;
+        }
+      }, false);
+    }
+  }
+
     const google = full && googleOverview.active;
     if (full && checkingTransport) updateTransportStatus();
     const online = google || (full && mapSatellite.active);
@@ -2923,9 +2994,9 @@
     }
     ctx.translate(left, top);
     ctx.scale(scale, scale);
-    if (!online && !googleOnly) paintMapGround(ctx, box, scale, districtView);
+    if (!online && (!full || !googleOnly)) paintMapGround(ctx, box, scale, districtView);
     for (const layer of photo) paintRaster(ctx, layer, box.left, box.top, box.right, box.bottom);
-    if (!google && !googleOnly) {
+    if (!full || !google && !googleOnly) {
       if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView);
       paintFerryRoutes(ctx, scale);
       if (full) paintBoundary(ctx, scale);
@@ -2958,6 +3029,7 @@
       const points = transportServices.lines.flatMap((line) => line.stops);
       const order = transportServices.job?.order;
       if (order) points.push(order.drop);
+    if (!full) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight);
       for (const point of points) {
         const x = left + point.x * scale, y = top + point.y * scale;
         if (x < 0 || y < 0 || x > mapWidth || y > mapHeight) continue;
@@ -4086,7 +4158,7 @@
     if (now - lastMap > 78 || !lastMap) {
       lastMap = now;
       updateHud();
-      if (!googleDriving.active) paintMap(miniMap, false);
+      paintMap(miniMap, false);
     }
     requestAnimationFrame(frame);
   }
@@ -4232,6 +4304,7 @@
   touchStick.addEventListener('pointermove', moveStick);
   for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     touchStick.addEventListener(eventName, (event) => { if (event.pointerId === stick.id) resetStick(); });
+    if (event.code === 'KeyN' && !event.repeat) toggleMiniMap();
   }
 
   touchPace.addEventListener('click', () => {
@@ -4313,6 +4386,13 @@
   overview.addEventListener('lostpointercapture', () => { mapDrag = null; });
   overview.addEventListener('keydown', (event) => {
     const box = overview.getBoundingClientRect();
+  miniMapToggle.addEventListener('click', toggleMiniMap);
+  touchDodge.addEventListener('click', () => requestSurvival('dodge'));
+  touchWeapon.addEventListener('click', () => {
+    const weapon = survivalWorld?.self.weapon || streetCombat?.weapon;
+    if (survivalWorld) requestSurvival(survivalItems[weapon]?.weapon?.ammo ? 'reload' : 'throw');
+    else requestCombat(survivalItems[weapon]?.weapon?.ammo ? 'reload' : 'equip', 'pistol');
+  });
     const { scale } = mapTransform(box.width, box.height, true);
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (event.code === 'Enter' || event.code === 'Space') {

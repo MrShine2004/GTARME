@@ -9,10 +9,24 @@ const size = 128;
 const empty = [];
 const chunks = new Map();
 const localCells = new Map();
-const region = manifest.regions.length === 1 ? manifest.regions[0] : null;
-// Only a single aligned tile grid lets one small cell identify its source file.
-const fixedGrid = region && region.cellSize % size === 0 &&
-  (region.originX || 0) % size === 0 && (region.originY || 0) % size === 0;
+const collisionRegions = manifest.regions.filter((region) => !region.decorationOnly).map((region) => ({
+  ...region,
+  tiles: region.buildingTiles ? Object.fromEntries(region.buildingTiles.map((key) => [key, region.tiles[key]])) : region.tiles,
+}));
+const layout = collisionRegions[0];
+const originX = layout?.originX || 0, originY = layout?.originY || 0;
+const cellSize = layout?.cellSize;
+const sharedGrid = cellSize % size === 0 && originX % size === 0 && originY % size === 0 &&
+  collisionRegions.every((region) => region.cellSize === cellSize && (region.originX || 0) === originX && (region.originY || 0) === originY);
+const filesByTile = new Map();
+if (sharedGrid) {
+  for (const { id, tiles } of collisionRegions) {
+    for (const [key, filename] of Object.entries(tiles)) {
+      if (!filesByTile.has(key)) filesByTile.set(key, []);
+      filesByTile.get(key).push({ filename, region: id });
+    }
+  }
+}
 const within = (bounds, box) => bounds.left <= box.right && bounds.right >= box.left &&
   bounds.top <= box.bottom && bounds.bottom >= box.top;
 
@@ -42,11 +56,12 @@ function readBuildings(filename, regionId) {
   return result;
 }
 
-function localCell(filename, x, y) {
-  const key = `${x}:${y}`;
+function localCell(filename, region, x, y) {
+  const position = `${x}:${y}`;
+  const key = `${region}:${filename}:${position}`;
   let cell = localCells.get(key);
   if (!cell) {
-    cell = readBuildings(filename, region.id).get(key) || empty;
+    cell = readBuildings(filename, region).get(position) || empty;
     localCells.set(key, cell);
     if (localCells.size > 8192) localCells.delete(localCells.keys().next().value);
   }
@@ -56,19 +71,20 @@ function localCell(filename, x, y) {
 function* buildingsIn(box) {
   const minX = Math.floor(box.left / size), maxX = Math.floor(box.right / size);
   const minY = Math.floor(box.top / size), maxY = Math.floor(box.bottom / size);
-  if (fixedGrid) {
-    const { cellSize, originX = 0, originY = 0 } = region;
+  if (sharedGrid) {
     const tileX = Math.floor((box.left - originX) / cellSize), tileY = Math.floor((box.top - originY) / cellSize);
     if (tileX === Math.floor((box.right - originX) / cellSize) && tileY === Math.floor((box.bottom - originY) / cellSize)) {
-      const filename = region.tiles[`${tileX}:${tileY}`];
-      if (!filename) return;
+      const files = filesByTile.get(`${tileX}:${tileY}`);
+      if (!files) return;
       const seen = new Set();
-      for (let x = minX; x <= maxX; x++) {
-        for (let y = minY; y <= maxY; y++) {
-          for (const building of localCell(filename, x, y)) {
-            if (!within(building.bounds, box) || seen.has(building.key)) continue;
-            seen.add(building.key);
-            yield building;
+      for (const { filename, region } of files) {
+        for (let x = minX; x <= maxX; x++) {
+          for (let y = minY; y <= maxY; y++) {
+            for (const building of localCell(filename, region, x, y)) {
+              if (!within(building.bounds, box) || seen.has(building.key)) continue;
+              seen.add(building.key);
+              yield building;
+            }
           }
         }
       }
@@ -76,7 +92,7 @@ function* buildingsIn(box) {
     }
   }
   const seen = new Set();
-  for (const { filename, region: regionId } of geo.filesIn(manifest, box)) {
+  for (const { filename, region: regionId } of geo.filesIn({ regions: collisionRegions }, box)) {
     const cells = readBuildings(filename, regionId);
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
