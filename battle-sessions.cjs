@@ -2,10 +2,13 @@
 
 const { randomBytes } = require('node:crypto');
 const { formats, createState, startMatch, view } = require('./battle-rules.cjs');
+const { coordinates, drySegment } = require('./survival-population.cjs');
+const { items } = require('./survival-inventory.cjs');
 
 const reconnectMs = 25_000;
 const maxLobbies = 12;
-const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start'].includes(command?.action);
+const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice'].includes(command?.action);
+const practiceWaves = [0, 34_000, 74_000];
 
 class BattleSessions {
   constructor(simulation, createRoom, newMember) {
@@ -52,13 +55,20 @@ class BattleSessions {
     let room = this.simulation.membership.get(id);
     if (!room) {
       if (!canJoin) return deny('busy');
-      if (!['battle-join', 'battle-create', 'battle-quick'].includes(command.action)) return deny('missing');
+      if (!['battle-join', 'battle-create', 'battle-quick', 'battle-practice'].includes(command.action)) return deny('missing');
       room = this.open(command, id, now);
       if (!room) return deny('missing');
       if (room.battle.phase !== 'lobby') return deny('started');
       if (room.members.size >= room.battle.limit) return deny('full');
       room.members.set(id, { id, health: 3, last: now, battleToken: data.sessionToken });
       this.simulation.membership.set(id, room);
+      if (command.action === 'battle-practice') {
+        if (!this.start(room, now, true)) {
+          this.leave(room, id, now);
+          this.simulation.rooms.delete(room.code);
+          return deny('arena');
+        }
+      }
       return;
     }
     if (!room.battle) return deny('busy');
@@ -70,13 +80,14 @@ class BattleSessions {
       if (battle.ready.has(id)) battle.ready.delete(id);
       else battle.ready.add(id);
     }
+    if (command.action === 'battle-practice' && (id !== battle.host || !this.start(room, now, true))) return deny('practice-busy');
     if (command.action === 'battle-start' && id === battle.host && !this.start(room, now)) deny('not-ready');
   }
 
-  start(room, now) {
+  start(room, now, practice = false) {
     const { members, battle, code } = room;
     const seed = randomBytes(2).readUInt16LE();
-    const arena = startMatch(battle, members, now);
+    const arena = startMatch(battle, members, now, Math.random, undefined, practice);
     if (!arena) return false;
     const domain = this.createRoom({ code, publicRoom: false, region: arena.region, level: 'normal', seed,
       started: now, battle }, now);
@@ -91,9 +102,37 @@ class BattleSessions {
       const point = arena.spawns[index++];
       const localWeather = this.simulation.conditionsAt(point.x, point.y, now)?.weather;
       const player = this.newMember(id, point, now, localWeather?.temperature);
+      if (practice) {
+        Object.assign(player, { pistol: 1, ammo: 16, kits: 1, weapon: 'pistol' });
+        player.gear.pistol = { rounds: items.pistol.weapon.magazine, condition: 100 };
+      }
       members.set(id, { ...player, battleToken: member.battleToken });
     }
+    if (practice) this.practiceWave(room, now);
     return true;
+  }
+
+  practiceWave(room, now) {
+    const { battle } = room;
+    const wave = battle.wave || 0;
+    if (wave >= practiceWaves.length || now < battle.startedAt + practiceWaves[wave]) return;
+    const player = room.members.values().next().value;
+    if (!player?.health) return;
+    const goal = room.area.byBuilding.get(player.inside)?.door || coordinates(room.area, player);
+    const circle = battle.current;
+    const candidates = battle.arena.land.map(({ x, y }) => ({ x, y, gap: Math.hypot(goal.x - x, goal.y - y) }))
+      .filter(({ x, y, gap }) => gap >= 24 && gap <= 98 && Math.hypot(circle.x - x, circle.y - y) < circle.radius)
+      .sort((a, b) => a.gap - b.gap);
+    const approach = candidates.filter((point) => drySegment(room.area, point, goal));
+    let count = 0;
+    for (const { x, y, gap } of [...approach, ...candidates]) {
+      if (room.zombies.some((z) => z.health > 0 && Math.hypot(z.x - x, z.y - y) < 13)) continue;
+      room.zombies.push({ id: ++room.serial, x, y, angle: Math.atan2(goal.y - y, goal.x - x), home: { x, y },
+        inside: null, health: wave > 0 && count % 3 === 0 ? 2 : 1, attack: 0,
+        trail: { x: player.x, y: player.y, inside: player.inside, until: now + 4000 + gap * 500 } });
+      if (++count >= 4 + wave) break;
+    }
+    battle.wave = wave + 1;
   }
 
   leave(room, id, now) {
@@ -109,6 +148,7 @@ class BattleSessions {
 
   upkeep(room, now) {
     for (const [id, member] of room.members) if (now - member.last > reconnectMs) this.leave(room, id, now);
+    if (room.battle.practiceUntil && room.battle.phase === 'active') this.practiceWave(room, now);
     if (room.battle.phase === 'lobby' && room.battle.publicRoom &&
         room.members.size >= 2 && room.battle.ready.size === room.members.size &&
         now >= (room.battle.retryAt || 0)) {

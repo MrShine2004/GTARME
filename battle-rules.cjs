@@ -166,7 +166,7 @@ function arenaFor(count, random = Math.random) {
     if (!spawns) continue;
     for (let attempt = 0; attempt < 5; attempt++) {
       const phases = zonePhases(area, initial, land, random);
-      if (phases) return { region: location.id, label: location.label, area, spawns, initial: { ...initial }, phases };
+      if (phases) return { region: location.id, label: location.label, area, spawns, initial: { ...initial }, phases, land };
     }
   }
   return null;
@@ -178,14 +178,18 @@ function createState(format, host, now, publicRoom) {
     ready: new Set(), teams: new Map(), winner: null, current: null, next: null };
 }
 
-function startMatch(state, members, now, random = Math.random, chooseArena = arenaFor) {
-  if (state.phase !== 'lobby' || members.size < 2 || members.size > state.limit ||
-      [...members.keys()].some((id) => !state.ready.has(id))) return null;
-  const arena = chooseArena(members.size, random);
+function startMatch(state, members, now, random = Math.random, chooseArena = arenaFor, practice = false) {
+  if (state.phase !== 'lobby' || members.size > state.limit || (practice ? members.size !== 1 :
+    members.size < 2 || [...members.keys()].some((id) => !state.ready.has(id)))) return null;
+  const arena = chooseArena(Math.max(2, members.size), random);
   if (!arena) return null;
   const seats = Math.min(state.teamSize, Math.ceil(members.size / 2));
   state.teams = new Map([...members.keys()].map((id, index) => [id, Math.floor(index / seats) + 1]));
   state.phase = 'active';
+  if (practice) {
+    state.practiceUntil = now + 120_000;
+    state.publicRoom = false;
+  }
   state.arena = arena;
   state.startedAt = now;
   state.nextDamageAt = now + 1000;
@@ -239,7 +243,9 @@ function advance(state, members, now, { pointOf = asPoint, damage = reduceHealth
   }
   const livingTeams = new Set([...members].filter(([, member]) => member.health > 0)
     .map(([id]) => state.teams.get(id)));
-  if (livingTeams.size <= 1 || state.stage === 'final' && now >= state.endsAt) {
+  const complete = state.practiceUntil ? livingTeams.size === 0 || now >= state.practiceUntil :
+    livingTeams.size <= 1 || state.stage === 'final' && now >= state.endsAt;
+  if (complete) {
     const team = livingTeams.size === 1 ? livingTeams.values().next().value : null;
     state.phase = 'finished';
     state.finishedAt = now;
@@ -257,6 +263,7 @@ function view(state, members, selfId, now) {
     })),
     yourTeam: state.teams.get(selfId) || null, winner: state.winner,
     arena: state.arena?.label || null, current: state.current, next: state.next,
+    ...(state.practiceUntil ? { practice: true, practiceRemainingMs: Math.max(0, state.practiceUntil - now) } : {}),
     remainingMs: state.phase === 'active' ? Math.max(0, state.endsAt - now) : 0,
     stage: state.stage || null,
   };

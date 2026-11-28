@@ -3,6 +3,40 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const Survival = require('../survival.cjs');
+const { isWater } = require('../world-geography.cjs');
+
+test('a solo player gets a practice loadout and can actually hit the wave', () => {
+  const simulation = new Survival();
+  const now = 10_000;
+  const send = (action) => simulation.sync('solo', { sessionToken: 'solo', survivalMove: { angle: 0 },
+    survivalCommand: { id: action, action } }, now, true);
+  const match = send('battle-practice');
+  assert.equal(match.battle.practice, true);
+  assert.equal(match.battle.phase, 'active');
+  assert.deepEqual(match.self.inventory, { pistol: 1, ammo: 16, kits: 1 });
+  const room = simulation.membership.get('solo');
+  const player = room.members.get('solo');
+  assert.equal(room.zombies.length, 4);
+  for (const zombie of room.zombies) {
+    assert(!isWater(zombie.x, zombie.y) && room.area.dry(zombie.x, zombie.y));
+    const gap = Math.hypot(zombie.x - player.x, zombie.y - player.y);
+    assert(gap >= 24);
+    assert(zombie.trail.until - now >= gap * 500, 'the wave has time to approach its initial lead');
+  }
+  for (const [wave, offset] of [[2, 34_000], [3, 74_000]]) {
+    simulation.battleSessions.practiceWave(room, now + offset - 1);
+    assert.equal(room.battle.wave, wave - 1);
+    simulation.battleSessions.practiceWave(room, now + offset);
+    assert.equal(room.battle.wave, wave);
+  }
+  const zombie = room.zombies[0];
+  const rounds = player.gear.pistol.rounds;
+  room.area = { ...room.area, wall: () => null };
+  Object.assign(zombie, { x: player.x + 3, y: player.y });
+  send('fire');
+  assert.equal(player.gear.pistol.rounds, rounds - 1);
+  assert.equal(zombie.health, 0);
+});
 
 test('battle uses existing weapons, respects walls and removes eliminated players', () => {
   const simulation = new Survival();

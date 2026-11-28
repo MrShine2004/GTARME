@@ -497,9 +497,14 @@ getBattle('battleFormat').value = 'duo';
 getBattle('battleQuick').dispatch('click');
 getBattle('battleCode').value = '1234ABCD';
 getBattle('battleJoin').dispatch('click');
-assert.deepEqual(battleActions, [['battle-quick', null, 'duo'], ['battle-join', '1234abcd', 'duo']]);
+getBattle('battlePractice').dispatch('click');
+assert.deepEqual(battleActions, [['battle-quick', null, 'duo'], ['battle-join', '1234abcd', 'duo'], ['battle-practice', null, 'duo']]);
 const lobbyView = { phase: 'lobby', code: '1234abcd', host: 'first', publicRoom: false, format: 'duo', teamSize: 2, limit: 12,
   participants: ['first', 'second', 'third'].map((id) => ({ id, ready: true, team: null, alive: true })) };
+battle.receive({ ...lobbyView, participants: lobbyView.participants.slice(0, 1) });
+assert.match(battle.summary(), /1 из 12 мест · минимум 2 игрока/);
+assert.equal(getBattle('battleStart').disabled, true);
+assert.equal(getBattle('battlePractice').hidden, false);
 battle.receive(lobbyView);
 assert.equal(getBattle('battleRoster').children.length, 3, 'private lobby shows the ready participants');
 assert.equal(getBattle('battleStart').disabled, false, 'ready private lobby with more than one team can start');

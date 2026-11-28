@@ -1,11 +1,12 @@
 (() => {
   'use strict';
 
-  const labels = { solo: 'Одиночный', duo: 'Пары', squad: 'Отряды' };
+  const labels = { solo: 'Каждый сам за себя', duo: 'Пары', squad: 'Отряды' };
   const errors = { busy: 'Выйдите из другого режима, общего транспорта или гонки.',
     missing: 'Лобби с таким кодом не найдено.', full: 'В лобби уже нет свободных мест.',
     invalid: 'Проверьте код и формат матча.', started: 'Матч уже начался.',
-    'not-ready': 'Для старта нужны хотя бы два игрока. Все должны быть готовы.', arena: 'Пока нет подходящей арены.' };
+    'not-ready': 'Для старта нужны хотя бы два игрока. Все должны быть готовы.', arena: 'Пока нет подходящей арены.',
+    'practice-busy': 'Тренировка доступна без других участников.' };
 
   function ring(ctx, circle) {
     if (!circle || ![circle.x, circle.y, circle.radius].every(Number.isFinite) || circle.radius <= 0) return false;
@@ -47,6 +48,7 @@
     const roster = get('battleRoster');
     const ready = get('battleReady');
     const start = get('battleStart');
+    const practice = get('battlePractice');
     const leave = get('battleLeave');
     const status = get('battleStatus');
     let view = null, error = '', signature = '', outside = false, stage, eliminated = false;
@@ -61,14 +63,16 @@
     function summary() {
       if (!view) return '';
       if (view.phase === 'finished') {
+        if (view.practice) return view.winner ? 'Тренировка пройдена!' : 'Тренировка завершена · вы погибли';
         if (view.winner == null) return 'Матч завершён · ничья';
         if (view.winner.team === view.yourTeam) return 'Победа!';
         return view.teamSize > 1 ? `Матч завершён · победила команда ${view.winner.team}` :
           `Матч завершён · победитель ${playerName(view.winner.ids[0])}`;
       }
-      if (view.phase === 'lobby') return `${labels[view.format] || 'Лобби'} · ${view.participants.length}/${view.limit}`;
+      if (view.phase === 'lobby') return `${view.participants.length} из ${view.limit} мест · минимум 2 игрока`;
       const seconds = Math.max(0, Math.ceil(view.remainingMs / 1000));
       const phase = view.stage === 'final' ? 'Последняя зона' : view.stage === 'shrinking' ? `Зона сужается · ${seconds} с` : `До сужения · ${seconds} с`;
+      if (view.practice) return `${outside ? 'Вне зоны · ' : ''}Продержитесь ${Math.ceil(view.practiceRemainingMs / 1000)} с · ${phase}`;
       const alive = view.participants.filter(({ alive }) => alive).length;
       return `${eliminated ? 'Наблюдение · ' : ''}${outside ? 'Вне зоны · ' : ''}В живых: ${alive} · ${phase}`;
     }
@@ -78,8 +82,8 @@
       const inLobby = view?.phase === 'lobby';
       const players = inLobby && view.participants || [];
       const self = players.find(({ id }) => id === playerId());
-      const line = error || (inLobby ? `Код матча ${view.code} · ${summary()}` : summary()) ||
-        'Выберите формат или войдите по коду.';
+      const line = error || (inLobby ? `Код ${view.code} · ${labels[view.format]} · ${summary()}` : summary()) ||
+        'Матч с друзьями от 2 игроков или двухминутная тренировка против заражённых с пистолетом и аптечкой.';
       if (status.textContent !== line) status.textContent = line;
       get('battleEntry').hidden = Boolean(view);
       get('battleMembers').hidden = !inLobby;
@@ -90,6 +94,13 @@
       const leader = view?.host === playerId();
       start.hidden = !inLobby || !leader || view.publicRoom;
       start.disabled = inLobby && (players.some(({ ready }) => !ready) || players.length < 2);
+      practice.hidden = Boolean(view && (!inLobby || !leader || players.length !== 1));
+      const instructions = get('battleInstructions');
+      if (inLobby) {
+        const text = players.length < 2 ? 'Пригласите друга по коду. Вдвоём можно начать матч.' : view.publicRoom ?
+          'Матч начнётся автоматически, когда все нажмут «Готов».' : 'Все нажимают «Готов», затем ведущий нажимает «Начать матч».';
+        if (instructions.textContent !== text) instructions.textContent = text;
+      }
       const mark = JSON.stringify(players);
       if (mark === signature) return;
       signature = mark;
@@ -140,6 +151,7 @@
     });
     ready.addEventListener('click', () => send('battle-ready'));
     start.addEventListener('click', () => send('battle-start'));
+    practice.addEventListener('click', () => send('battle-practice'));
     leave.addEventListener('click', () => send('leave'));
     setOpen(false);
     return { receive, refresh, setOpen, summary, get open() { return !panel.hidden; }, get state() { return view; } };

@@ -1332,7 +1332,7 @@
     if (entering) {
       if (!state.battle) setSurvivalSpawn(null);
       gameRoot.classList.add('is-survival');
-      const modeLabel = state.battle ? 'Королевская битва' : 'Зомби-выживание';
+      const modeLabel = state.battle?.practice ? 'Тренировка' : state.battle ? 'Королевская битва' : 'Зомби-выживание';
       byId('gameModeLabel').textContent = modeLabel;
       document.title = `Марий Эл · ${modeLabel}`;
       survivalMenu.hidden = true;
@@ -3915,6 +3915,9 @@
         receiveSurvival(data.survival, pendingSurvival, data.survivalError, battlePacket);
         if (battlePacket || data.battleError) {
           battleUI.receive(battle, data.battleError, pendingSurvival?.action, data.survival?.mapFocus, battle?.spectator);
+          if (!data.survival && (battle || wasBattle)) {
+            byId('gameModeLabel').textContent = battle ? 'Королевская битва · лобби' : 'Свободная поездка';
+          }
           if (wasBattle !== Boolean(battle)) {
             byId('raceButton').hidden = Boolean(battle) || exploring;
             survivalButton.hidden = Boolean(battle) || exploring;
@@ -3931,7 +3934,8 @@
         if (data.survival || battle) {
           panel.classList.toggle('is-online', true);
           panel.classList.remove('is-offline');
-          const status = battle ? `Королевская битва · ${battle.arena || 'лобби'}` : `Группа выживания · ${data.survival.crew}`;
+          const status = battle ? `${battle.practice ? 'Тренировка' : 'Королевская битва'} · ${battle.arena || 'лобби'}` :
+            `Группа выживания · ${data.survival.crew}`;
           if (label.textContent !== status) label.textContent = status;
           return;
         }

@@ -76,6 +76,30 @@ test('any lobby format supports a two-player duel with players on opposing teams
   }
 });
 
+test('solo practice stays active until the time runs out or the player dies', () => {
+  for (const dead of [false, true]) {
+    const { players, state, arena } = setup();
+    players.delete('b');
+    players.delete('c');
+    state.publicRoom = true;
+    state.ready.add('a');
+    assert.equal(startMatch(state, players, 100, Math.random, () => arena), null);
+    assert.equal(startMatch(state, players, 100, Math.random, (count) => {
+      assert.equal(count, 2);
+      return arena;
+    }, true), arena);
+    assert.equal(state.publicRoom, false);
+    players.get('a').x = 25;
+    advance(state, players, 120_099);
+    assert.equal(state.phase, 'active');
+    assert.equal(view(state, players, 'a', 120_099).practiceRemainingMs, 1);
+    if (dead) players.get('a').health = 0;
+    advance(state, players, dead ? 120_099 : 120_100);
+    assert.equal(state.phase, 'finished');
+    assert.deepEqual(state.winner, dead ? null : { team: 1, ids: ['a'] });
+  }
+});
+
 test('zone wait, movement and damage use server times and the last surviving team wins', () => {
   const { players, state, arena } = setup('duo');
   for (const id of players.keys()) state.ready.add(id);

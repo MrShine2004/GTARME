@@ -128,4 +128,15 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   assert.notEqual(pairMatch.yourTeam, (await state(publicGuest)).battle.yourTeam);
   const left = await state(host, command('leave'));
   assert(!left.battle && !left.survival);
+
+  const practiceLobby = await state(host, command('battle-quick'));
+  assert.equal(practiceLobby.battle.participants.length, 1);
+  const practice = await state(host, command('battle-practice'));
+  assert.equal(practice.battle.phase, 'active');
+  assert.equal(practice.battle.practice, true);
+  assert.equal(practice.battle.publicRoom, false);
+  assert(practice.battle.practiceRemainingMs > 119000);
+  assert.equal((await state(guest, command('battle-join', { code: practice.battle.code }))).battleError, 'started');
+  const afterPractice = await state(host, command('leave'));
+  assert(!afterPractice.battle && !afterPractice.survival);
 });

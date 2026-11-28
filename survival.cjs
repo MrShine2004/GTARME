@@ -687,7 +687,7 @@ class Survival {
       length = meters;
       break;
     }
-    const { battle } = room;
+    const battle = room.battle?.practiceUntil ? null : room.battle;
     const result = nearestActor(member, cos, sin, length, battle ? room.members.values() : room.zombies, 0.62,
       (actor) => actor !== member && actor.inside === member.inside && actor.health > 0 &&
         (!battle || battle.teams.get(actor.id) !== battle.teams.get(member.id)));
@@ -891,12 +891,12 @@ class Survival {
           if (damage >= 0.25) member.needs.wounds = Math.min(2, member.needs.wounds + 1);
           if (!member.health) this.unseat(room, member, now);
         });
-      if (room.battle) continue;
+      if (room.battle && !room.battle.practiceUntil) continue;
       for (const vehicle of room.fleet.vehicles.values()) {
         if (vehicle.speed > 0.9) noises.push({ x: vehicle.x, y: vehicle.y, inside: null, range: Math.min(32, 8 + vehicle.speed * 2) });
       }
       const positions = living.map((member) => coordinates(area, member));
-      if (!(room.nextPopulation > now)) {
+      if (!room.battle && !(room.nextPopulation > now)) {
         room.nextPopulation = now + 200;
         streamResidents(room, positions);
         room.zombies = room.zombies.filter((z) => z.health > 0 && !(z.migration &&
