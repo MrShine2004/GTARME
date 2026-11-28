@@ -35,6 +35,19 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   const health = await request('/healthz');
   assert.equal(health.status, 200);
   assert.equal(await health.text(), 'ok');
+
+  // The process responds to health checks before the game world is ready.
+  const startup = AbortSignal.any([t.signal, AbortSignal.timeout(30000)]);
+  let initial;
+  while (true) {
+    initial = await fetch(new URL('/multiplayer', base), { signal: startup });
+    if (initial.status !== 503) break;
+    await initial.body?.cancel();
+    await delay(100, undefined, { signal: startup });
+  }
+  assert.equal(initial.status, 200);
+  assert.deepEqual((await initial.json()).players, []);
+
   const maps = await request('/map-config');
   assert.deepEqual(await maps.json(), { googleMapsKey: '' });
   assert.equal(maps.headers.get('cache-control'), 'no-store');
@@ -53,8 +66,6 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert(chunk.headers.get('content-type')?.startsWith('application/json'));
   assert(Array.isArray(await chunk.json()));
 
-  const initial = await request('/multiplayer');
-  assert.deepEqual((await initial.json()).players, []);
   const player = (x) => ({ id: randomUUID(), sessionToken: randomBytes(24).toString('hex'), x, y: 500, angle: 0, mode: 'car', model: 'vaz' });
   async function snapshot(state) {
     const response = await request('/multiplayer', {
