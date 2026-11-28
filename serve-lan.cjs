@@ -29,8 +29,12 @@ const TransportServices = require('./transport-services.cjs');
 const PoliceDispatch = require('./police-dispatch.cjs');
 const CivilianActors = require('./civilian-actors.cjs');
 const { nearestActor } = require('./actor-targeting.cjs');
+const { finishReload, weaponAction, pelletAngles } = require('./weapon-action.cjs');
+const weaponItems = require('./dist/survival-items.js');
 const { shotBlocked } = require('./building-geometry.cjs');
 const { district, isWater } = require('./world-geography.cjs');
+const { moveBody } = require('./dist/vehicle-contacts.js');
+const { WorldActorSites } = require('./dist/world-actors-data.js');
 const conditionsAt = require('./world-weather.cjs').create(district);
 console.log('[BOOT] Модули успешно загружены.');
 
@@ -70,10 +74,10 @@ if (!fs.existsSync(root)) {
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
 // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
-let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, civilians, worldShots, processedShots;
+let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, civilians, worldShots;
 let isReady = false;
-let npcShotCounter = 0;
-const tagRange = 28;
+let combatSerial = 0;
+let bodySerial = 0;
 
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -107,6 +111,7 @@ function prunePlayers(now) {
     else if (player.health === 0 && now >= player.respawnAt) {
       player.health = 3;
       player.respawnAt = 0;
+      player.combat = streetKit();
     }
   }
 }
@@ -116,50 +121,135 @@ function activePlayers(now, exploring = false) {
   const active = [];
   for (const [id, state] of players) {
     if (survival.membership.has(id) || Boolean(state.exploring) !== exploring) continue;
-    const { updated, respawnAt, sessionToken, exploring: mode, lastShotAt, ...player } = state;
-    active.push({ id, ...(exploring ? exploration.fleet : fleet).present(id, player) });
+    const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, ...player } = state;
+    active.push({ id, ...(exploring ? exploration.fleet : fleet).present(id, player),
+      held: !exploring && player.mode === 'foot' && player.health > 0 ? combat?.weapon : null });
   }
   return active;
 }
 
-function receiveTag(player, now) {
+function streetKit() {
+  return { weapon: 'pistol', ammo: 24, gear: { pistol: { rounds: weaponItems.pistol.weapon.magazine, condition: 100 },
+    bat: { rounds: 0, condition: 100 } }, lastShot: -Infinity, reload: null, recent: new Set(), ack: null };
+}
+
+function combatSnapshot(player) {
+  const { weapon, ammo, gear, reload, ack } = player.combat;
+  return { weapon: weapon || 'fists', ammo: weapon === 'pistol' ? ammo : null,
+    rounds: weapon === 'pistol' ? gear.pistol.rounds : null, reloading: Boolean(reload), ack };
+}
+
+function receiveCombatHit(player, damage, now) {
   if (player.health <= 0) return false;
-  player.health--;
+  player.health = Math.max(0, player.health - damage);
   if (player.health > 0) return false;
+  if (player.combat) player.combat.reload = null;
   player.respawnAt = now + 2800;
   return true;
 }
 
-function acceptShots(data, now) {
-  const shooter = players.get(data.id);
-  if (shooter.mode !== 'foot' || shooter.health <= 0 || !fleet.inWorld(shooter) ||
-      now - shooter.lastShotAt < 160 || !Array.isArray(data.shots)) return;
-  for (const shot of data.shots.slice(0, 8)) {
-    if (!shot || typeof shot.id !== 'string' || !shot.id.startsWith(`${data.id}-`) || !/^[a-f0-9-]{16,40}-\d+$/.test(shot.id) || processedShots.has(shot.id)) continue;
-    if (![shot.x, shot.y, shot.angle].every(Number.isFinite) || !fleet.inWorld(shot) ||
-        Math.hypot(shot.x - shooter.x, shot.y - shooter.y) > 3) continue;
-    processedShots.set(shot.id, now);
-    shooter.lastShotAt = now;
-    const cosine = Math.cos(shot.angle);
-    const sine = Math.sin(shot.angle);
-    const obstruction = shotBlocked(shot.x, shot.y, shot.angle, tagRange);
-    const playerHit = nearestActor(shot, cosine, sine, obstruction ?? tagRange, overworld().values(), 1.2,
-      (player) => player !== shooter && player.mode === 'foot' && player.health > 0);
-    const civilianHit = civilians.target(shot, cosine, sine, playerHit.reach);
-    const officerHit = police.target(shot, cosine, sine, civilianHit.reach);
-    if (officerHit.target) police.hit(officerHit.target, data.id, shot, now);
-    else if (civilianHit.target) civilians.hit(civilianHit.target, data.id, shot, now);
-    else if (playerHit.target && receiveTag(playerHit.target, now)) shooter.score++;
-    civilians.witness(data.id, shot, now, officerHit.target ? null : civilianHit.target);
-    worldShots.set(shot.id, { id: shot.id, x: shot.x, y: shot.y, angle: shot.angle,
-      length: officerHit.reach, color: shooter.color, created: now });
-    break;
+function vehicleBodyContact(vehicle, driver, model, from, to, now) {
+  const meters = district.metersPerUnit || 1;
+  const source = vehicle.driver || vehicle.owner;
+  if (!source) return;
+  let struck = false;
+  function check(actor, damage) {
+    if (!actor) return;
+    const contact = moveBody(from, to, model, actor, meters, (point) => {
+      const angle = Math.atan2(point.y - actor.y, point.x - actor.x);
+      return fleet.inWorld({ ...point, angle }) && fleet.exitClear(point) &&
+        shotBlocked(actor.x, actor.y, angle, Math.hypot(point.x - actor.x, point.y - actor.y)) === null;
+    });
+    if (!contact) return;
+    struck = true;
+    if (contact.moved) {
+      Object.assign(actor, contact.moved);
+      if (actor.sessionToken) actor.bodyCorrection = ++bodySerial;
+    }
+    Object.assign(to, contact.moved ? contact.pose : from);
+    to.speed *= contact.factor;
+    to.drift *= contact.factor;
+    if (actor.health <= 0 || contact.damage < 0.16 || actor.impactUntil > now) return;
+    actor.impactUntil = now + 640;
+    damage(Math.min(3, contact.damage));
   }
+  for (const [id, actor] of overworld()) {
+    if (id !== vehicle.driver && actor !== driver && actor.mode === 'foot') check(actor, (damage) => receiveCombatHit(actor, damage, now));
+  }
+  for (const actor of civilians.actors.values()) {
+    check(actor, (damage) => {
+      civilians.hit(actor, source, from, now, damage);
+      civilians.witness(source, from, now, actor, 24);
+    });
+  }
+  for (const actor of npc.displaced.values()) check(actor, (damage) => npc.hitDisplaced(actor, source, from, now, damage));
+  for (const { officer } of police.calls.values()) check(officer, (damage) => police.hit(officer, source, from, now, damage));
+  return struck;
+}
+
+function combatEffect({ x, y, angle }, now, details) {
+  const id = `effect-${++combatSerial}`;
+  worldShots.set(id, { id, x, y, angle, created: now, ...details });
+}
+
+function npcAttack(actor, offender, player, now, weapon) {
+  const spec = weaponItems[weapon].weapon;
+  receiveCombatHit(player, spec.damage, now);
+  combatEffect(actor, now, { length: Math.hypot(player.x - actor.x, player.y - actor.y),
+    weapon, sound: weapon, melee: !spec.ammo });
+}
+
+function acceptCombat(data, shooter, now) {
+  const combat = shooter.combat;
+  combat.health = shooter.health;
+  finishReload(combat, now);
+  const command = data.combatCommand;
+  if (!command || typeof command.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(command.id) || combat.recent.has(command.id)) return;
+  if (!['fire', 'reload', 'equip'].includes(command.action)) return;
+  combat.recent.add(command.id);
+  if (combat.recent.size > 64) combat.recent.delete(combat.recent.values().next().value);
+  const acknowledge = (message) => { combat.ack = { id: command.id, message }; };
+  if (shooter.mode !== 'foot' || shooter.health <= 0 || !fleet.inWorld(shooter)) {
+    acknowledge('Оружие доступно пешком.');
+    return;
+  }
+  if (command.action === 'equip') {
+    if (command.item !== 'fists' && !Object.hasOwn(combat.gear, command.item)) { acknowledge('Этого оружия нет.'); return; }
+    combat.weapon = command.item === 'fists' ? null : command.item;
+    combat.reload = null;
+    acknowledge('');
+    return;
+  }
+  const origin = { x: shooter.x, y: shooter.y, angle: shooter.angle };
+  const result = weaponAction(combat, command.action, now, (sound) => combatEffect(origin, now, { sound, length: 0 }));
+  const { item, weapon } = result;
+  acknowledge(result.message || '');
+  if (!weapon) return;
+  const targets = [...overworld().values()];
+  let direct;
+  const angles = pelletAngles(weapon, origin.angle, false, combatSerial);
+  for (const [index, angle] of angles.entries()) {
+    const cosine = Math.cos(angle), sine = Math.sin(angle);
+    const obstruction = shotBlocked(origin.x, origin.y, angle, weapon.range);
+    const playerHit = nearestActor(origin, cosine, sine, obstruction ?? weapon.range, targets, weapon.ammo ? 0.75 : 0.62,
+      (player) => player !== shooter && player.mode === 'foot' && player.health > 0);
+    const civilianHit = civilians.target(origin, cosine, sine, playerHit.reach);
+    const officerHit = police.target(origin, cosine, sine, civilianHit.reach);
+    const driverHit = npc.targetDisplaced(origin, cosine, sine, officerHit.reach);
+    if (driverHit.target) npc.hitDisplaced(driverHit.target, data.id, origin, now, weapon.damage);
+    else if (officerHit.target) police.hit(officerHit.target, data.id, origin, now, weapon.damage);
+    else if (civilianHit.target) {
+      civilians.hit(civilianHit.target, data.id, origin, now, weapon.damage);
+      direct = civilianHit.target;
+    } else if (playerHit.target && receiveCombatHit(playerHit.target, weapon.damage, now)) shooter.score++;
+    combatEffect({ ...origin, angle }, now, { length: driverHit.reach, weapon: item, melee: !weapon.ammo,
+      projectile: weapon.projectile, sound: index === 0 ? item : null });
+  }
+  civilians.witness(data.id, origin, now, direct, weapon.ammo ? weapon.noise : direct ? 8 : 0);
 }
 
 function multiplayerSnapshot(now = Date.now()) {
   for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
-  for (const [id, created] of processedShots) if (now - created > 30000) processedShots.delete(id);
   const activeShots = [...worldShots.values()].map(({ created, ...shot }) => shot);
   return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now };
 }
@@ -259,7 +349,7 @@ const server = http.createServer((request, response) => {
             mode, transport: mode === 'transport' ? transport : null, transportId: mode === 'transport' ? transportId : '', altitude: mode === 'transport' ? altitude : 0,
             health, score: previous?.score || 0,
             respawnAt: health === 0 ? previous.respawnAt : 0,
-            lastShotAt: previous?.lastShotAt ?? 0,
+            impactUntil: previous?.impactUntil || 0,
             updated: now,
           };
           const room = races.membership.get(data.id);
@@ -277,7 +367,7 @@ const server = http.createServer((request, response) => {
             players.set(data.id, player);
             if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
             const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
-            response.end(JSON.stringify({ ...snapshot, players: activePlayers(now, true), worldTime: now,
+            response.end(JSON.stringify({ ...snapshot, players: activePlayers(now, true), vehicleCorrection: player.vehicleCorrection, worldTime: now,
               weather: conditionsAt(player.x, player.y, now) }));
             return;
           }
@@ -297,14 +387,19 @@ const server = http.createServer((request, response) => {
               battle, battleError, worldTime: now }));
             return;
           }
+          if (mode === 'foot' && previous?.bodyCorrection && previous.bodyCorrection !== data.bodyAck) {
+            Object.assign(player, { x: previous.x, y: previous.y, bodyCorrection: previous.bodyCorrection });
+          }
           fleet.sync(data.id, player, data, previous?.exploring ? undefined : previous, now, locked);
           services.sync(data.id, data, now, locked);
           players.set(data.id, player);
           if (now >= fleet.nextRestock) fleet.tick(overworld(), now);
-          acceptShots(data, now);
+          player.combat = previous?.combat || streetKit();
+          acceptCombat(data, player, now);
           const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
+            combat: combatSnapshot(player), vehicleCorrection: player.vehicleCorrection,
             services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
@@ -388,6 +483,7 @@ function initGame() {
   
   console.log('[BOOT] Инициализация Npc...');
   npc = new NpcTransport(fleet);
+  npc.onAttack = npcAttack;
   fleet.npc = npc;
   
   console.log('[BOOT] Инициализация Services...');
@@ -397,17 +493,17 @@ function initGame() {
   console.log('[BOOT] Инициализация Police...');
   police = new PoliceDispatch(npc);
   npc.police = police;
-  civilians = new CivilianActors({ routes: npc.routes, clear: (x, y) => fleet.inWorld({ x, y, angle: 0 }) && fleet.exitClear({ x, y }),
+  const { x, y, angle } = district.spawn;
+  const serviceSites = WorldActorSites.filter(({ type }) => type === 'guide' || type === 'vendor');
+  serviceSites.push({ id: 'guide-start', type: 'guide', name: 'Игровой помощник',
+    x: x - Math.sin(angle) * 10 + Math.cos(angle) * 15, y: y + Math.cos(angle) * 10 + Math.sin(angle) * 15 });
+  civilians = new CivilianActors({ routes: npc.routes, sites: serviceSites,
+    clear: (x, y) => fleet.inWorld({ x, y, angle: 0 }) && fleet.exitClear({ x, y }),
     wall: shotBlocked, onReport: (witness, position, now, offender) => police.report(witness, position, now, offender),
-    onCounterTag(actor, offender, player, now) {
-      receiveTag(player, now);
-      const id = `npc-${++npcShotCounter}`;
-      worldShots.set(id, { id, x: actor.x, y: actor.y, angle: actor.angle,
-        length: Math.hypot(player.x - actor.x, player.y - actor.y), color: '#a9d5ef', created: now });
-    } });
+    onAttack: npcAttack });
+  fleet.bodyContact = vehicleBodyContact;
   
   worldShots = new Map();
-  processedShots = new Map();
 
   console.log('[BOOT] Запуск таймеров...');
   setInterval(() => {

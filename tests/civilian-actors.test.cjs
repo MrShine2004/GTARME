@@ -29,11 +29,11 @@ test('roadside routes walk the real world without crossing walls or water', () =
   assert.equal(service.actors.size, 0);
 });
 
-test('civilians flee, report once and share health while security counter-tags only with a clear view', () => {
+test('civilians flee, report once and share health while security returns fire only with a clear view', () => {
   let obstructed = false;
   const calls = [], counters = [];
   const service = new CivilianActors({ routes: { nearby: () => streets }, clear: () => true,
-    wall: () => obstructed ? 2 : null, onReport: (...report) => calls.push(report), onCounterTag: (...counter) => counters.push(counter) });
+    wall: () => obstructed ? 2 : null, onReport: (...report) => calls.push(report), onAttack: (...counter) => counters.push(counter) });
   const player = { x: 105, y: 110, mode: 'foot', health: 3 };
   const players = new Map([['offender', player]]);
   for (let now = 1000; now < 5000; now += 80) service.update(players, now);
@@ -63,7 +63,7 @@ test('civilians flee, report once and share health while security counter-tags o
   assert(service.hit(worker, 'offender', player, 6500));
   assert.equal(worker.phase, 'down');
   service.update(players, 7200);
-  assert.equal(counters.length, 1, 'counter-tag cooldown');
+  assert.equal(counters.length, 1, 'retaliation cooldown');
   service.update(players, 8200);
   assert.equal(calls.length, 1, 'one report per nearby incident');
   assert.equal(worker.health, 0);

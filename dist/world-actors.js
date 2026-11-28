@@ -12,10 +12,10 @@
     motorcycle: { name: 'Мотоцикл эндуро', icon: 'Эн', color: '#f28f71', speed: 25, reverse: 1.2, accel: 4.5, turn: 1.85,
       radius: 0.68, paving: [1, 0.95, 0.8, 0.9], controls: 'W газ · S тормоз/толкать назад · A/D руль' },
     van: { name: 'Грузовой фургон', icon: 'Ф', color: '#90bce7', speed: 30, reverse: 4.2, accel: 2.25, turn: 1.18,
-      axle: 1.47, radius: 1.04, braking: 6.3, paving: [1, 0.93, 0.51, 0.65],
+      axle: 1.47, radius: 1.04, braking: 6.3, gearCount: 5, paving: [1, 0.93, 0.51, 0.65],
       controls: 'W газ · S тормоз/задний ход · A/D руль · пробел тормоз' },
     tractor: { name: 'Колёсный трактор', icon: 'Тр', color: '#f0ab62', speed: 9.2, reverse: 3, accel: 1.55, turn: 1.35,
-      axle: 1.29, radius: 1.14, braking: 4.6, paving: [1, 0.9, 0.89, 1.08],
+      axle: 1.29, radius: 1.14, braking: 4.6, gearCount: 5, paving: [1, 0.9, 0.89, 1.08],
       controls: 'W газ · S тормоз/задний ход · A/D руль · пробел тормоз' },
     plane: { name: 'Самолёт', icon: 'С', color: '#a5d3fb', controls: 'W разгон и взлёт · S снижение/толкать назад на земле · A/D курс' },
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2',
@@ -218,7 +218,8 @@
     ctx.restore();
   }
 
-  function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, weather, canInteract = () => true, onClaim, drawSharedCar }) {
+  function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, weather, canInteract = () => true,
+    onClaim, drawSharedCar, driveAssist = () => 'balanced', manualGear = () => null }) {
     const spawn = district.spawn;
     const fallback = {
       id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
@@ -238,6 +239,7 @@
     const runways = sites.filter((site) => site.runway);
     const offlineSites = sites.filter((site) => site.type !== 'car');
     let fleet = null;
+    let livePeople = null;
     let openedNpc = null;
     let nearby = null;
     let guideDestination = null;
@@ -452,7 +454,7 @@
       return paved ? [1, wet ? 0.78 : 1] : [0.74, snow > 0.15 ? 0.55 : 0.82];
     }
 
-    function updateSkis(vehicle, dt, { up, down, turn, brake, shift }) {
+    function updateSkis(vehicle, dt, { up, down, turn, brake, shift, response }) {
       const [speedFactor, grip] = groundMultipliers(vehicle);
       const { speed, accel, turn: turnRate } = types.skis;
       const push = Number(up) - Number(down);
@@ -461,14 +463,14 @@
         : push < 0 ? -Math.max(0.9, 2 * speedFactor) : 0;
       const changingDirection = push * formerSpeed < 0;
       const rate = brake || changingDirection ? 3.6 * grip : push ? accel : 0.65 + (1 - grip) * 1.5;
-      vehicle.speed = approach(formerSpeed, target, rate * dt);
+      vehicle.speed = approach(formerSpeed, target, rate * (push || brake ? response : 1) * dt);
 
       // At low speed the skier can step around. At speed the skis carve and the glide trails the turn.
       const steering = clamp(1 - Math.abs(vehicle.speed) * 0.09, 0.45, 1);
-      vehicle.angle += turn * turnRate * steering * (0.55 + grip * 0.45) * dt;
+      vehicle.angle += turn * turnRate * steering * (0.55 + grip * 0.45) * response * dt;
       const angleError = Math.atan2(Math.sin(vehicle.angle - skiGlideAngle), Math.cos(vehicle.angle - skiGlideAngle));
       if (Math.abs(formerSpeed) < 0.25 || formerSpeed * vehicle.speed <= 0) skiGlideAngle = vehicle.angle;
-      else skiGlideAngle += angleError * (1 - Math.exp(-dt * (2.4 + 2.6 * grip)));
+      else skiGlideAngle += angleError * (1 - Math.exp(-dt * (2.4 + 2.6 * grip) * response));
 
       const moveX = Math.cos(skiGlideAngle) * vehicle.speed * dt;
       const moveY = Math.sin(skiGlideAngle) * vehicle.speed * dt;
@@ -520,8 +522,10 @@
       const brake = action('brake');
       const shift = action('nitro');
       const turn = Number(action('right')) - Number(action('left'));
+      const arcade = driveAssist() === 'arcade';
+      const response = arcade ? 1.65 : 1;
       if (vehicle.type === 'skis') {
-        updateSkis(vehicle, dt, { up, down, turn, brake, shift });
+        updateSkis(vehicle, dt, { up, down, turn, brake, shift, response });
         return;
       }
       const drive = types[vehicle.type];
@@ -529,9 +533,9 @@
       if (drive.water) {
         const hull = drive.water;
         const target = brake ? 0 : up ? drive.speed * (shift && hull.boost ? 1.12 : 1) : down ? -hull.reverse : 0;
-        vehicle.speed = approach(vehicle.speed, target, (brake ? hull.brake : up || down ? drive.accel : hull.coast) * dt);
+        vehicle.speed = approach(vehicle.speed, target, (brake ? hull.brake * response : up || down ? drive.accel * response : hull.coast) * dt);
         vehicle.angle += turn * drive.turn * clamp(Math.abs(vehicle.speed) / 3, hull.paddle ? 0.72 : 0.35, 1) *
-          (vehicle.speed < 0 ? -1 : 1) * dt;
+          (vehicle.speed < 0 ? -1 : 1) * response * dt;
         const cos = Math.cos(vehicle.angle), sin = Math.sin(vehicle.angle);
         const dx = cos * vehicle.speed * dt, dy = sin * vehicle.speed * dt;
         const ends = hull.length ? [-hull.length, 0, hull.length] : [0];
@@ -556,27 +560,37 @@
         return;
       }
       if (vehicle.type === 'plane') {
-        const target = brake ? 0 : down ? (vehicle.altitude === 0 && vehicle.speed <= 0 ? -1.6 : 0) :
-          up ? (shift ? 65 : 53) : vehicle.altitude > 0 ? 25 : 0;
-        vehicle.speed = approach(vehicle.speed, target, (up ? 7.5 : down || brake ? 11 : 3.3) * dt);
-        vehicle.angle += turn * (vehicle.altitude > 0 ? 0.72 : clamp(vehicle.speed / 3, -0.65, 1.4)) * dt;
+        const inAir = vehicle.altitude > 0;
+        const target = inAir ? (down || brake ? 19 : up ? (shift ? 65 : 53) : 27) :
+          (brake ? 0 : down ? (vehicle.speed > 0.2 ? 0 : -1.6) : up ? (shift ? 65 : 53) : 0);
+        const speedChange = inAir ? (up && !down && !brake ? 5.8 : 3.1) : up ? 7.5 : down || brake ? 8.6 : 2.6;
+        vehicle.speed = approach(vehicle.speed, target, speedChange * response * dt);
+        vehicle.angle += turn * (inAir ? 0.72 : clamp(vehicle.speed / 3, -0.65, 1.4)) * response * dt;
         if (up && !down && !brake && vehicle.speed >= 24) vehicle.altitude = Math.min(180, vehicle.altitude + (shift ? 17 : 12) * dt);
-        else if (vehicle.altitude > 0) vehicle.altitude = Math.max(0, vehicle.altitude - (down || brake || vehicle.speed < 18 ? 10 : 0.8) * dt);
+        else if (inAir) vehicle.altitude = Math.max(0, vehicle.altitude - (down || brake ? 5.8 : 0.75) * dt);
       } else if (vehicle.type === 'helicopter') {
         const target = !brake && vehicle.altitude > 0.35 ? up ? 30 : down ? -9 : 0 :
           !brake && down && vehicle.altitude === 0 ? -1.2 : 0;
-        vehicle.speed = approach(vehicle.speed, target, (brake ? 15 : 11) * dt);
-        vehicle.angle += turn * 1.6 * dt;
-        vehicle.altitude = clamp(vehicle.altitude + (Number(shift) * 12 - Number(brake) * 9) * dt, 0, 180);
+        vehicle.speed = approach(vehicle.speed, target, (brake ? 15 : 11) * response * dt);
+        vehicle.angle += turn * 1.6 * response * dt;
+        vehicle.altitude = clamp(vehicle.altitude + (Number(shift) * 12 - Number(brake) * 9) * response * dt, 0, 180);
       } else {
         const [speedFactor, grip] = groundMultipliers(vehicle);
         const boost = shift && !drive.paving ? 1.12 : 1;
-        const target = brake || (up && down) ? 0 : down ? -(drive.reverse || 0) * speedFactor : up ? drive.speed * speedFactor * boost : 0;
-        const stopping = brake || (down && (!drive.reverse || vehicle.speed > 0)) || (up && vehicle.speed < 0);
-        vehicle.speed = approach(vehicle.speed, target, (stopping ? (drive.braking || 7) * grip : up || down ? drive.accel : 1.5) * dt);
+        const gear = drive.gearCount && manualGear();
+        const box = Number.isInteger(gear) ? window.DrivePhysics.transmission({ gearCount: drive.gearCount, topSpeedKph: drive.speed * 3.6 }, gear, vehicle.speed) : null;
+        const direction = Math.sign(box?.gear || 0);
+        const target = brake || (up && down) ? 0 : box ? (down || !up ? 0 : direction * Math.min(box.limit, (direction < 0 ? drive.reverse : drive.speed) * speedFactor)) :
+          down ? -(drive.reverse || 0) * speedFactor : up ? drive.speed * speedFactor * boost : 0;
+        const stopping = brake || (box ? down : down && (!drive.reverse || vehicle.speed > 0) || up && vehicle.speed < 0);
+        const accelerating = up && (!box || direction && vehicle.speed * direction >= -0.2) || !box && down;
+        const rate = stopping ? (drive.braking || 7) * (arcade ? Math.max(0.7, grip) : grip) * response :
+          accelerating ? drive.accel * (box?.drive ?? 1) * response : 1.5;
+        vehicle.speed = approach(vehicle.speed, target, rate * dt);
         const steering = drive.paving ? clamp(Math.abs(vehicle.speed) / 1.4, 0, 1) / (1 + vehicle.speed ** 2 / 370) :
           clamp(Math.abs(vehicle.speed) / 1.4, 0, 1);
-        vehicle.angle += turn * drive.turn * grip * steering * Math.sign(vehicle.speed) * dt;
+        vehicle.angle += turn * drive.turn * (arcade ? Math.max(0.85, grip) : grip) * steering * Math.sign(vehicle.speed) * response * dt;
+        vehicle.gear = box?.gear ?? null;
       }
       const wind = vehicle.altitude > 1 ? weather?.() : null;
       const driftX = (wind?.windX || 0) * 0.28;
@@ -649,7 +663,13 @@
 
     function interactiveSites() {
       if (!fleet) return offlineSites;
-      return [...npcs, ...[...fleet.values()].filter((vehicle) => !vehicle.driver || vehicle.npcDriver)];
+      return [...(livePeople || npcs), ...[...fleet.values()].filter((vehicle) => !vehicle.driver || vehicle.npcDriver)];
+    }
+
+    function setPeople(people) {
+      livePeople = people.filter((person) => person.health > 0 && person.phase !== 'guard' && person.phase !== 'fleeing' && isNpc(person.siteType))
+        .map((person) => ({ ...person, type: person.siteType, shared: true, available: true, siteName: person.name }));
+      if (openedNpc && !livePeople.some(({ id }) => id === openedNpc.id)) clearUi();
     }
 
     function setFleet(vehicles) {
@@ -657,7 +677,8 @@
       const previous = fleet;
       fleet = new Map(vehicles.filter(({ type, owner, ownerOnline }) => types[type] && !isNpc(type) &&
         (!owner || ownerOnline === false)).map((v) => [v.id, {
-        ...v, shared: true, available: true, speed: v.speed || 0, name: v.service?.kind === 'shuttle' ? 'Игровой шаттл' : types[v.type].name,
+        ...v, shared: true, available: true, speed: v.speed || 0, altitude: v.altitude || 0,
+        name: v.service?.kind === 'shuttle' ? 'Игровой шаттл' : types[v.type].name,
         drawPose: previous?.get(v.id)?.drawPose || { x: v.x, y: v.y, angle: v.angle },
         siteName: v.siteName || mappedById.get(v.siteId)?.siteName, controls: types[v.type].controls,
       }]));
@@ -689,7 +710,7 @@
       ctx.restore();
     }
 
-    function draw(ctx, view, dt = 0) {
+    function draw(ctx, view, dt = 0, inSight = () => true) {
       for (const site of runways) drawRunway(ctx, site, view);
       for (const site of interactiveSites()) {
         if (active?.id === site.id || !within(site, view, 45)) continue;
@@ -705,7 +726,8 @@
           draw.angle += Math.atan2(Math.sin(delta), Math.cos(delta)) * blend;
           item = { ...site, ...draw };
         }
-        if (isNpc(site.type)) drawNpc(ctx, item);
+        if ((isNpc(site.type) || site.npcDriver) && !inSight(item)) continue;
+        if (isNpc(site.type)) { if (!site.shared) drawNpc(ctx, item); }
         else if (site.type === 'car') drawSharedCar?.(item);
         else drawTransport(ctx, item, Boolean(site.npcDriver));
         if (!site.traffic || site.npcDriver && nearby?.id === site.id) drawSiteLabel(ctx, item);
@@ -748,7 +770,7 @@
       get markedTransport() {
         return guideDestination ? { site: guideDestination, available: !fleet || Boolean(guideDestination.shared) } : null;
       },
-      draw, drawMap, setFleet, mountShared,
+      draw, drawMap, setFleet, setPeople, mountShared,
       drawRemote,
     };
   }

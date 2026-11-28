@@ -208,6 +208,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 
 .mini-map-wrap { aspect-ratio: 1.61; }
+.manual-gear-controls { display: flex; justify-content: flex-end; gap: .36rem; margin-top: .34rem; }
+.manual-gear-controls[hidden] { display: none; }
+.manual-gear-controls button { min-width: 2.2rem; min-height: 2rem; color: inherit; font-size: 1.05rem; cursor: pointer; }
 .navigation:has(.mini-map-wrap.is-wide) { width: min(345px, 59vw); }
 .mini-map-toggle {
   position: absolute;

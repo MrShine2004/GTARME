@@ -154,11 +154,17 @@
     ctx.restore();
   }
 
+  const springLeaves = ['#3c6149', '#66844c', '#a3bb67'];
+  const springBlossom = ['#3c6149', '#66844c', '#e0bdc3'];
+  const autumnLeaves = ['#4d3a29', '#845635', '#c89545'];
+
   function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1) {
     const style = Math.abs(Math.trunc(variant));
     const evergreen = style % 3 === 0;
     const bare = !evergreen && (season === 'winter' || snow > 0.38);
-    const colors = !evergreen && season === 'autumn' ? ['#4d3a29', '#845635', '#c89545'] : treeColors[style % treeColors.length];
+    const seasonal = !evergreen && (season === 'spring' ? (style % 5 === 0 ? springBlossom : springLeaves) :
+      season === 'autumn' ? autumnLeaves : null);
+    const colors = seasonal || treeColors[style % treeColors.length];
     const [dark, middle, light] = colors;
     const offset = style % 2 === 0 ? 1 : -1;
 

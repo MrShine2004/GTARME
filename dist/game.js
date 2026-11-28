@@ -24,6 +24,9 @@
   const weatherCover = byId('weatherCover');
   const weatherEffects = byId('weatherEffects');
   const graphicsQualityInput = byId('graphicsQuality');
+  const manualGearboxInput = byId('manualGearbox');
+  const gearControls = byId('gearControls');
+  let requestedGear = 0;
   const graphicsProfiles = {
     performance: { pixelLimit: 1, tileScale: 3, roofDetail: 0, treeDetail: 0, specks: 65, particles: 0.4 },
     balanced: { pixelLimit: 1.5, tileScale: 5, roofDetail: 1, treeDetail: 1, specks: 210, particles: 1 },
@@ -804,10 +807,8 @@
         }
       }
     }
-    const time = new Date(viewTime(lastFrame || performance.now()));
-    const month = time.getUTCMonth();
     const season = exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
-      month <= 2 || month === 11 ? 'winter' : month >= 8 && month <= 10 ? 'autumn' : 'green';
+      window.WeatherView.seasonAt(viewTime(lastFrame || performance.now()));
     const snow = activeWeather().snow || 0;
     for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail);
   }
@@ -841,13 +842,13 @@
       }
       let feature;
       if (layer === 'buildings') {
+        const style = [...id].reduce((hash, char) => Math.imul(hash, 31) + char.charCodeAt(0), 0) >>> 0;
+        feature = addBuilding(geometry, style % 8);
       } else if (layer === 'addresses') {
         const [x, y] = geometry.point;
         installedDetails.set(key, { feature: geometry, references: 1 });
         useTiles(x, y, x, y, (tile) => tile.addresses.push(geometry));
         continue;
-        const style = [...id].reduce((hash, char) => Math.imul(hash, 31) + char.charCodeAt(0), 0) >>> 0;
-        feature = addBuilding(geometry, style % 8);
       } else if (layer === 'props') {
         const { x, y } = geometry;
         feature = geometry;
@@ -867,13 +868,13 @@
       const key = `${region}:${id}`;
       const entry = installedDetails.get(key);
       if (!entry || --entry.references > 0) continue;
+      const { feature } = entry;
+      installedDetails.delete(key);
       if (layer === 'addresses') {
         const [x, y] = feature.point;
         useTiles(x, y, x, y, (tile) => { tile.addresses = tile.addresses.filter((item) => item !== feature); }, false);
         continue;
       }
-      const { feature } = entry;
-      installedDetails.delete(key);
       changes.push(layer === 'props' ? propBounds(feature) : feature.bounds);
       if (layer === 'buildings') {
         const { left, top, right, bottom } = feature.bounds;
@@ -960,6 +961,10 @@
   const explorationPresets = {
     clear: { ...plainWeather, label: 'Сухо · исследование' },
     rain: { ...plainWeather, label: 'Дождь · исследование', wet: 0.9, rainVisual: 0.68, cloudVisual: 0.75 },
+    storm: { ...plainWeather, label: 'Гроза · исследование', wet: 1, rainVisual: 0.96, cloudVisual: 0.94, lowCloudVisual: 0.87,
+      highCloudVisual: 0.69, stormVisual: 0.92, windSpeed: 9, windX: 8, windY: 4 },
+    clearing: { ...plainWeather, label: 'После грозы · исследование', wet: 0.72, cloudVisual: 0.45, lowCloudVisual: 0.16,
+      highCloudVisual: 0.61, stormClearing: 0.93, windSpeed: 2.6, windX: 2.6 },
     snow: { ...plainWeather, label: 'Снег · исследование', temperature: -5, snow: 0.92, snowVisual: 0.64, cloudVisual: 0.6 },
     ice: { ...plainWeather, label: 'Гололёд и замёрзшие пруды · исследование',
       temperature: -2, wet: 0.12, ice: 1, waterFreeze: 1, cloudVisual: 0.55 },
@@ -967,11 +972,12 @@
   function activeWeather() {
     return (exploring && explorationPresets[explorationWeather.value]) || weather.current;
   }
-  function viewTime(now) {
+  function viewTime(now, focus) {
     const actual = worldClock.now(now);
-    const hour = exploring ? { dawn: 5, day: 9, dusk: 14, night: 20 }[explorationTime.value] : undefined;
-    if (hour === undefined) return actual;
-    return new Date(actual).setUTCHours(hour, 0, 0, 0);
+    if (!exploring || explorationTime.value === 'live') return actual;
+    const actor = focus || activeActor();
+    const { lat, lon } = geoGrid.toGeo(actor.x, actor.y);
+    return window.WeatherView.previewTime(actual, explorationTime.value, lat, lon);
   }
   const weatherStatus = byId('weatherStatus');
   const weather = window.DriveWeather.create(geoGrid, (conditions) => {
@@ -987,9 +993,9 @@
   let playerHealth = 3;
   let playerScore = 0;
   let deathTimer = 0;
-  let shotCooldown = 0;
-  let shotCounter = 0;
-  const pendingShots = [];
+  let combatCommand = null;
+  let streetCombat = null;
+  let bodyAck = null;
   const visibleShots = [];
   const seenShots = new Set();
   const { models: carModels, catalog: carCatalog, normalizeId } = window.DriveCars;
@@ -1170,6 +1176,9 @@
   const paceName = byId('survivalPaceName');
   const touchPace = byId('touchSurvivalPace');
   const touchBrake = byId('touchBrake');
+  const touchDodge = byId('touchDodge');
+  const touchWeapon = byId('touchWeapon');
+  const touchSwap = byId('touchSwap');
   const paceNames = { walk: 'Шаг', slow: 'Тихий шаг', crouch: 'Крадётесь', sprint: 'Бег', run: 'Бег' };
   const touchPaces = ['walk', 'slow', 'crouch'];
   let walkingStance = 'walk';
@@ -1186,6 +1195,14 @@
   function updateSurvivalPace() {
     const onFoot = Boolean(survivalWorld && !survivalWorld.self.vehicle);
     paceLabel.hidden = touchPace.hidden = !onFoot;
+    touchDodge.hidden = !onFoot;
+    touchDodge.disabled = !survivalWorld?.self.dodgeReady;
+    const held = survivalWorld?.self.weapon || streetCombat?.weapon;
+    const spec = survivalItems[held]?.weapon;
+    const armedOnStreet = !exploring && !survivalWorld && playerMode === 'foot' && Boolean(streetCombat);
+    touchSwap.hidden = !armedOnStreet;
+    touchWeapon.hidden = survivalWorld ? !onFoot || !spec : !armedOnStreet || !spec?.ammo;
+    touchWeapon.textContent = spec?.ammo ? 'Зарядить' : 'Бросить';
     touchBrake.hidden = onFoot || playerMode === 'foot';
     if (!onFoot) return;
     const label = paceNames[survivalWorld.self.gait] || paceNames[survivalPace()];
@@ -1319,7 +1336,7 @@
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
       setMap(false);
-      pendingShots.length = 0;
+      combatCommand = streetCombat = null;
       visibleShots.length = 0;
       multiplayerPlayers.clear();
       networkTraffic = [];
@@ -1415,6 +1432,7 @@
 
   function clearStreetLife() {
     streetPedestrians.clear();
+    worldActors.setPeople([]);
     npcReactions = [];
     policeCalls = [];
     wanted = null;
@@ -1423,6 +1441,7 @@
 
   function receiveStreetLife(data) {
     const active = new Set();
+    worldActors.setPeople(data.pedestrians || []);
     for (const person of data.pedestrians || []) {
       const { id, role, x, y, angle } = person;
       if (typeof id !== 'string' || !Object.hasOwn(streetColors, role) ||
@@ -1452,6 +1471,8 @@
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y) && frozenWaterAt(x, y) < 2,
     onNotice: showActivityNotice, surfaceAt,
     weather: activeWeather,
+    driveAssist: () => exploring ? byId('explorationAssist').value : 'balanced',
+    manualGear: () => manualGearboxInput.checked ? requestedGear : null,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
       if (site.service?.kind === 'police') showActivityNotice('Служебный транспорт полиции.');
@@ -2054,23 +2075,17 @@
       requestSurvival('fire');
       return;
     }
-    if (playerMode !== 'foot' || playerHealth <= 0 || shotCooldown > 0 || !detailAround(pedestrian)) return;
-    const shot = {
-      id: `${multiplayerId || 'local'}-${++shotCounter}`,
-      x: pedestrian.x,
-      y: pedestrian.y,
-      angle,
-    };
-    const obstruction = shotBlockDistance(shot.x, shot.y, angle, 28);
-    shot.length = Math.min(28, obstruction ?? 28);
-    shotCooldown = 0.34;
+    if (playerMode !== 'foot' || playerHealth <= 0 || !detailAround(pedestrian)) return;
     pedestrian.angle = angle;
-    pendingShots.push(shot);
-    visibleShots.push({ ...shot, color: carColor, life: 0.16 });
-    if (!muted && !document.hidden) audio?.play('laser');
-    seenShots.add(shot.id);
-    if (pendingShots.length > 12) pendingShots.shift();
-    if (seenShots.size > 500) seenShots.clear();
+    const spec = survivalItems[streetCombat?.weapon]?.weapon;
+    if (streetCombat?.reloading || performance.now() < survivalFireAt) return;
+    if (requestCombat('fire')) survivalFireAt = performance.now() + (spec?.delay || 500);
+  }
+
+  function requestCombat(action, item) {
+    if (!streetCombat || exploring || survivalWorld || battleUI.state || playerMode !== 'foot' || playerHealth <= 0 || combatCommand) return false;
+    combatCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, item };
+    return true;
   }
 
   function shotBlockDistance(x, y, angle, range) {
@@ -2110,7 +2125,6 @@
   }
 
   function updatePedestrian(dt) {
-    shotCooldown = Math.max(0, shotCooldown - dt);
     nitroActive = false;
     if (playerHealth <= 0) {
       deathTimer -= dt;
@@ -2148,7 +2162,8 @@
     if (exploring && !explorationCollision.checked) return null;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    let deepest = traffic.contact({ x, y, angle }, model, metersPerUnit, networkTraffic || undefined);
+    let deepest = sharedFleetOnline ? window.VehicleContacts.trafficContact({ x, y, angle }, model, fleetById.values(),
+      sharedVehicleId || ownedVehicle?.id, 0, metersPerUnit) : traffic.contact({ x, y, angle }, model, metersPerUnit);
     for (const length of [-halfLength, 0, halfLength]) {
       for (const side of [-halfWidth, 0, halfWidth]) {
         const sampleX = x + cosine * length - sine * side;
@@ -2207,8 +2222,9 @@
     const brake = action('brake');
     const turn = axis('right', 'left', stick.x);
     const model = carModels[selectedCar];
+    const manualGear = manualGearboxInput.checked ? requestedGear : undefined;
     nitroActive = action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
-      && !(brake && car.speed * metersPerUnit < 2);
+      && (manualGear == null || manualGear > 0) && !(brake && car.speed * metersPerUnit < 2);
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
     const stepCount = Math.ceil(dt / 0.012);
     const stepTime = dt / stepCount;
@@ -2218,6 +2234,7 @@
         surfaceConditions: groundWeather.at,
         throttle: pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
         assist: exploring ? byId('explorationAssist').value : 'balanced',
+        manualGear,
       });
       const result = window.DrivePhysics.resolveMotion(car, next, model, stepTime, metersPerUnit, contactAt);
       Object.assign(car, result.pose);
@@ -2248,6 +2265,27 @@
         if (skidMarks.length > 160) skidMarks.splice(0, 2);
       }
     }
+  }
+
+  function manualGearCount() {
+    if (!manualGearboxInput.checked || crossing || passenger) return 0;
+    if (survivalWorld) {
+      if (!survivalWorld.self.vehicle || survivalWorld.self.seat > 0) return 0;
+      const vehicle = activeActor();
+      return vehicle.type === 'van' ? 5 : carModels[vehicle.model]?.gearCount || 0;
+    }
+    if (playerMode === 'car') return carModels[selectedCar].gearCount;
+    if (playerMode === 'transport') return window.WorldActors.types[worldActors.active?.type]?.gearCount || 0;
+    return 0;
+  }
+
+  function shiftManual(direction) {
+    const count = manualGearCount();
+    if (!count) return false;
+    const next = clamp(requestedGear + direction, -1, count);
+    const speed = Math.hypot(activeActor().speed || 0, activeActor().drift || 0) * metersPerUnit;
+    if (speed < 1.2 || next !== -1) requestedGear = next;
+    return true;
   }
 
   function resize() {
@@ -2283,9 +2321,10 @@
     return openings;
   }
 
-  function paintVisibility(focus, bounds) {
-    if (exploring || survivalWorld?.battle?.spectator) return;
-    if (focus.altitude > 3) return;
+  const allVisible = () => true;
+
+  function updateVisibility(focus) {
+    if (exploring || survivalWorld?.battle?.spectator || focus.altitude > 3) return false;
     const self = survivalWorld?.self;
     const range = self?.sight ?? 155;
     const beamRange = self?.beamSight ?? range;
@@ -2293,7 +2332,7 @@
     const angle = self?.vehicle ? focus.angle : self ? pedestrian.angle : 0;
     const cone = self ? Math.acos(self.optics ? 0.78 : -0.28) : Math.PI;
     const revision = `${geometryRevision}|${playerMode}|${self?.inside || ''}|${survivalWorld?.revealed?.join(',') || ''}|${survivalWorld?.closed?.join(',') || ''}|${survivalWorld?.openWindows?.join(',') || ''}`;
-    worldSight.paint(view, bounds, { x: focus.x, y: focus.y, angle, range, beamRange, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
+    worldSight.update({ x: focus.x, y: focus.y, angle, range, beamRange, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
       const { rectangle, walls } = window.WorldSight;
       const ownRoom = self?.inside && survivalWorld.buildings.find(({ id }) => id === self.inside);
       const ringsWithOpenings = ownRoom ? [ownRoom] : (survivalWorld?.buildings || [])
@@ -2343,6 +2382,7 @@
       }
       return edges;
     });
+    return true;
   }
 
   function cameraTargetZoom(center, altitude, mode) {
@@ -2418,21 +2458,23 @@
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     paintTrees(bounds, online || googleOnly && !googleZoomFallback || photo.length > 0);
+    const limitedSight = updateVisibility(focus);
+    const inSight = limitedSight ? worldSight.contains : allVisible;
     if (survivalWorld) {
       window.SurvivalView.exterior(view, survivalWorld, paintPedestrian, (vehicle) => {
         const pose = { ...vehicle, ...survivalPoses.get(vehicle.id) };
         if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' });
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
-      }, bounds, drawSurvivor);
-      paintVisibility(focus, bounds);
+      }, bounds, drawSurvivor, inSight);
+      if (limitedSight) worldSight.shade(view, bounds);
       window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
       return;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
-    worldActors.draw(view, { left, top, right: endX, bottom: endY }, dt);
+    worldActors.draw(view, { left, top, right: endX, bottom: endY }, dt, inSight);
     for (const npc of npcReactions) {
-      if (npc.x < left - 7 || npc.x > endX + 7 || npc.y < top - 7 || npc.y > endY + 7) continue;
+      if (npc.x < left - 7 || npc.x > endX + 7 || npc.y < top - 7 || npc.y > endY + 7 || !inSight(npc)) continue;
       paintPedestrian(npc, '#bd9c7f');
       view.font = '650 1.45px system-ui, sans-serif';
       view.textAlign = 'center';
@@ -2470,19 +2512,24 @@
         visibleShots.splice(index, 1);
         continue;
       }
+      if (!inSight(shot)) continue;
       view.beginPath();
-      view.moveTo(shot.x, shot.y);
-      const shotLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
-      view.lineTo(shot.x + Math.cos(shot.angle) * shotLength, shot.y + Math.sin(shot.angle) * shotLength);
-      view.lineWidth = 0.28;
-      view.strokeStyle = `rgba(255,211,118,${Math.min(1, shot.life * 8)})`;
+      if (shot.melee) view.arc(shot.x, shot.y, Math.max(0.2, shot.length), shot.angle - 0.44, shot.angle + 0.44);
+      else {
+        const start = Math.max(0, shot.length - (1 - shot.life / 0.16) * shot.length - 3.2);
+        const end = Math.min(shot.length, start + 3.2);
+        view.moveTo(shot.x + Math.cos(shot.angle) * start, shot.y + Math.sin(shot.angle) * start);
+        view.lineTo(shot.x + Math.cos(shot.angle) * end, shot.y + Math.sin(shot.angle) * end);
+      }
+      view.lineWidth = shot.melee ? 0.12 : 0.06;
+      view.strokeStyle = `rgba(249,225,189,${Math.min(0.86, shot.life * 7)})`;
       view.stroke();
     }
     for (const vehicle of traffic.vehicles) {
-      if (vehicle.x < left - 5 || vehicle.x > endX + 5 || vehicle.y < top - 5 || vehicle.y > endY + 5) continue;
+      if (vehicle.x < left - 5 || vehicle.x > endX + 5 || vehicle.y < top - 5 || vehicle.y > endY + 5 || !inSight(vehicle)) continue;
       paintVehicle(vehicle, { color: vehicle.color, model: vehicle.model });
     }
-    if (!exploring && !battleUI.state) paintStreetPedestrians(bounds, dt);
+    if (!exploring && !battleUI.state) paintStreetPedestrians(bounds, dt, inSight);
     for (const player of multiplayerPlayers.values()) {
       const blend = 1 - Math.exp(-dt * 24);
       player.drawX = Number.isFinite(player.drawX) ? player.drawX + (player.x - player.drawX) * blend : player.x;
@@ -2496,7 +2543,7 @@
         paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.personalColor || player.color, model: player.personalModel || player.model });
       }
       if (player.mode === 'passenger' || player.drawX < left - 18 || player.drawX > endX + 18 ||
-          player.drawY < top - 18 || player.drawY > endY + 18) continue;
+          player.drawY < top - 18 || player.drawY > endY + 18 || !inSight({ x: player.drawX, y: player.drawY })) continue;
       if (player.mode === 'transport') {
         worldActors.drawRemote(view, { ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle });
       } else if (player.mode === 'foot') {
@@ -2512,10 +2559,13 @@
       else if (playerMode !== 'car') paintVehicle(car, { color: carColor, model: selectedCar });
     }
     if (playerHealth > 0) {
-      if (playerMode === 'foot') paintPedestrian(pedestrian, carColor);
+      if (playerMode === 'foot') {
+        pedestrian.held = streetCombat?.weapon;
+        paintPedestrian(pedestrian, carColor);
+      }
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
     }
-    paintVisibility(focus, bounds);
+    if (limitedSight) worldSight.shade(view, bounds);
   }
 
   function paintVehicle(vehicle, options) {
@@ -2561,7 +2611,7 @@
     bandage: [['#ddd9c8', 0.36, -0.14, 0.27, 0.28]],
   };
 
-  function paintStreetPedestrians(bounds, dt) {
+  function paintStreetPedestrians(bounds, dt, inSight) {
     const blend = 1 - Math.exp(-dt * 18);
     for (const person of streetPedestrians.values()) {
       const { draw } = person;
@@ -2571,7 +2621,7 @@
       const turn = person.angle - draw.angle;
       draw.angle += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
       draw.step = (draw.step + Math.hypot(dx, dy) * 8) % tau;
-      if (draw.x < bounds.left - 2 || draw.x > bounds.right + 2 || draw.y < bounds.top - 2 || draw.y > bounds.bottom + 2) continue;
+      if (draw.x < bounds.left - 2 || draw.x > bounds.right + 2 || draw.y < bounds.top - 2 || draw.y > bounds.bottom + 2 || !inSight(draw)) continue;
       paintPedestrian({ ...person, ...draw, moving: person.speed > 0.08,
         gait: person.speed > 2.45 ? 'run' : 'walk' }, person.color);
     }
@@ -2779,6 +2829,14 @@
     };
   }
 
+  function toggleMiniMap() {
+    wideMiniMap = !wideMiniMap;
+    miniMapToggle.parentElement.classList.toggle('is-wide', wideMiniMap);
+    miniMapToggle.textContent = wideMiniMap ? 'Обзор −' : 'Обзор +';
+    miniMapToggle.setAttribute('aria-pressed', String(wideMiniMap));
+    lastMap = 0;
+  }
+
   function lineworkIn(box) {
     const chosen = new Set();
     useTiles(box.left, box.top, box.right, box.bottom, (tile) => {
@@ -2796,14 +2854,6 @@
     const styles = { fields: '#4c4f35', forests: '#304839', parks: '#36523d', water: '#285361' };
     const layers = districtView ? ['forests', 'water'] : ['fields', 'forests', 'parks', 'water'];
     for (const layer of layers) {
-  function toggleMiniMap() {
-    wideMiniMap = !wideMiniMap;
-    miniMapToggle.parentElement.classList.toggle('is-wide', wideMiniMap);
-    miniMapToggle.textContent = wideMiniMap ? 'Обзор −' : 'Обзор +';
-    miniMapToggle.setAttribute('aria-pressed', String(wideMiniMap));
-    lastMap = 0;
-  }
-
       ctx.fillStyle = styles[layer];
       const geometries = features ? features.filter((feature) => feature.layer === layer) : land[layer];
       for (const feature of geometries) {
@@ -2910,23 +2960,6 @@
     }
   }
 
-  function paintMap(target, full) {
-    if (googleOnly && !full) return;
-    const mapRatio = deviceRatio();
-    const { mapWidth, mapHeight } = sizeMap(target, mapRatio);
-    const ctx = target.getContext('2d');
-    const transform = mapTransform(mapWidth, mapHeight, full);
-    const { scale, left, top } = transform;
-    if (scale <= 0) return;
-    const box = mapExtents(transform, mapWidth, mapHeight);
-    const districtView = full && overviewView.zoom <= 4.1;
-    if (full && mapOpen) {
-      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio };
-      if (wantsYandex() && yandexReady) {
-        ensureYandexOverview();
-        mapSatellite.update(imageryCamera);
-      } else if (googleType()) googleOverview.update(googleType(), imageryCamera);
-    }
   function paintMiniLabels(ctx, box, transform, mapWidth, mapHeight) {
     const { left, top, scale } = transform;
     const occupied = [{ x: mapWidth / 2 - 10, y: mapHeight / 2 - 9, width: 20, height: 18 }];
@@ -2974,6 +3007,22 @@
     }
   }
 
+  function paintMap(target, full) {
+    const mapRatio = deviceRatio();
+    const { mapWidth, mapHeight } = sizeMap(target, mapRatio);
+    const ctx = target.getContext('2d');
+    const transform = mapTransform(mapWidth, mapHeight, full);
+    const { scale, left, top } = transform;
+    if (scale <= 0) return;
+    const box = mapExtents(transform, mapWidth, mapHeight);
+    const districtView = full && overviewView.zoom <= 4.1;
+    if (full && mapOpen) {
+      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio };
+      if (wantsYandex() && yandexReady) {
+        ensureYandexOverview();
+        mapSatellite.update(imageryCamera);
+      } else if (googleType()) googleOverview.update(googleType(), imageryCamera);
+    }
     const google = full && googleOverview.active;
     if (full && checkingTransport) updateTransportStatus();
     const online = google || (full && mapSatellite.active);
@@ -3013,6 +3062,7 @@
 
     ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
+    if (!full) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight);
     if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     if (full) for (const call of policeCalls) {
       const personal = wanted?.call === call.id;
@@ -3029,7 +3079,6 @@
       const points = transportServices.lines.flatMap((line) => line.stops);
       const order = transportServices.job?.order;
       if (order) points.push(order.drop);
-    if (!full) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight);
       for (const point of points) {
         const x = left + point.x * scale, y = top + point.y * scale;
         if (x < 0 || y < 0 || x > mapWidth || y > mapHeight) continue;
@@ -3356,13 +3405,26 @@
     if (teleportLocked()) return;
     checkingTransport = false;
     if (place) choosePlace(place.place);
-    selectedSpawn = valid ? travelPosition(clicked, [radius]) : null;
+    selectedSpawn = valid ? travelPosition(clicked, [radius]) || (dry(clicked.x, clicked.y) ? { ...clicked, angle: car.angle, ground: true } : null) : null;
     spawnButton.disabled = !selectedSpawn;
     if (selectedSpawn) {
       const label = closestStreet(selectedSpawn.x, selectedSpawn.y)?.name || closestPlace(selectedSpawn.x, selectedSpawn.y)?.name;
-      spawnStatus.textContent = label ? `Точка старта: ${label}` : 'Точка старта отмечена на дороге.';
-    } else spawnStatus.textContent = 'Здесь нет доступной дороги. Выберите точку ближе к дороге.';
+      spawnStatus.textContent = label ? `Точка старта: ${label}` : selectedSpawn.ground ? 'Точка старта на суше.' : 'Точка старта на дороге.';
+    } else spawnStatus.textContent = 'Выберите точку на суше или у дороги.';
     redrawOverview();
+  }
+
+  function clearMapStart(position) {
+    const { x, y, angle } = position;
+    const model = carModels[selectedCar];
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    return [-model.lengthM * 0.54, 0, model.lengthM * 0.54].every((length) =>
+      [-model.widthM * 0.53, 0, model.widthM * 0.53].every((side) => {
+        const sx = x + (cos * length - sin * side) / metersPerUnit;
+        const sy = y + (sin * length + cos * side) / metersPerUnit;
+        return sx >= 0 && sy >= 0 && sx <= width && sy <= height && (dry(sx, sy) || roadClearance(sx, sy) < 0) &&
+          !hitsBuilding(sx, sy) && !hitsProps(sx, sy);
+      }));
   }
 
   function depart(position) {
@@ -3374,9 +3436,9 @@
       return;
     }
     pendingDeparture = null;
-    if (hitsBuilding(position.x, position.y)) {
-      const safe = nearestRoadPosition(position);
-      if (!safe || distance(safe.x, safe.y, position.x, position.y) > 350) {
+    if (!clearMapStart(position)) {
+      const safe = travelPosition(position, [35, 100, 250]);
+      if (!safe || !clearMapStart(safe)) {
         travelStatus.textContent = 'Поблизости нет свободной точки старта.';
         return;
       }
@@ -3441,7 +3503,7 @@
     if (teleportLocked()) return;
     const place = pickedPlace();
     if (!place) return;
-    const position = travelPosition(place);
+    const position = travelPosition(place) || (dry(place.x, place.y) ? { ...place, angle: car.angle, ground: true } : null);
     if (!position) {
       travelStatus.textContent = 'Рядом с этим местом не нашлось дороги для старта.';
       return;
@@ -3760,7 +3822,7 @@
       if (busy) return;
       busy = true;
       const actor = activeActor();
-      const shotBatch = pendingShots.slice();
+      const sentCombat = combatCommand;
       const pendingSurvival = survivalCommand;
       const sentExploration = exploring;
       const moveInSurvival = !mapOpen && !settingsOpen && !gameMenu.open && survivalMenu.hidden && inventoryPanel.hidden && !battleUI.open;
@@ -3770,7 +3832,8 @@
         const sent = performance.now();
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           id: multiplayerId, sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
-          carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, shots: shotBatch,
+          carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
+          bodyAck, exploreCollisions: explorationCollision.checked,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
           serviceCommand,
           exploring: sentExploration,
@@ -3781,6 +3844,7 @@
             x: moveInSurvival ? axis('right', 'left', stick.x) : 0,
             y: moveInSurvival ? axis('down', 'up', stick.y) : 0,
             pace, run: pace === 'sprint', brake: action('brake'), angle: pedestrian.angle,
+            manualGear: manualGearCount() ? requestedGear : undefined,
           } } : {}),
           nitroActive: canDrive() && nitroActive,
           raceCommand: battleUI.state ? null : races.pendingCommand(),
@@ -3818,15 +3882,20 @@
           if (label.textContent !== status) label.textContent = status;
           return;
         }
-        const sentIds = new Set(shotBatch.map((shot) => shot.id));
-        for (let index = pendingShots.length - 1; index >= 0; index--) {
-          if (sentIds.has(pendingShots[index].id)) pendingShots.splice(index, 1);
+        streetCombat = exploring ? null : data.combat;
+        if (sentCombat && streetCombat?.ack?.id === sentCombat.id && combatCommand === sentCombat) {
+          combatCommand = null;
+          if (streetCombat.ack.message) showActivityNotice(streetCombat.ack.message);
         }
         const previousPlayers = new Map(multiplayerPlayers);
         multiplayerPlayers.clear();
         for (const player of data.players || []) {
           if (!Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.angle)) continue;
           if (player.id === multiplayerId) {
+            if (playerMode === 'foot' && player.bodyCorrection && player.bodyCorrection !== bodyAck) {
+              Object.assign(pedestrian, { x: player.x, y: player.y });
+              bodyAck = player.bodyCorrection;
+            }
             if (player.health === 0 && playerHealth > 0) deathTimer = 3.05;
             else if (player.health > 0) {
               if (playerHealth === 0 && playerMode === 'foot') {
@@ -3848,22 +3917,27 @@
           multiplayerPlayers.set(player.id, player);
         }
         for (const shot of data.shots || []) {
-          if (typeof shot.id !== 'string' || !Number.isFinite(shot.x) || !Number.isFinite(shot.y) || !Number.isFinite(shot.angle)) continue;
-          const serverLength = Number.isFinite(shot.length) ? clamp(shot.length, 0, 28) : 28;
-          if (seenShots.has(shot.id)) {
-            if (sentIds.has(shot.id)) {
-              const local = visibleShots.find((candidate) => candidate.id === shot.id);
-              if (local) local.length = Math.min(local.length, serverLength);
-            }
-            continue;
-          }
+          if (typeof shot.id !== 'string' || seenShots.has(shot.id) || !Number.isFinite(shot.x) || !Number.isFinite(shot.y) || !Number.isFinite(shot.angle)) continue;
+          if (seenShots.size > 500) seenShots.delete(seenShots.values().next().value);
           seenShots.add(shot.id);
-          const localBlock = shotBlockDistance(shot.x, shot.y, shot.angle, 28);
-          visibleShots.push({ ...shot, length: Math.min(serverLength, localBlock ?? 28), life: 0.16 });
           const gap = distance(actor.x, actor.y, shot.x, shot.y);
-          if (!muted && !document.hidden && gap < 35) audio?.play('laser', 0.65 * (1 - gap / 35) ** 2);
+          if (gap > 130) continue;
+          if (shot.weapon && shot.length > 0) {
+            const localBlock = shotBlockDistance(shot.x, shot.y, shot.angle, shot.length);
+            visibleShots.push({ ...shot, length: localBlock ?? shot.length, life: 0.16 });
+          }
+          const hearing = shot.melee ? 18 : 62;
+          if (shot.sound && !muted && !document.hidden && gap < hearing) audio?.play(shot.sound, 0.85 * (1 - gap / hearing) ** 2);
         }
         receiveFleet(data);
+        const correction = data.vehicleCorrection;
+        if (correction?.vehicleId && correction.vehicleId === (sharedVehicleId || ownedVehicle?.id)) {
+          const moving = playerMode === 'car' ? car : playerMode === 'transport' ? worldActors.active : null;
+          if (moving && Number.isFinite(correction.speed)) {
+            const { x, y, angle, speed, drift } = correction;
+            Object.assign(moving, { x, y, angle, speed, drift });
+          }
+        }
         if (!exploring) receiveStreetLife(data);
         if (exploreSpawn && data.exploreAck?.id === exploreSpawn.id) {
           exploreSpawn = null;
@@ -3985,9 +4059,13 @@
     const flying = mounted && (actor.type === 'plane' || actor.type === 'helicopter');
     const speed = Math.round(Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit * 3.6);
     const gear = car.speed < -0.45 ? 'R' : speed > 1 ? Math.min(gearCount, 1 + Math.floor(speed / topSpeedKph * gearCount * 1.3)) : 'N';
+    const manualCount = manualGearCount();
+    const actualGear = survivalWorld ? actor.gear ?? requestedGear : Math.min(requestedGear, manualCount);
+    const gearText = actualGear === -1 ? 'R' : actualGear === 0 ? 'N' : String(actualGear);
+    gearControls.hidden = !manualCount;
     speedValue.textContent = String(speed).padStart(2, '0');
     const utility = mounted && window.WorldActors.types[actor.type]?.axle;
-    gearValue.textContent = drivingSurvival ? (survivalWorld.self.seat > 0 ? '—' : actor.reverse ? 'R' : speed > 1 ? 'D' : 'N') :
+    gearValue.textContent = manualCount ? gearText : drivingSurvival ? (survivalWorld.self.seat > 0 ? '—' : actor.reverse ? 'R' : speed > 1 ? 'D' : 'N') :
       passenger ? '—' : flying ? `${Math.round(actor.altitude || 0)} м` :
       utility ? (actor.speed < -0.25 ? 'R' : actor.speed > 0.25 ? 'D' : 'N') : mounted ? '—' : gear;
     gearValue.setAttribute('aria-label', flying ? 'Высота' : 'Передача');
@@ -4018,10 +4096,13 @@
     touchNitro.textContent = boostLabel;
     touchNitro.setAttribute('aria-label', boostLabel === 'N₂O' ? 'Закись азота' : boostLabel);
     const shuttle = passenger?.target?.service;
+    const gun = streetCombat?.weapon;
+    const armed = ordinary && gun ? ` · ${survivalItems[gun]?.label || 'Кулаки'}${streetCombat.reloading ? ' · перезарядка' :
+      Number.isFinite(streetCombat.rounds) ? ` ${streetCombat.rounds}/${streetCombat.ammo}` : ''}` : '';
     const hint = passenger ? shuttle ? `Шаттл · ${shuttle.atStop ? shuttle.atStop + ' · E выйти' : 'следующая — ' + shuttle.next}` :
       `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
       ? `${actor.controls} · E — выйти`
-      : playerMode === 'foot' ? `Пешком · ♥ ${playerHealth}` : '';
+      : playerMode === 'foot' ? `Пешком · ♥ ${Math.ceil(playerHealth)}${armed}` : '';
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     const score = exploring ? '' : ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
@@ -4141,7 +4222,7 @@
     }
     paintScene(dt);
     updateSound(dt, activeActor());
-    const worldTime = viewTime(now);
+    const worldTime = viewTime(now, focus);
     const minute = Math.floor(worldTime / 60000);
     if (displayedMinute !== minute) {
       displayedMinute = minute;
@@ -4201,6 +4282,8 @@
       event.preventDefault();
       return;
     }
+    if (event.target?.tagName === 'INPUT' && inventoryPanel.contains(event.target) ||
+        event.target?.tagName === 'INPUT' && byId('inventoryContext').contains(event.target)) return;
     if (survivalWorld && !event.repeat && (event.code === 'KeyI' || event.code === 'Escape' && !inventoryPanel.hidden)) {
       setInventory(inventoryPanel.hidden);
       return;
@@ -4217,6 +4300,12 @@
     }
     if (survivalWorld && !event.repeat && event.code === 'KeyG' && !mapOpen && !settingsOpen) {
       requestSurvival('window');
+      return;
+    }
+    if (survivalWorld && !survivalWorld.self.vehicle && !event.repeat && !mapOpen && !settingsOpen && !gameMenu.open && inventoryPanel.hidden &&
+        ['Space', 'KeyZ'].includes(event.code)) {
+      event.preventDefault();
+      requestSurvival(event.code === 'Space' ? 'dodge' : 'throw');
       return;
     }
     if (survivalWorld && !event.repeat && ['KeyH', 'KeyB'].includes(event.code)) {
@@ -4248,6 +4337,19 @@
       return;
     }
     if (gameMenu.open) return;
+    if (!event.repeat && ['BracketLeft', 'BracketRight', 'PageDown', 'PageUp'].includes(event.code) &&
+        shiftManual(['BracketRight', 'PageUp'].includes(event.code) ? 1 : -1)) {
+      event.preventDefault();
+      return;
+    }
+    if (!survivalWorld && !exploring && playerMode === 'foot' && !event.repeat) {
+      const weapon = quick && ['pistol', 'bat', 'fists'][Number(quick[1]) - 1];
+      if (weapon || event.code === 'KeyR') {
+        event.preventDefault();
+        requestCombat(weapon ? 'equip' : 'reload', weapon || undefined);
+        return;
+      }
+    }
     if (event.code === 'KeyE' && !event.repeat) {
       event.preventDefault();
       toggleVehicleMode();
@@ -4258,6 +4360,7 @@
     if (event.code === 'KeyF' && !event.repeat) boardFerry();
     if (event.code === 'KeyG' && !event.repeat) setDrift(!driftToggle.checked);
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
+    if (event.code === 'KeyN' && !event.repeat) toggleMiniMap();
     if (event.code === 'Equal' || event.code === 'NumpadAdd') changeCamera(1);
     if (event.code === 'Minus' || event.code === 'NumpadSubtract') changeCamera(-1);
     if (!codeActions[event.code]) return;
@@ -4304,7 +4407,6 @@
   touchStick.addEventListener('pointermove', moveStick);
   for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     touchStick.addEventListener(eventName, (event) => { if (event.pointerId === stick.id) resetStick(); });
-    if (event.code === 'KeyN' && !event.repeat) toggleMiniMap();
   }
 
   touchPace.addEventListener('click', () => {
@@ -4340,6 +4442,17 @@
     fireWeapon();
   });
   mapButton.addEventListener('click', () => setMap(!mapOpen));
+  miniMapToggle.addEventListener('click', toggleMiniMap);
+  touchDodge.addEventListener('click', () => requestSurvival('dodge'));
+  touchWeapon.addEventListener('click', () => {
+    const weapon = survivalWorld?.self.weapon || streetCombat?.weapon;
+    if (survivalWorld) requestSurvival(survivalItems[weapon]?.weapon?.ammo ? 'reload' : 'throw');
+    else requestCombat('reload');
+  });
+  touchSwap.addEventListener('click', () => {
+    const next = { pistol: 'bat', bat: 'fists', fists: 'pistol' }[streetCombat?.weapon];
+    if (next) requestCombat('equip', next);
+  });
   closeMapButton.addEventListener('click', () => setMap(false));
   destinationSelect.addEventListener('change', () => {
     choosePlace(pickedPlace());
@@ -4386,13 +4499,6 @@
   overview.addEventListener('lostpointercapture', () => { mapDrag = null; });
   overview.addEventListener('keydown', (event) => {
     const box = overview.getBoundingClientRect();
-  miniMapToggle.addEventListener('click', toggleMiniMap);
-  touchDodge.addEventListener('click', () => requestSurvival('dodge'));
-  touchWeapon.addEventListener('click', () => {
-    const weapon = survivalWorld?.self.weapon || streetCombat?.weapon;
-    if (survivalWorld) requestSurvival(survivalItems[weapon]?.weapon?.ammo ? 'reload' : 'throw');
-    else requestCombat(survivalItems[weapon]?.weapon?.ammo ? 'reload' : 'equip', 'pistol');
-  });
     const { scale } = mapTransform(box.width, box.height, true);
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (event.code === 'Enter' || event.code === 'Space') {
@@ -4479,7 +4585,7 @@
     serviceCommand = null;
     transportServices = null;
     clearStreetLife();
-    pendingShots.length = 0;
+    combatCommand = streetCombat = null;
     visibleShots.length = 0;
     fleetById.clear();
     multiplayerPlayers.clear();
@@ -4586,6 +4692,13 @@
     slider.addEventListener('input', () => storePreference(key, slider.value));
   }
   graphicsQualityInput.value = Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : 'balanced';
+  manualGearboxInput.checked = readPreference('hm-drive-manual-gearbox') === 'on';
+  manualGearboxInput.addEventListener('change', () => {
+    requestedGear = 0;
+    storePreference('hm-drive-manual-gearbox', manualGearboxInput.checked ? 'on' : 'off');
+  });
+  byId('gearDownButton').addEventListener('click', () => shiftManual(-1));
+  byId('gearUpButton').addEventListener('click', () => shiftManual(1));
   graphicsQualityInput.addEventListener('change', () => {
     const quality = graphicsQualityInput.value;
     if (!Object.hasOwn(graphicsProfiles, quality)) return;

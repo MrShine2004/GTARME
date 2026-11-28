@@ -180,6 +180,9 @@
 }
 .inventory-context button { display: block; width: 100%; margin: .12rem 0; text-align: left; }
 .inventory-context button:disabled { opacity: .45; }
+.inventory-context form { display: grid; gap: .65rem; }
+.inventory-context form label { display: grid; gap: .4rem; }
+.inventory-context input { width: 100%; padding: .45rem; color: inherit; background: #1d2a2f; border: 1px solid #528080; border-radius: .35rem; }
 
 .is-survival #raceButton,
 .is-survival #resetButton,

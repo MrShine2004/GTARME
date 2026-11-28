@@ -37,6 +37,48 @@ test('Octavia turns under power on snowy asphalt and ice still lengthens braking
   assert(run(snow, 1, 1, 1).angle > run(snow, 1, 1, 1, 'realistic').angle);
 });
 
+function runVaz(weather, seconds, controls = {}, initial = {}) {
+  const { step } = window.DrivePhysics;
+  const model = window.DriveCars.models.vaz2107;
+  const pose = { x: 0, y: 0, angle: 0, speed: 0, drift: 0, yawRate: 0, steering: 0, accel: 0, ...initial };
+  for (let i = 0; i < seconds * 100; i++) {
+    Object.assign(pose, step(pose, model, 0.01, () => 'asphalt', weather,
+      { throttle: 1, turn: 0, metersPerUnit: 1, ...controls }));
+  }
+  return pose;
+}
+
+test('the VAZ-2107 starts normally on snow and still struggles on exposed ice', () => {
+  const packed = { temperature: -5, snow: 1, wet: 0 };
+  const frozen = { ...packed, wet: 0.15, ice: 1 };
+  assert(runVaz(packed, 7).speed * 3.6 > 30);
+  assert(runVaz(frozen, 7).speed * 3.6 < 17);
+  assert(runVaz(frozen, 26).speed * 3.6 > 30);
+});
+
+test('arcade snaps to the steering input without turning a stationary car', () => {
+  const weather = { snow: 1 };
+  const basic = runVaz(weather, 0.15, { turn: 1 }, { speed: 8 });
+  const arcade = runVaz(weather, 0.15, { turn: 1, assist: 'arcade' }, { speed: 8 });
+  assert(arcade.angle > basic.angle * 3);
+  assert(arcade.steering > basic.steering);
+  assert.equal(runVaz(weather, 0.15, { throttle: 0, turn: 1, assist: 'arcade' }).angle, 0);
+});
+
+test('manual gears separate reverse, neutral, propulsion and braking', () => {
+  const idle = runVaz({}, 2, { manualGear: 0 });
+  assert.equal(idle.speed, 0);
+  assert.equal(idle.gear, 0);
+  const reverse = runVaz({}, 2, { manualGear: -1 });
+  assert(reverse.speed < -1 && reverse.x < -1);
+  const first = runVaz({}, 17, { manualGear: 1 });
+  const second = runVaz({}, 17, { manualGear: 2 }, first);
+  assert(first.speed > 6 && first.speed * 3.6 < 39);
+  assert(second.speed > first.speed * 1.2);
+  const braked = runVaz({}, 2, { manualGear: 1, throttle: -1 }, { speed: 8 });
+  assert.equal(braked.speed, 0);
+});
+
 function move(car, dt, contactAt = wall) {
   const { speed, drift, angle } = car;
   const next = { ...car, x: car.x + (speed * Math.cos(angle) - drift * Math.sin(angle)) * dt,

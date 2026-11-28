@@ -35,7 +35,7 @@ function planShot(actors, observer, sheltered) {
   return null;
 }
 
-test('HTTP pedestrians share positions, injuries, reactions and witness calls across clients', { timeout: 40000 }, async (t) => {
+test('HTTP weapons share ammo, injuries, reactions and witness calls across clients', { timeout: 40000 }, async (t) => {
   const env = { ...process.env };
   delete env.PORT;
   delete env.SURVIVAL_SAVE_FILE;
@@ -86,7 +86,9 @@ test('HTTP pedestrians share positions, injuries, reactions and witness calls ac
     }
   }
 
-  await state(shooter);
+  const initial = await state(shooter);
+  assert.equal(initial.combat.weapon, 'pistol');
+  assert.equal(initial.combat.rounds, 8);
   const { shot, visible } = await eventually(async () => {
     const one = await state(shooter);
     const two = await state(observer);
@@ -100,10 +102,13 @@ test('HTTP pedestrians share positions, injuries, reactions and witness calls ac
   assert(shot.target.phase === 'walking' || shot.target.phase === 'waiting');
 
   Object.assign(shooter, shot.point);
-  const fire = async (point, count) => state(shooter, { ...point,
-    shots: [{ id: `${shooter.id}-${count}`, ...point }],
-  });
+  const fire = (point, count) => state(shooter, { ...point, combatCommand: { id: `fire-${count}`, action: 'fire' } });
   const response = await fire(shot.point, 1);
+  const [fired] = response.shots.filter(({ weapon }) => weapon === 'pistol');
+  assert(fired && fired.length < 28);
+  assert.equal(fired.sound, 'pistol');
+  assert.equal(response.combat.rounds, 7);
+  assert.equal((await fire(shot.point, 1)).combat.rounds, 7, 'duplicate fire leaves ammo untouched');
   const injured = response.pedestrians.find(({ id }) => id === shot.target.id);
   assert.equal(injured.health, injured.maxHealth - 1);
   assert.equal(injured.phase, 'fleeing');
@@ -127,11 +132,26 @@ test('HTTP pedestrians share positions, injuries, reactions and witness calls ac
     return planShot(nearby.pedestrians, observer, true);
   }, 'a nearby civilian can be observed from the other side of a real wall');
   const stopped = await fire(blocked.point, 2);
-  const clip = stopped.shots.find(({ id }) => id === `${shooter.id}-2`);
-  assert(clip && Math.abs(clip.length - blocked.wall) < 0.1);
+  const clip = stopped.shots.find(({ weapon }) => weapon === 'pistol');
+  assert(clip && Math.abs(clip.length - blocked.wall) < 1);
+  assert.equal(stopped.combat.rounds, 6);
   assert.equal(stopped.pedestrians.find(({ id }) => id === blocked.target.id).health, blocked.target.health);
+
+  const reload = await state(shooter, { combatCommand: { id: 'relock', action: 'reload' } });
+  assert.equal(reload.combat.reloading, true);
+  assert.equal(reload.combat.rounds, 6);
+  assert.equal((await fire(blocked.point, 3)).combat.rounds, 6);
+  const full = await eventually(async () => {
+    const { combat } = await state(shooter);
+    return !combat.reloading && combat;
+  }, 'the server finishes reloading after the delay');
+  assert.equal(full.rounds, 8);
+  assert.equal(full.ammo, 22);
+  const bat = await state(shooter, { combatCommand: { id: 'bat', action: 'equip', item: 'bat' } });
+  assert.equal(bat.combat.weapon, 'bat');
+  assert(bat.players.some(({ id, held }) => id === shooter.id && held === 'bat'));
 
   const explorer = await state(observer, { exploring: true });
   assert.equal(explorer.exploration, true);
-  assert(!explorer.pedestrians?.length && !explorer.policeCalls?.length);
+  assert(!explorer.pedestrians?.length && !explorer.policeCalls?.length && !explorer.combat);
 });

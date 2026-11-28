@@ -145,6 +145,6 @@ for (const feature of sorted(({ tags }) => tags.amenity === 'marketplace' || tag
 
 const provenance = `// OpenStreetMap contributors, ODbL 1.0 · ${snapshot}\n` +
   '// The features inform game spawn locations; the vehicles and people are fictional.\n';
-writeFileSync('dist/world-actors-data.js', `${provenance}window.WorldActorSites = [\n${sites.map((site, index) =>
+writeFileSync('dist/world-actors-data.js', `${provenance}(typeof module === 'object' && module.exports ? module.exports : window).WorldActorSites = [\n${sites.map((site, index) =>
   `  ${JSON.stringify(site)}, // https://www.openstreetmap.org/${sources[index].feature.replace('-', '/')}`,
 ).join('\n')}\n];\n`);

@@ -73,6 +73,25 @@ test('utility vehicles have terrain-specific handling and can back away from a w
   }
 });
 
+test('aircraft does not stop midair and lands onto a forward ground roll', () => {
+  const { actors, drive } = mount('plane', 'asphalt');
+  drive(6, 'up');
+  const start = actors.active.x;
+  assert(actors.active.altitude > 20);
+  drive(3, 'down');
+  assert(actors.active.altitude > 1);
+  assert(actors.active.speed >= 19);
+  assert(actors.active.x > start + 45);
+  for (let frame = 0; frame < 6 * 60 && actors.active.altitude; frame++) drive(1 / 60, 'down');
+  assert.equal(actors.active.altitude, 0);
+  assert(actors.active.speed > 17);
+  const landed = actors.active.x;
+  drive(1, 'brake');
+  assert(actors.active.x > landed);
+  drive(4, 'brake');
+  assert.equal(actors.active.speed, 0);
+});
+
 test('natural sites cover cities and villages and share unique, unobstructed positions', () => {
   const fleet = new Fleet();
   assert.equal(new Set(fleet.sites.map(({ id }) => id)).size, fleet.sites.length);

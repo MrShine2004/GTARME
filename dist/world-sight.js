@@ -162,27 +162,50 @@
   }
 
   function create() {
-    let last, polygon, surfaces;
-    function paint(ctx, box, sight, time, revision, getWalls) {
+    let last, polygon, surfaces, headings, feather;
+
+    function update(sight, time, revision, getWalls) {
       if (!last || revision !== last.revision ||
           Math.hypot(sight.x - last.x, sight.y - last.y) > 0.13 && time - last.time >= 24 ||
-          Math.cos(sight.angle - last.angle) < 0.999 && time - last.time >= 24 ||
+          Math.cos((sight.angle || 0) - (last.angle || 0)) < 0.999 && time - last.time >= 24 ||
           sight.range !== last.range || sight.beamRange !== last.beamRange || sight.cone !== last.cone) {
         last = { ...sight, time, revision };
         const hits = [];
         polygon = trace(sight, getWalls(), hits);
         surfaces = visibleSurfaces(hits);
+        headings = hits.map(([heading]) => heading);
+        feather = polygon.map(([x, y], index) => [x + Math.cos(headings[index]) * 1.2, y + Math.sin(headings[index]) * 1.2]);
       }
+    }
+
+    function contains(point) {
+      if (!last) return true;
+      const x = point.x - last.x, y = point.y - last.y;
+      if (x * x + y * y < 0.0004) return true;
+      const after = lowerAngle(headings, wrap(Math.atan2(y, x)));
+      const a = polygon[(after + polygon.length - 1) % polygon.length], b = polygon[after % polygon.length];
+      const ax = a[0] - last.x, ay = a[1] - last.y;
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const det = x * dy - y * dx;
+      return Math.abs(det) > 1e-9 && (ax * dy - ay * dx) / det >= 1;
+    }
+
+    function shade(ctx, box) {
+      if (!last) return;
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(box.left, box.top, box.right - box.left, box.bottom - box.top);
-      ctx.moveTo(...polygon[0]);
-      for (let index = 1; index < polygon.length; index++) ctx.lineTo(...polygon[index]);
-      ctx.closePath();
-      ctx.fillStyle = '#101a1ff7';
-      ctx.fill('evenodd');
+      function tint(outline, color) {
+        ctx.beginPath();
+        ctx.rect(box.left, box.top, box.right - box.left, box.bottom - box.top);
+        ctx.moveTo(...outline[0]);
+        for (let index = 1; index < outline.length; index++) ctx.lineTo(...outline[index]);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill('evenodd');
+      }
+      tint(polygon, '#192d3a29');
+      tint(feather, '#192d3a32');
       ctx.restore();
-      // Paint only the first surface struck by a ray. The original scene and actors stay masked behind it.
+      // Restore the visible face of the first solid surface along each ray.
       const radius = Math.max(last.range, last.beamRange || 0) + 0.2;
       for (const [surface, spans] of surfaces) {
         const wall = Array.isArray(surface);
@@ -205,7 +228,11 @@
       }
       for (const surface of surfaces.keys()) surface.label?.(ctx);
     }
-    return { paint };
+    function paint(ctx, box, sight, time, revision, getWalls) {
+      update(sight, time, revision, getWalls);
+      shade(ctx, box);
+    }
+    return { update, contains, shade, paint };
   }
 
   const api = { create, rectangle, walls, trace };

@@ -2,6 +2,8 @@
 
 const { randomUUID } = require('node:crypto');
 const { capacity, boardingRange, exitPositions } = require('./dist/vehicle-seats.js');
+const { dimensions, trafficContact } = require('./dist/vehicle-contacts.js');
+const { resolveMotion } = require('./dist/driving-physics.js');
 const defaults = require('./fleet-sites.json');
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
   ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js')];
@@ -92,10 +94,33 @@ class Fleet {
     this.byPassenger.set(id, { vehicle, seat });
   }
 
-  updatePose(vehicle, player, now) {
+  updatePose(vehicle, player, now, useContacts = true) {
     const elapsed = Math.max(0.025, (now - vehicle.drivenAt) / 1000);
-    const speed = vehicle.drivenAt ? distance(vehicle, player) / elapsed : 0;
-    Object.assign(vehicle, pose(player), { speed, drivenAt: now, altitude: airborne(vehicle.type) ? Math.min(180, player.altitude) : 0 });
+    const gap = distance(vehicle, player);
+    const angle = Math.atan2(player.y - vehicle.y, player.x - vehicle.x);
+    const altitude = airborne(vehicle.type) ? Math.min(180, player.altitude || 0) : 0;
+    const from = pose(vehicle);
+    const target = { ...pose(player), speed: vehicle.drivenAt ? gap / elapsed : 0, drift: 0 };
+    let result = target;
+    const model = dimensions(vehicle);
+    if (useContacts && vehicle.drivenAt && gap > 0.004 && gap < 75 && model) {
+      const moving = { ...target, speed: target.speed * Math.cos(angle - target.angle), drift: target.speed * Math.sin(angle - target.angle) };
+      const nearby = [];
+      for (const collection of [this.vehicles, this.personal]) for (const other of collection.values()) {
+        if (other !== vehicle && (!other.owner || other.materialized) && Math.abs(other.x - from.x) <= gap + 12 &&
+            Math.abs(other.y - from.y) <= gap + 12) nearby.push(other);
+      }
+      const meters = defaults.metersPerUnit || 1;
+      const contactAt = (point) => trafficContact(point, model, nearby, vehicle.id, altitude, meters);
+      if (nearby.length) result = resolveMotion({ ...from, speed: vehicle.speed, drift: 0 }, moving, model, elapsed, meters, contactAt).pose;
+      const struck = altitude < 1 && this.bodyContact?.(vehicle, player, model, from, result, now);
+      if (struck || distance(result, target) > 0.025) {
+        const car = vehicle.type === 'car';
+        const speed = car ? result.speed : Math.sign(result.speed) * Math.hypot(result.speed, result.drift);
+        player.vehicleCorrection = { vehicleId: vehicle.id, ...pose(result), speed, drift: car ? result.drift : 0 };
+      }
+    }
+    Object.assign(vehicle, pose(result), { speed: Math.hypot(result.speed || 0, result.drift || 0), drivenAt: now, altitude });
   }
 
   present(id, player) {
@@ -257,16 +282,19 @@ class Fleet {
         Object.assign(personal, { model: player.model, color: player.color });
       }
       if (player.mode === 'car' && player.health > 0 && this.inWorld(player)) {
-        this.updatePose(personal, player, now);
+        this.updatePose(personal, player, now, !data.exploring || data.exploreCollisions !== false);
         personal.driver = id;
+        personal.materialized = true;
       } else if (personal.driver === id && !data.vehicleCommand) this.release(id, now);
       if (personal.driver !== id && !Object.keys(personal.passengers).length) {
         const parked = { x: player.carX, y: player.carY, angle: player.carAngle };
-        if (this.inWorld(parked)) Object.assign(personal, parked);
+        if (Number.isFinite(data.carX) && Number.isFinite(data.carY) && this.inWorld(parked)) {
+          Object.assign(personal, parked, { materialized: true });
+        }
       }
     } else if (old && data.vehicleId === old.id && player.health > 0 && this.inWorld(player) &&
         (old.type === 'car' ? player.mode === 'car' : player.mode === 'transport')) {
-      this.updatePose(old, player, now);
+      this.updatePose(old, player, now, !data.exploring || data.exploreCollisions !== false);
     } else if (old && !data.vehicleCommand && now - old.drivenAt > 6000) this.release(id, now);
 
     const command = data.vehicleCommand;
@@ -303,7 +331,9 @@ class Fleet {
       for (const entry of collection.values()) {
         if (player && entry.owner !== id && entry.driver !== id && entry !== ride &&
           (entry.x - player.x) ** 2 + (entry.y - player.y) ** 2 >= rangeSquared) continue;
-        const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, cargoJob, ...vehicle } = entry;
+        const { drivenAt, parkedAt, orphaned, passengers, segment, forward, progress, style, npcResistance, cargoJob,
+          materialized, ...vehicle } = entry;
+        if (entry.owner) vehicle.collision = Boolean(materialized);
         const seats = [vehicle.driver];
         const availableSeats = capacity(vehicle);
         for (let seat = 1; seat < availableSeats; seat++) seats.push(passengers[seat] || null);

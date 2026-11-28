@@ -97,6 +97,49 @@ function combatTestRooms(room) {
   return fixtures;
 }
 
+test('server moves selected stack counts and clamps races and retries to available items', () => {
+  const service = new Survival();
+  const now = 10000;
+  const send = (who, id, action, fields = {}) => service.sync(who, { survivalCommand: { id, action, ...fields } }, now, true);
+  const { code } = send('first', 'create', 'create');
+  send('second', 'join', 'join', { code });
+  const room = service.membership.get('first');
+  const building = combatTestRooms(room).find((candidate) => candidate.stores.length);
+  const store = building.stores[0];
+  const key = `${building.id}:0`;
+  const first = room.members.get('first');
+  const second = room.members.get('second');
+  for (const member of [first, second]) {
+    Object.assign(member, { inside: building.id, x: store.x, y: store.y, container: key });
+  }
+  first.bandage = 6;
+  room.stock.set(key, { bandage: 0 });
+  const bandages = { item: 'bandage', container: key };
+  const saveFour = () => send('first', 'deposit-four', 'deposit', { ...bandages, count: 4 });
+  saveFour();
+  saveFour();
+  assert.equal(first.bandage, 2);
+  assert.equal(room.stock.get(key).bandage, 4);
+
+  send('second', 'take-three', 'loot', { ...bandages, count: 3 });
+  send('first', 'take-three', 'loot', { ...bandages, count: 3 });
+  assert.deepEqual([first.bandage, second.bandage], [3, 3]);
+  assert(room.searched.has(key));
+
+  send('second', 'fraction', 'deposit', { ...bandages, count: 1.5 });
+  assert.equal(second.bandage, 3);
+  const dropped = send('second', 'drop-two', 'drop', { item: 'bandage', count: 2 });
+  assert.equal(second.bandage, 1);
+  assert.equal(room.ground[0]?.count, 2);
+  const ground = dropped.ground[0].key;
+  send('first', 'pick-one', 'loot-ground', { ground, count: 1 });
+  send('first', 'pick-one', 'loot-ground', { ground, count: 1 });
+  assert.equal(first.bandage, 4);
+  assert.equal(room.ground[0].count, 1);
+  send('first', 'give-two', 'give', { item: 'bandage', count: 2 });
+  assert.deepEqual([first.bandage, second.bandage], [2, 3]);
+});
+
 test('different public spawn points share the free-roam map and remote buildings have real enterable interiors', () => {
   const service = new Survival();
   const join = (id, region) => service.sync(id, { survivalCommand: { id, action: 'join', region } }, 10000, true);

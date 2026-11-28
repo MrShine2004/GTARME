@@ -7,6 +7,8 @@ const { boardingRange, exitPositions } = require('./dist/vehicle-seats.js');
 const { isWater } = require('./world-geography.cjs');
 const { createRoadRoutes, distance } = require('./road-routes.cjs');
 const { advance, trip, reverse } = require('./route-motion.cjs');
+const { nearestActor } = require('./actor-targeting.cjs');
+const { shotBlocked } = require('./building-geometry.cjs');
 
 const specialty = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'tractor', 'van', 'jetski', 'motorboat', 'kayak']);
 const cruise = { bicycle: 4, mountainbike: 4.2, scooter: 6, motorcycle: 7, van: 8, tractor: 4.5, jetski: 6, motorboat: 6, kayak: 2.2 };
@@ -30,6 +32,7 @@ class NpcTransport {
 
   attach(vehicle) {
     vehicle.npcDriver = `npc-${randomUUID()}`;
+    vehicle.npcHealth = 3;
     vehicle.driver = vehicle.npcDriver;
     vehicle.locked = true;
   }
@@ -152,8 +155,11 @@ class NpcTransport {
         (vehicle.type === 'car' && vehicle.model !== 'vaz2107');
       if (this.displaced.size >= 48) this.displaced.delete(this.displaced.keys().next().value);
       this.displaced.set(driver, { id: driver, ...exit, angle, vehicleId: vehicle.id, phase: 'protest',
-        location: { x: vehicle.x, y: vehicle.y }, reports, started: now, offender: job.id });
+        location: { x: vehicle.x, y: vehicle.y }, health: vehicle.npcHealth || 3, maxHealth: 3,
+        role: 'civilian', speed: 0, look: driver.charCodeAt(4) % 12, color: '#806d63',
+        defensive: vehicle.type === 'tractor' || vehicle.type === 'van', reports, started: now, offender: job.id });
       delete vehicle.npcDriver;
+      delete vehicle.npcHealth;
       delete vehicle.npcResistance;
       this.outings.delete(vehicle.id);
       delete vehicle.activity;
@@ -166,25 +172,48 @@ class NpcTransport {
     }
   }
 
-  react(now, dt) {
+  react(now, dt, players) {
     for (const [id, npc] of this.displaced) {
       const age = now - npc.started;
       if (age > 21000) {
         this.displaced.delete(id);
         continue;
       }
+      if (npc.health === 0) continue;
+      const attacker = players?.get(npc.offender);
+      if (npc.defensive && age < 3300 && age > 750 && attacker?.mode === 'foot' && attacker.health > 0 &&
+          distance(npc, attacker) <= 2 && !(npc.nextAttack > now)) {
+        const angle = Math.atan2(attacker.y - npc.y, attacker.x - npc.x);
+        if (shotBlocked(npc.x, npc.y, angle, distance(npc, attacker)) === null) {
+          npc.angle = angle;
+          npc.held = 'bat';
+          npc.nextAttack = now + 1450;
+          this.onAttack?.(npc, npc.offender, attacker, now, 'bat');
+        }
+      } else npc.held = null;
       const phase = age < 800 ? 'protest' : npc.reports && age > 4400 ? 'reported' : 'flee';
       if (phase === 'reported' && npc.phase !== 'reported') this.police?.report(id, npc.location, now, npc.offender);
       npc.phase = phase;
+      npc.speed = 0;
       if (npc.phase !== 'flee') continue;
       for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
         const angle = npc.angle + offset;
         const next = { x: npc.x + Math.cos(angle) * 2.4 * dt, y: npc.y + Math.sin(angle) * 2.4 * dt, angle };
         if (!this.fleet.inWorld(next) || !this.fleet.exitClear(next)) continue;
-        Object.assign(npc, next);
+        Object.assign(npc, next, { speed: 2.4 });
         break;
       }
     }
+  }
+
+  targetDisplaced(shot, dx, dy, reach) {
+    return nearestActor(shot, dx, dy, reach, this.displaced.values(), 0.63, (actor) => actor.health > 0);
+  }
+
+  hitDisplaced(actor, offender, shot, now, damage) {
+    actor.health = Math.max(0, actor.health - damage);
+    if (actor.health <= 0) Object.assign(actor, { phase: 'down', speed: 0, held: null });
+    else this.police?.report(actor.id, shot, now, offender);
   }
 
   update(players, now) {
@@ -207,7 +236,7 @@ class NpcTransport {
     }
     this.services?.update(viewers, traffic, now, dt);
     this.resolve(now, players);
-    this.react(now, dt);
+    this.react(now, dt, players);
     this.police?.update(now, dt, traffic);
     if (now < this.nextSpecialty) return;
     this.nextSpecialty = now + 1000;
@@ -215,6 +244,7 @@ class NpcTransport {
     for (const vehicle of attendants) {
       if (!this.attempts.has(vehicle.id) && !viewers.some((player) => distance(player, vehicle) < 480)) {
         vehicle.npcDriver = null;
+        delete vehicle.npcHealth;
         delete vehicle.npcResistance;
         this.outings.delete(vehicle.id);
         delete vehicle.activity;
@@ -236,7 +266,7 @@ class NpcTransport {
 
   snapshot(player) {
     return [...this.displaced.values()].filter((npc) => distance(npc, player) <= 180)
-      .map(({ started, reports, offender, location, ...npc }) => npc);
+      .map(({ started, reports, offender, location, defensive, nextAttack, ...npc }) => npc);
   }
 }
 

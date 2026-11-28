@@ -89,3 +89,26 @@ test('a nearby vehicle snapshot keeps the driver and passenger attached to their
     assert.deepEqual(ride?.seats.slice(0, 2), ['owner', 'guest']);
   }
 });
+
+test('a driven shared car stops before another occupied car even if a packet crosses it', () => {
+  const sites = [100, 112].map((x, index) => ({ id: `shared-${index}`, x, y: 100, angle: 0, type: 'car' }));
+  const fleet = new Fleet({ sites });
+  const [moving, blocking] = sites.map((site) => fleet.spawn(site, 0));
+  [moving, blocking].forEach((vehicle, index) => {
+    const foot = { x: vehicle.x, y: vehicle.y + 1.2, angle: 0, mode: 'foot', health: 3,
+      model: 'vaz2107', carX: vehicle.x, carY: 115, carAngle: 0 };
+    const id = `driver-${index}`;
+    fleet.sync(id, { ...foot }, { vehicleCommand: { id: `claim-${index}`, action: 'claim', vehicleId: vehicle.id } }, foot, 100, false);
+    assert.equal(fleet.snapshot(id).vehicleAck.status, 'claimed');
+  });
+
+  const packet = { x: 122, y: 100, angle: 0, mode: 'car', health: 3 };
+  fleet.sync('driver-0', packet, { vehicleId: moving.id }, packet, 950, false);
+  assert(moving.x > 100 && moving.x < 109, `the front car was passed: ${moving.x}`);
+  assert.equal(packet.vehicleCorrection?.vehicleId, moving.id);
+  assert.equal(packet.vehicleCorrection.x, moving.x);
+  assert(blocking.x === 112 && blocking.driver === 'driver-1');
+  const observer = fleet.snapshot('driver-1', blocking).vehicles.find(({ id }) => id === moving.id);
+  assert.equal(observer.x, moving.x);
+  assert.equal(observer.driver, 'driver-0');
+});

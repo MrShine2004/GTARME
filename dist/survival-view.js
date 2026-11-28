@@ -1,5 +1,7 @@
 (() => {
   'use strict';
+  const flights = new Map();
+  const alwaysVisible = () => true;
 
   function marker(ctx, point, label, color) {
     ctx.fillStyle = color;
@@ -14,7 +16,7 @@
     ctx.fillText(label, point.x, point.y - 1.2);
   }
 
-  function actors(ctx, world, paintPedestrian, renderActor) {
+  function actors(ctx, world, paintPedestrian, renderActor, inSight) {
     const project = (actor, localAngle) => {
       if (!actor.inside) return actor;
       const room = world.buildings.find((building) => building.id === actor.inside);
@@ -24,18 +26,40 @@
     for (const actor of world.team) {
       if (actor.vehicle) continue;
       const pose = project(renderActor(actor));
+      if (actor.id !== world.self.id && !inSight(pose)) continue;
       const ally = !world.battle || world.battle.participants.some(({ id, team }) => id === actor.id && team === world.battle.yourTeam);
       const color = actor.id === world.self.id ? '#52add1' : ally ? '#b4cf78' : '#df9a73';
       if (actor.health > 0) paintPedestrian(pose, color);
       else if (!world.battle) marker(ctx, pose, world.phase === 'lost' ? 'Погиб' : 'Нужна аптечка', '#ffd092');
     }
     for (const actor of world.zombies) {
-      paintPedestrian({ ...project(renderActor(actor), true), zombie: true }, '#8d5439');
+      const pose = project(renderActor(actor), true);
+      if (!inSight(pose)) continue;
+      paintPedestrian({ ...pose, zombie: true }, '#8d5439');
+      if (actor.windup) {
+        ctx.save();
+        ctx.strokeStyle = '#efaf74';
+        ctx.lineWidth = 0.12;
+        ctx.beginPath();
+        ctx.arc(pose.x, pose.y, 0.66, pose.angle - 0.72, pose.angle + 0.72);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
+    const now = performance.now();
+    for (const [key, start] of flights) if (now - start >= 350) flights.delete(key);
     for (const shot of world.shots) {
       if (shot.inside !== world.self.inside) continue;
       const point = project(shot, true);
+      if (!inSight(point)) continue;
       const length = shot.length * (shot.inside ? world.buildings.find(({ id }) => id === shot.inside).scale : 1);
+      if (shot.projectile === 'thrown') {
+        const key = `${shot.id}:${shot.started}`;
+        if (!flights.has(key)) flights.set(key, now - Math.max(0, (world.simulationTime || shot.started) - shot.started));
+        const progress = (now - flights.get(key)) / 160;
+        if (progress < 1) paintThrown(ctx, point, length, shot.item, progress);
+        continue;
+      }
       if (shot.projectile === 'bolt') {
         paintBolt(ctx, point, length);
         continue;
@@ -50,6 +74,20 @@
       }
       ctx.stroke();
     }
+  }
+
+  function paintThrown(ctx, point, length, item, progress) {
+    const dx = Math.cos(point.angle), dy = Math.sin(point.angle);
+    const x = point.x + dx * length * progress, y = point.y + dy * length * progress;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(point.angle + progress * Math.PI * 3.8);
+    const long = item === 'bat' || item === 'spear';
+    ctx.fillStyle = '#804d36';
+    ctx.fillRect(long ? -0.48 : -0.30, -0.07, long ? 0.76 : 0.44, 0.14);
+    ctx.fillStyle = item === 'bat' ? '#bf8a55' : '#c7d2d0';
+    ctx.fillRect(0.10, -0.085, item === 'spear' ? 0.33 : 0.26, item === 'hatchet' ? 0.27 : 0.18);
+    ctx.restore();
   }
 
   function paintBolt(ctx, point, length) {
@@ -74,7 +112,7 @@
     ctx.restore();
   }
 
-  function exterior(ctx, world, paintPedestrian, paintVehicle, bounds, renderActor) {
+  function exterior(ctx, world, paintPedestrian, paintVehicle, bounds, renderActor, inSight = alwaysVisible) {
     ctx.strokeStyle = '#ad8c5cc0';
     ctx.lineWidth = 0.32;
     const { left, right, top, bottom } = world.bounds;
@@ -94,10 +132,10 @@
     for (const item of world.ground) {
       const building = world.buildings.find(({ id }) => id === item.inside);
       const point = building ? window.RoomGeometry.toWorld(building, item.x, item.y) : item;
-      marker(ctx, point, `${window.SurvivalItems[item.item].label} ×${item.count}`, '#f3cc88');
+      if (inSight(point)) marker(ctx, point, `${window.SurvivalItems[item.item].label} ×${item.count}`, '#f3cc88');
     }
-    for (const vehicle of world.vehicles) paintVehicle(vehicle);
-    actors(ctx, world, paintPedestrian, renderActor);
+    for (const vehicle of world.vehicles) if (vehicle.id === world.self.vehicle || inSight(vehicle)) paintVehicle(vehicle);
+    actors(ctx, world, paintPedestrian, renderActor, inSight);
   }
 
   function useRoomTransform(ctx, building) {

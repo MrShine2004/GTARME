@@ -4,6 +4,7 @@ const { distance } = require('./road-routes.cjs');
 const { drySegment } = require('./survival-population.cjs');
 const { nearestActor } = require('./actor-targeting.cjs');
 const { advance, trip, reverse } = require('./route-motion.cjs');
+const items = require('./dist/survival-items.js');
 
 const cellSize = 240;
 const viewRange = 220;
@@ -20,11 +21,12 @@ const score = (x, y, salt = 0) => (Math.imul(Math.round(x * 31) + salt, 0x45d9f3
 const goodViewer = (player) => Number.isFinite(player.x) && Number.isFinite(player.y) && (player.altitude || 0) < 12;
 
 class CivilianActors {
-  constructor({ routes, clear, wall, onReport = () => {}, onCounterTag = () => {} }) {
+  constructor({ routes, clear, wall, sites = [], onReport = () => {}, onAttack = () => {} }) {
     this.routes = routes;
     this.area = { dry: clear, wall };
     this.onReport = onReport;
-    this.onCounterTag = onCounterTag;
+    this.sites = sites;
+    this.onAttack = onAttack;
     this.actors = new Map();
     this.plans = new Map();
     this.incidents = new Map();
@@ -85,6 +87,29 @@ class CivilianActors {
     if (!viewers.length || this.actors.size >= maxActors) return;
     const viewer = viewers[this.nextViewer++ % viewers.length];
     let localActors = [...this.actors.values()].filter((actor) => distance(viewer, actor) < viewRange).length;
+    for (const site of this.sites) {
+      if (this.actors.has(site.id) || distance(site, viewer) > viewRange || this.actors.size >= maxActors) continue;
+      let start, to;
+      for (const offset of [0, 3.5, 6, 10, 15]) {
+        for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+          const point = { x: site.x + Math.cos(angle) * offset, y: site.y + Math.sin(angle) * offset };
+          if (!this.area.dry(point.x, point.y)) continue;
+          start = point;
+          const next = { x: point.x + Math.cos(angle) * 7, y: point.y + Math.sin(angle) * 7 };
+          to = drySegment(this.area, point, next) ? next : point;
+          break;
+        }
+        if (start) break;
+      }
+      if (!start) continue;
+      const salt = score(start.x, start.y);
+      const plan = { start, from: start, to, pace: 0.9, salt, angle: 0 };
+      const actor = { ...start, id: site.id, role: site.type === 'vendor' ? 'worker' : 'civilian', siteType: site.type, name: site.name,
+        plan, health: 2, maxHealth: 2, phase: 'waiting', look: salt % 12, color: colors[salt % colors.length], angle: 0, speed: 0, lastNear: now };
+      this.patrol(actor, now, 1800);
+      this.actors.set(actor.id, actor);
+      localActors++;
+    }
     if (localActors >= 9) return;
     const col = keyAt(viewer.x), row = keyAt(viewer.y);
     const cells = [[col, row]];
@@ -115,13 +140,16 @@ class CivilianActors {
     const next = distance(from, actor) >= distance(to, actor) ? from : to;
     actor.run = trip([next === from ? to : from, next], { speed: pace, dwell: 600 + salt % 4000, waitUntil: now + pause });
     actor.threat = null;
+    actor.held = null;
   }
 
-  react(actor, offender, shot, now) {
+  react(actor, offender, shot, now, struck = false) {
     if (!actor.health) return;
     actor.threat = { offender, origin: { x: shot.x, y: shot.y }, until: now + 7800 };
-    if (actor.role === 'security') {
-      if (actor.phase !== 'guard') actor.nextTag = now + 950;
+    const weapon = actor.role === 'security' ? 'pistol' : struck && actor.role === 'worker' && actor.plan.salt % 7 === 0 ? 'bat' : actor.held;
+    if (weapon) {
+      if (actor.phase !== 'guard') actor.nextAttack = now + 950;
+      actor.held = weapon;
       actor.phase = 'guard';
       actor.speed = 0;
       return;
@@ -137,25 +165,27 @@ class CivilianActors {
     return nearestActor(shot, dx, dy, reach, this.actors.values(), 0.63, (actor) => actor.health > 0);
   }
 
-  hit(actor, offender, shot, now) {
+  hit(actor, offender, shot, now, damage = 1) {
     if (this.actors.get(actor.id) !== actor || actor.health <= 0) return false;
-    actor.health--;
+    actor.health = Math.max(0, actor.health - damage);
     if (!actor.health) {
       actor.phase = 'down';
       actor.speed = 0;
       actor.threat = null;
+      actor.held = null;
       actor.report = null;
       actor.recoverAt = now + 28000 + actor.plan.salt % 8500;
-    } else this.react(actor, offender, shot, now);
+    } else this.react(actor, offender, shot, now, true);
     return true;
   }
 
-  witness(offender, shot, now, directTarget) {
-    let nearest, reach = 36;
+  witness(offender, shot, now, directTarget, range = 36) {
+    if (range <= 0) return;
+    let nearest, reach = range;
     for (const actor of this.actors.values()) {
       if (!actor.health || actor === directTarget) continue;
       const gap = distance(actor, shot);
-      if (gap > 36) continue;
+      if (gap > range) continue;
       const angle = Math.atan2(shot.y - actor.y, shot.x - actor.x);
       if (gap > 0 && this.area.wall(actor.x, actor.y, angle, gap) !== null) continue;
       this.react(actor, offender, shot, now);
@@ -188,17 +218,25 @@ class CivilianActors {
         actor.report = null;
       }
       if (actor.threat && now >= actor.threat.until) this.patrol(actor, now, 650);
-      if (actor.threat && actor.role === 'security') {
+      if (actor.threat && actor.held) {
         const { offender, origin } = actor.threat;
         const suspect = players.get(offender);
         const point = suspect || origin;
         const angle = Math.atan2(point.y - actor.y, point.x - actor.x);
         actor.angle = angle;
         const reach = distance(actor, point);
-        if (suspect?.mode === 'foot' && suspect.health > 0 && now >= actor.nextTag && reach < 24 &&
+        actor.speed = 0;
+        const weapon = items[actor.held].weapon;
+        if (suspect?.mode === 'foot' && suspect.health > 0 && reach < 24 &&
             this.area.wall(actor.x, actor.y, angle, reach) === null) {
-          actor.nextTag = now + 2200;
-          this.onCounterTag(actor, offender, suspect, now);
+          if (now >= actor.nextAttack && reach <= weapon.range) {
+            actor.nextAttack = now + (weapon.ammo ? 2200 : 1350);
+            this.onAttack(actor, offender, suspect, now, actor.held);
+          } else if (!weapon.ammo && reach > weapon.range * 0.66 && distance(actor, actor.plan.start) < 45) {
+            const step = Math.min(2.9 * dt, reach - weapon.range * 0.66);
+            const next = { x: actor.x + Math.cos(angle) * step, y: actor.y + Math.sin(angle) * step };
+            if (drySegment(this.area, actor, next)) Object.assign(actor, next, { speed: step / Math.max(dt, 0.001) });
+          }
         }
         continue;
       }
@@ -216,8 +254,8 @@ class CivilianActors {
     const population = [];
     for (const actor of this.actors.values()) {
       if (distance(player, actor) > viewRange) continue;
-      const { id, x, y, angle, speed, role, phase, health, maxHealth, look, color } = actor;
-      population.push({ id, x, y, angle, speed, role, phase, health, maxHealth, look, color });
+      const { id, x, y, angle, speed, role, phase, health, maxHealth, look, color, held, siteType, name } = actor;
+      population.push({ id, x, y, angle, speed, role, phase, health, maxHealth, look, color, held, siteType, name });
     }
     return population;
   }

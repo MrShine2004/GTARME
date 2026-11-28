@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { areaFor } = require('../survival-areas.cjs');
+const Survival = require('../survival.cjs');
 const { createTransport, interactVehicle, riding, tickTransport, exitFor } = require('../survival-transport.cjs');
 const { models } = require('../dist/car-models.js');
 const { district } = require('../world-geography.cjs');
@@ -109,6 +110,54 @@ test('normal seats remain shared and movement, fuel, and mass-based contacts run
   assert(district.metersPerUnit > 0);
 });
 
+test('survival applies the requested gear on the server and shares the resulting motion with the rider', () => {
+  const service = new Survival();
+  let now = 5000;
+  const command = (action, payload = {}) => ({ survivalCommand: { id: `${action}:${now}`, action, ...payload } });
+  const view = service.sync('pilot', command('create'), now, true);
+  const joined = service.sync('rider', command('join', { code: view.code }), now, true);
+  assert(joined);
+  const room = service.membership.get('pilot');
+  const vehicle = [...room.fleet.vehicles.values()].find(({ type }) => type === 'car');
+  room.fleet.vehicles = new Map([[vehicle.id, vehicle]]);
+  room.area = { ...room.area, dry: () => true, wall: () => null, roadSurface: () => 'asphalt' };
+  room.zombies = [];
+  const pilot = room.members.get('pilot');
+  const rider = room.members.get('rider');
+  Object.assign(vehicle, { angle: 0 });
+  Object.assign(pilot, { x: vehicle.x, y: vehicle.y });
+  Object.assign(rider, { x: vehicle.x, y: vehicle.y });
+  service.sync('pilot', command('ride', { item: 'claim', vehicleId: vehicle.id }), now, true);
+  service.sync('rider', command('ride', { item: 'board', vehicleId: vehicle.id, seat: 1 }), now, true);
+  assert.equal(vehicle.driver, pilot.id);
+  assert.equal(vehicle.passengers[1], rider.id);
+  const move = (manualGear, y, frames) => {
+    service.sync(pilot.id, { survivalMove: { x: 0, y, manualGear } }, now, true);
+    for (let frame = 0; frame < frames; frame++) {
+      now += 50;
+      pilot.last = now;
+      tickTransport(room, null, now, 0.05);
+    }
+  };
+  const start = vehicle.x;
+  const fuel = vehicle.fuel;
+  move(0, 0, 1);
+  move(0, -1, 20);
+  assert.equal(vehicle.x, start);
+  assert.equal(vehicle.fuel, fuel);
+  move(1, -1, 40);
+  assert(vehicle.x > start + 1 && vehicle.speed > 1);
+  assert(vehicle.fuel < fuel);
+  move(1, 1, 40);
+  assert.equal(vehicle.speed, 0);
+  const stopped = vehicle.x;
+  move(-1, -1, 40);
+  const remote = service.sync(rider.id, {}, now, true).vehicles.find(({ id }) => id === vehicle.id);
+  assert.equal(remote.gear, -1);
+  assert(remote.reverse && remote.x < stopped - 1);
+  assert.equal(rider.x, vehicle.x);
+});
+
 test('the found bumper absorbs a frontal collision and leaves rear impacts fully exposed', () => {
   const realArea = areaFor('kozmo');
   function impact(front, ramp) {
@@ -130,4 +179,73 @@ test('the found bumper absorbs a frontal collision and leaves rear impacts fully
   }
   assert(impact(true, true) > impact(true, false) + 2);
   assert(Math.abs(impact(false, true) - impact(false, false)) < 0.02);
+});
+
+test('a car pushes bodies, slows down and only damages targets outside its own cabin', () => {
+  function trial(targetType) {
+    const realArea = areaFor('kozmo');
+    const fleet = createTransport(realArea, 0, { random: () => 0.5 });
+    const vehicle = fleet.vehicles.values().next().value;
+    const { x, y } = vehicle;
+    fleet.vehicles = new Map([[vehicle.id, vehicle]]);
+    Object.assign(vehicle, { angle: 0, condition: 100, speed: 14, driver: 'driver' });
+    vehicle.motion.speed = 14;
+    const driver = player('driver', vehicle);
+    const road = Object.assign([{ x: x - 30, y }, { x: x + 30, y }], { width: 12, material: 'asphalt' });
+    const area = { box: { left: x - 30, top: y - 30, right: x + 30, bottom: y + 30 },
+      corridors: [road], shapes: [], wall: () => null, dry: () => true };
+    const passenger = { ...player('passenger', vehicle), vehicle: vehicle.id };
+    const target = { ...player('body', vehicle), x: x + models[vehicle.model].lengthM / 2 + 0.37 };
+    const room = { area, fleet, members: new Map([[driver.id, driver], [passenger.id, passenger]]), zombies: [] };
+    if (targetType === 'human') room.members.set(target.id, target);
+    if (targetType === 'infected') room.zombies.push(target);
+    fleet.byDriver.set(driver.id, vehicle);
+    fleet.putPassenger(passenger.id, vehicle, 1);
+    const impacts = [];
+    const before = target.x;
+    tickTransport(room, null, 100, 0.12, () => null, (actor, damage, driverId) => {
+      impacts.push({ id: actor.id, driverId });
+      actor.health -= damage;
+    });
+    return { vehicle, target, passenger, before, impacts };
+  }
+  const baseline = trial(null).vehicle;
+  for (const type of ['human', 'infected']) {
+    const { vehicle, target, passenger, before, impacts } = trial(type);
+    assert(target.x > before + 0.25, `${type} has to be displaced`);
+    assert(target.health < 3, `${type} has to lose health`);
+    assert(vehicle.speed < baseline.speed, `${type} has to slow the car`);
+    assert.equal(passenger.health, 3);
+    assert.deepEqual(impacts, type === 'human' ? [{ id: target.id, driverId: 'driver' }] : []);
+  }
+});
+
+test('the battle server applies a car impact to opponents and preserves teammate health', () => {
+  for (const sameTeam of [false, true]) {
+    const now = 10000;
+    const service = new Survival();
+    const { code } = service.sync('driver', { survivalCommand: { id: 'create', action: 'create' } }, now, true);
+    for (const id of ['target', 'witness']) service.sync(id, { survivalCommand: { id, action: 'join', code } }, now, true);
+    const room = service.membership.get('driver');
+    const { fleet, members } = room;
+    const vehicle = fleet.vehicles.values().next().value;
+    const { x, y } = vehicle;
+    const firstImpactX = x + models[vehicle.model].lengthM / 2 + 0.37;
+    fleet.vehicles = new Map([[vehicle.id, vehicle]]);
+    fleet.nextWorldLoad = Infinity;
+    room.area = { ...room.area, shapes: [], dry: () => true, roadSurface: () => 'asphalt' };
+    room.battle = { phase: 'active', teams: new Map([['driver', 1], ['target', sameTeam ? 1 : 2], ['witness', 2]]),
+      arena: { initial: { x, y, radius: 200 }, phases: [] }, startedAt: now, nextDamageAt: now + 1000 };
+    Object.assign(vehicle, { angle: 0, driver: 'driver', speed: 14, condition: 100 });
+    vehicle.motion.speed = 14;
+    fleet.byDriver.set('driver', vehicle);
+    service.seatMembers(room);
+    const target = members.get('target');
+    Object.assign(target, { x: firstImpactX, y, inside: null });
+    Object.assign(members.get('witness'), { x: x - 30, y, inside: null });
+    service.tick(now + 120);
+    assert(target.x > firstImpactX + 0.25, 'both teams receive physical contact');
+    if (sameTeam) assert.equal(target.health, 3);
+    else assert(target.health < 3);
+  }
 });

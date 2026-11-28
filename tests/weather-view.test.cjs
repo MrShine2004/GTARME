@@ -2,8 +2,8 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { decode } = require('../dist/weather.js');
-const { daylight, create, clock, formatTime } = require('../dist/weather-view.js');
+const { decode, stormClearing } = require('../dist/weather.js');
+const { daylight, previewTime, seasonAt, lighting, create, clock, formatTime } = require('../dist/weather-view.js');
 const worldWeather = require('../world-weather.cjs');
 const surface = require('../dist/surface-weather.js');
 const sight = require('../dist/world-sight.js');
@@ -57,6 +57,59 @@ test('daylight follows the coordinates and season using the same UTC time', () =
   assert(daylight(sameTime, 56.63, 47.89).night < daylight(sameTime, 56.63, 0).night);
 });
 
+test('exploration dawn and dusk follow the actual solar altitude in winter and summer', () => {
+  const lat = 56.63, lon = 47.89;
+  for (const month of [5, 11]) {
+    const time = Date.UTC(2026, month, 20, 10);
+    const dawn = daylight(previewTime(time, 'dawn', lat, lon), lat, lon);
+    const dusk = daylight(previewTime(time, 'dusk', lat, lon), lat, lon);
+    assert(Math.abs(dawn.altitude - 2) < 0.3 && Math.abs(dusk.altitude - 2) < 0.3);
+    assert(!dawn.descending && dusk.descending);
+    assert(dawn.east > 0 && dusk.east < 0);
+  }
+  assert.equal(seasonAt(Date.UTC(2026, 1, 28, 22)), 'spring');
+  assert.equal(seasonAt(Date.UTC(2026, 4, 5)), 'spring');
+});
+
+test('a recent thunderstorm followed by openings in the low cloud gives more colorful dusk', () => {
+  const sample = { time: [0, 3600, 7200, 10800, 14400], weather_code: [3, 95, 80, 2, 1], cloud_cover: [100, 98, 72, 36, 15] };
+  const decodeSky = (code, total, low, high) => decode({ temperature_2m: 12, weather_code: code, wind_speed_10m: 2,
+    wind_direction_10m: 0, cloud_cover: total, cloud_cover_low: low, cloud_cover_high: high });
+  const open = decodeSky(2, 36, 15, 55);
+  const storm = decodeSky(95, 98, 85, 63);
+  const fade = stormClearing(sample, open, 9000);
+  assert(fade > 0.5);
+  assert.equal(stormClearing(sample, storm, 9000), 0);
+  assert.equal(stormClearing(sample, open, 18500), 0);
+  const dusk = { night: 0.48, twilight: 0.95, descending: true, east: -1, north: 0 };
+  const clearSunset = lighting(open, dusk);
+  const afterStorm = lighting({ ...open, stormClearing: fade }, dusk);
+  const covered = lighting(storm, dusk);
+  assert(afterStorm.warmth > clearSunset.warmth);
+  assert(afterStorm.afterglow > clearSunset.afterglow * 2);
+  assert(covered.darkness > afterStorm.darkness && covered.warmth < afterStorm.warmth / 3);
+  assert.equal(lighting({ ...open, stormClearing: fade }, { ...dusk, twilight: 0 }).afterglow, 0);
+});
+
+test('dusk renders a directional gradient even with precipitation visuals disabled', () => {
+  const bands = [], fills = [];
+  const noop = () => {};
+  const ctx = { save: noop, restore: noop, setTransform: noop, fillRect() { fills.push(this.fillStyle); },
+    createLinearGradient(...orientation) {
+      const stops = [];
+      bands.push({ orientation, stops });
+      return { addColorStop: (at, color) => stops.push([at, color]) };
+    } };
+  const frame = { width: 1200, height: 700, ratio: 1, dt: 0.016 };
+  create().paint(ctx, frame, { cloudVisual: 0.45, lowCloudVisual: 0.15, highCloudVisual: 0.61, stormClearing: 0.95 },
+    { night: 0.4, twilight: 1, descending: true, east: -1, north: 0 }, 0);
+  assert.equal(bands.length, 1);
+  assert(bands[0].orientation[0] < bands[0].orientation[2]);
+  assert.match(bands[0].stops[0][1], /^rgba\(255,137,78,0\.\d+\)$/);
+  assert.match(bands[0].stops.at(-1)[1], /^rgba\(176,112,171,0\.\d+\)$/);
+  assert(fills.length >= 3);
+});
+
 test('visibility rays stop at walls and pass through a deliberately opened aperture', () => {
   const ring = sight.rectangle(5, 0, 1, 5);
   const observer = { x: 5, y: 0, angle: 0, range: 14 };
@@ -84,8 +137,25 @@ test('the nearest cabinet is painted after the shadow, without repainting an obs
   const mask = sight.create();
   const bounds = { left: -10, top: -10, right: 10, bottom: 10 };
   mask.paint(ctx, bounds, observer, 0, 1, () => edges);
-  assert.deepEqual(painted, ['shadow', 'clip', 'cabinet', 'label']);
+  assert.deepEqual(painted, ['shadow', 'shadow', 'clip', 'cabinet', 'label']);
+  assert(mask.contains({ x: 2.4, y: 0 }));
+  assert(!mask.contains({ x: 3, y: 0 }), 'the cosmetic fade does not expose the area behind a solid surface');
+  assert(mask.contains({ x: -5, y: -0.02 }), 'angle wrap does not erroneously cover the visible area');
   mask.paint(ctx, bounds, observer, 300, 1, () => assert.fail('an unchanged scene should reuse the mask'));
+});
+
+test('actor visibility follows the same real aperture and beam as the softened mask', () => {
+  const mask = sight.create();
+  const observer = { x: 0, y: 0, angle: 0, range: 4, beamRange: 12 };
+  const ring = sight.rectangle(3, 0, 0.5, 2);
+  mask.update(observer, 0, 'closed', () => sight.walls([ring]));
+  assert(!mask.contains({ x: 7, y: 0 }));
+  mask.update(observer, 100, 'open', () => sight.walls([ring], [
+    { x: 2.5, y: 0, tx: 0, ty: 1, half: 0.6 }, { x: 3.5, y: 0, tx: 0, ty: 1, half: 0.6 },
+  ]));
+  assert(mask.contains({ x: 7, y: 0 }));
+  assert(!mask.contains({ x: 0, y: 7 }));
+  assert(!mask.contains({ x: 5, y: 1.5 }));
 });
 
 test('a forward beam extends the visible radius without lighting the sides or penetrating walls', () => {

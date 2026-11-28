@@ -1,6 +1,6 @@
 // OpenStreetMap contributors, ODbL 1.0 · 2026-11-18T14:52:02.000Z
 // The features inform game spawn locations; the vehicles and people are fictional.
-window.WorldActorSites = [
+(typeof module === 'object' && module.exports ? module.exports : window).WorldActorSites = [
   {"type":"helicopter","id":"helicopter-node-11218483809","name":"Окрестности: Йошкар-Ола","x":150468.4,"y":87386.5}, // https://www.openstreetmap.org/node/11218483809
   {"type":"helicopter","id":"helicopter-node-14155702378","name":"Аэропорт Йошкар-Ола","x":141337.6,"y":73017}, // https://www.openstreetmap.org/node/14155702378
   {"type":"plane","id":"plane-way-35107095","name":"Аэропорт Йошкар-Ола","x":140629.9,"y":71098.1,"angle":1.4481934052516863,"runway":[[140613,70962],[140919,73440]],"paved":true}, // https://www.openstreetmap.org/way/35107095

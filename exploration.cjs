@@ -59,7 +59,7 @@ module.exports = class Exploration {
     const vehicle = type === 'car' ? fleet.personal.get(id) :
       fleet.spawn({ ...point, id: `explore:${id}`, name: 'Свободное исследование', type }, now);
     Object.assign(vehicle, { driver: id, drivenAt: now, speed: 0 });
-    if (type === 'car') Object.assign(vehicle, { x: point.x, y: point.y, angle: point.angle, model, color: player.color });
+    if (type === 'car') Object.assign(vehicle, { x: point.x, y: point.y, angle: point.angle, model, color: player.color, materialized: true });
     else {
       fleet.byDriver.set(id, vehicle);
       this.spawns.set(id, vehicle);

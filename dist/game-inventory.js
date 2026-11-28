@@ -48,6 +48,23 @@
     const canHandle = () => alive() && !state.self.vehicle;
     const bagSlots = () => Math.min(maximumSlots, Math.max(defaultSlots, state?.self.slots || defaultSlots));
 
+    function sourceContents() {
+      if (container()) return container();
+      if (!canHandle()) return null;
+      let closest, reach = 1.45;
+      for (const pile of state.ground || []) {
+        if (!Number.isInteger(pile.key) || pile.inside !== state.self.inside) continue;
+        const gap = Math.hypot(pile.x - state.self.x, pile.y - state.self.y);
+        if (gap <= reach) { closest = pile; reach = gap; }
+      }
+      return closest ? { key: closest.key, label: 'На земле рядом', items: { [closest.item]: closest.count }, ground: true } : null;
+    }
+
+    function take(origin, count) {
+      if (origin.ground) request('loot-ground', origin.item, { ground: origin.container, count });
+      else request('loot', origin.item, { container: origin.container, count });
+    }
+
     function equippedIn(place) {
       const self = state?.self;
       if (!self) return null;
@@ -93,7 +110,7 @@
       if (target.place === 'bag') {
         if (place === 'source') {
           pendingDrop = { item, index: target.index, count: carried(item), expires: performance.now() + 4000 };
-          request('loot', item, { container: origin.container });
+          take(origin);
         } else if (place === equipmentSlot(item)) request('unequip', item);
         else if (place === 'bag') {
           moveBagItem(item, target.index);
@@ -179,6 +196,42 @@
       if (node) transfer(targets.get(node), origin);
     }
 
+    function positionContext(anchor, x, y) {
+      const bounds = anchor.getBoundingClientRect();
+      context.style.left = Math.max(8, Math.min(x || bounds.left, window.innerWidth - context.offsetWidth - 10)) + 'px';
+      context.style.top = Math.max(8, Math.min(y || bounds.top, window.innerHeight - context.offsetHeight - 10)) + 'px';
+    }
+
+    function chooseCount(anchor, x, y, item, label, maximum, submit) {
+      const form = document.createElement('form');
+      const field = document.createElement('label');
+      field.textContent = `${itemData[item].label} · количество`;
+      const count = document.createElement('input');
+      count.type = 'number';
+      count.inputMode = 'numeric';
+      count.required = true;
+      count.min = '1';
+      count.max = String(maximum);
+      count.step = '1';
+      count.value = '1';
+      const confirm = document.createElement('button');
+      confirm.type = 'submit';
+      confirm.textContent = label;
+      field.append(count);
+      form.append(field, confirm);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const quantity = Number(count.value);
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > maximum || !canHandle()) return;
+        closeContext();
+        submit(quantity);
+      });
+      context.replaceChildren(form);
+      context.hidden = false;
+      positionContext(anchor, x, y);
+      count.focus();
+    }
+
     function openContext(origin, anchor, x, y) {
       const { item, place, index } = origin;
       const definition = itemData[item];
@@ -196,10 +249,15 @@
         button.addEventListener('click', () => { closeContext(); run(); });
         actions.push(button);
       };
+      const batch = (label, maximum, requestCount) => {
+        if (maximum > 1) add(`${label}…`, () => chooseCount(anchor, x, y, item, label, maximum, requestCount));
+      };
       if (place === 'source') {
-        if (!container() || container().key !== origin.container) return;
-        add('Взять один', () => request('loot', item, { container: origin.container, count: 1 }));
-        if (container().items[item] > 1) add('Взять стопку', () => request('loot', item, { container: origin.container }));
+        const open = sourceContents();
+        if (!open || open.key !== origin.container) return;
+        add('Взять один', () => take(origin, 1));
+        if (open.items[item] > 1) add('Взять стопку', () => take(origin));
+        batch('Взять указанное количество', open.items[item], (count) => take(origin, count));
       } else if (carried(item)) {
         const slot = equipmentSlot(item);
         const active = equippedIn(slot) === item;
@@ -217,9 +275,12 @@
           const key = container().key;
           add('Положить в контейнер', () => request('deposit', item, { container: key, count: 1 }));
           if (carried(item) > 1) add('Положить всю стопку', () => request('deposit', item, { container: key, count: 'all' }));
+          batch('Положить выбранное количество', carried(item), (count) => request('deposit', item, { container: key, count }));
         }
         add('Передать напарнику', () => request('give', item));
         add('Выложить на землю', () => request('drop', item));
+        batch('Передать несколько', carried(item), (count) => request('give', item, { count }));
+        batch('Выложить несколько', carried(item), (count) => request('drop', item, { count }));
       }
       if (place === 'quick') add('Очистить быстрый слот', () => bindQuick(index, null), true);
       else if (place !== 'source' && !shortcuts.includes(item) && shortcuts.includes(null)) {
@@ -227,16 +288,14 @@
       }
       context.replaceChildren(title, description, ...actions);
       context.hidden = false;
-      const bounds = anchor.getBoundingClientRect();
-      context.style.left = Math.max(8, Math.min(x || bounds.left, window.innerWidth - context.offsetWidth - 10)) + 'px';
-      context.style.top = Math.max(8, Math.min(y || bounds.top, window.innerHeight - context.offsetHeight - 10)) + 'px';
+      positionContext(anchor, x, y);
       actions.find((button) => !button.disabled)?.focus();
     }
 
-    function cell(item, index, place, count) {
+    function cell(item, index, place, count, source = null) {
       const empty = !item && place === 'bag';
       const node = document.createElement(empty ? 'span' : 'button');
-      const origin = { item, index, place, container: place === 'source' ? container().key : null };
+      const origin = { item, index, place, container: source?.key, ground: source?.ground === true };
       if (!empty) {
         node.type = 'button';
         node.title = item ? itemData[item].label : `Быстрый слот ${index + 1}`;
@@ -257,7 +316,7 @@
         node.setAttribute('aria-label', item ? `${itemData[item].label}, ${count}` : node.title);
         node.addEventListener('click', (event) => {
           if (!item) return;
-          if (place === 'source') request('loot', item, { container: origin.container });
+          if (place === 'source' && count <= 1) take(origin, 1);
           else if (place === 'quick' && carried(item) && canHandle()) quickAction(item);
           else openContext(origin, node, event.clientX, event.clientY);
         });
@@ -291,8 +350,9 @@
           pendingDrop = null;
         }
       }
+      const open = sourceContents();
       const data = JSON.stringify([inventory, visibleSlots, equippedIn('hands'), equippedIn('clothes'), equippedIn('pack'),
-        container(), panel.hidden, canHandle()]);
+        open, panel.hidden, canHandle()]);
       if (!changed && data === signature) return;
       signature = data;
       hotbar.replaceChildren(...shortcuts.map((item, index) => cell(item, index, 'quick', carried(item))));
@@ -303,13 +363,12 @@
         node.onclick = () => item && openContext({ item, place }, node);
       }
       bag.replaceChildren(...ordered.slice(0, visibleSlots).map((item, index) => cell(item, index, 'bag', carried(item))));
-      const open = container();
       source.hidden = !open;
       if (!open) return;
       const entries = Object.entries(open.items);
       get('inventorySourceTitle').textContent = open.label;
       get('inventorySourceEmpty').hidden = !!entries.length;
-      sourceGrid.replaceChildren(...entries.map(([item, count], index) => cell(item, index, 'source', count)));
+      sourceGrid.replaceChildren(...entries.map(([item, count], index) => cell(item, index, 'source', count, open)));
     }
 
     for (const [place, node] of equipment) dropTarget(node, { place });

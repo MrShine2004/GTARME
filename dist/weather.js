@@ -2,7 +2,7 @@
   'use strict';
 
   const refreshInterval = 15 * 60 * 1000;
-  const fields = 'temperature_2m,rain,showers,snowfall,snow_depth,weather_code,wind_speed_10m,wind_direction_10m,cloud_cover';
+  const fields = 'temperature_2m,rain,showers,snowfall,snow_depth,weather_code,wind_speed_10m,wind_direction_10m,cloud_cover,cloud_cover_low,cloud_cover_high';
   const neutral = Object.freeze({ label: 'Погода недоступна', wet: 0, snow: 0, ice: 0, windX: 0, windY: 0, windSpeed: 0 });
   const cap = (value, max = 1) => Math.min(max, Math.max(0, value));
   const waterIce = typeof module === 'object' && module.exports ? require('./water-ice.js') : window.WaterIce;
@@ -19,12 +19,33 @@
     const description = freezing ? 'Гололёд' : code >= 95 ? 'Гроза' : snow > 0.15 || code >= 71 && code <= 77 ? 'Снег' : wet > 0 ? 'Дождь' : code >= 45 && code <= 48 ? 'Туман' : code > 1 ? 'Облачно' : 'Ясно';
     const fallingSnow = (code >= 71 && code <= 77) || code === 85 || code === 86;
     const fallingRain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
+    const cloud = Number.isFinite(data.cloud_cover) ? cap(data.cloud_cover / 100) : code <= 3 ? code / 3 : 0.9;
     return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, ice, windSpeed: wind,
       rainVisual: cap(rain * 0.9 + (fallingRain ? 0.26 : 0)),
       snowVisual: cap((data.snowfall || 0) * 1.8 + (fallingSnow ? 0.28 : 0)),
       fogVisual: code === 45 || code === 48 ? 0.64 : 0,
-      cloudVisual: Number.isFinite(data.cloud_cover) ? cap(data.cloud_cover / 100) : code <= 3 ? code / 3 : 0.9,
+      cloudVisual: cloud,
+      lowCloudVisual: Number.isFinite(data.cloud_cover_low) ? cap(data.cloud_cover_low / 100) : cloud * 0.85,
+      highCloudVisual: Number.isFinite(data.cloud_cover_high) ? cap(data.cloud_cover_high / 100) : cloud * 0.35,
+      stormVisual: code >= 95 ? 0.92 : code === 65 || code === 82 ? 0.55 : 0,
       windX: -Math.sin(angle) * wind, windY: Math.cos(angle) * wind };
+  }
+
+  function stormClearing(hourly, conditions, now) {
+    if (!hourly?.time?.length || !hourly.weather_code || !hourly.cloud_cover || conditions.stormVisual > 0 ||
+        conditions.rainVisual > 0.18 || conditions.lowCloudVisual > 0.66) return 0;
+    let strength = 0;
+    for (let index = hourly.time.length - 1; index >= 0; index--) {
+      const age = (now - hourly.time[index]) / 3600;
+      if (age < 0) continue;
+      if (age > 4) break;
+      const code = hourly.weather_code[index];
+      const cover = hourly.cloud_cover[index];
+      if (!Number.isFinite(cover) || ![65, 82, 95, 96, 97, 99].includes(code)) continue;
+      const opened = cap((cover / 100 - conditions.lowCloudVisual - 0.15) / 0.65);
+      strength = Math.max(strength, opened * (1 - age / 4) * (code >= 95 ? 1 : 0.65));
+    }
+    return strength;
   }
 
   function cell(latitude, longitude) {
@@ -36,11 +57,13 @@
   async function fetchWeather(region, fetchData = fetch) {
     const { latitude, longitude } = region;
     const query = new URLSearchParams({ latitude, longitude, current: fields, wind_speed_unit: 'ms',
-      hourly: 'temperature_2m', past_days: 12, forecast_days: 1, timeformat: 'unixtime' });
+      hourly: 'temperature_2m,weather_code,cloud_cover', past_days: 12, forecast_days: 1, timeformat: 'unixtime' });
     const response = await fetchData(`https://api.open-meteo.com/v1/forecast?${query}`, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error('Weather service unavailable');
     const sample = await response.json();
-    return { ...decode(sample.current), waterFreeze: waterIce.strength(sample.hourly, Date.now() / 1000) };
+    const conditions = decode(sample.current);
+    const now = Date.now() / 1000;
+    return { ...conditions, stormClearing: stormClearing(sample.hourly, conditions, now), waterFreeze: waterIce.strength(sample.hourly, now) };
   }
 
   function create(grid, onChange) {
@@ -86,7 +109,7 @@
     return { accept, update, get current() { return active; } };
   }
 
-  const api = { create, decode, cell, fetchWeather, refreshInterval };
+  const api = { create, decode, stormClearing, cell, fetchWeather, refreshInterval };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DriveWeather = api;
 })();

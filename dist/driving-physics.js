@@ -24,6 +24,26 @@
     return mix(slush, Math.min(material.grip, 0.12), part('ice'));
   }
 
+  const ratios = {
+    4: [3.67, 2.10, 1.36, 1],
+    5: [3.67, 2.10, 1.36, 1, 0.82],
+    6: [3.78, 2.20, 1.52, 1.14, 0.93, 0.76],
+    7: [3.82, 2.25, 1.58, 1.23, 1, 0.82, 0.68],
+    8: [4.71, 3.14, 2.11, 1.67, 1.28, 1, 0.84, 0.67],
+  };
+
+  function transmission(model, request, speed) {
+    const gears = ratios[model.gearCount] || ratios[5];
+    const gear = clamp(request, -1, gears.length);
+    const ratio = gear < 0 ? 3.53 : gears[gear - 1] || 0;
+    const limit = gear < 0 ? 7.2 : model.topSpeedKph / 3.6 * (gears.at(-1) / (ratio || 1)) * 1.12;
+    const used = Math.abs(speed) / limit;
+    const rpm = gear ? Math.round(Math.max(850, used * 6400)) : 850;
+    const lowRpm = gear <= 1 ? 0.9 : 0.75 / gear ** 0.85;
+    const torque = clamp(lowRpm + (used - 0.16) * 2.8, lowRpm, 1.06) * Math.min(1, 1.55 * ratio / gears[0] + 0.20);
+    return { gear, rpm, limit, drive: gear ? torque * clamp((1.01 - used) / 0.08, 0, 1) : 0 };
+  }
+
   function step(car, model, dt, segmentSurface, weather, input) {
     const mass = model.massKg;
     const wheelbase = model.wheelbaseM;
@@ -38,17 +58,23 @@
     const speed = car.speed * metersPerUnit;
     const sideways = car.drift * metersPerUnit;
     const yaw = car.yawRate;
-    const steeringLimit = Math.min(0.54, Math.atan(8 * wheelbase / (speed * speed + 8)));
+    const arcade = input.assist === 'arcade' && !input.drift;
+    const steeringLimit = Math.min(arcade ? 0.64 : 0.54, Math.atan((arcade ? 10.5 : 8) * wheelbase / (speed * speed + 8)));
     const countersteer = input.drift && speed > 4 ? clamp(Math.atan2(sideways, speed) * 0.5, -0.25, 0.25) : 0;
-    car.steering += (clamp(input.turn * steeringLimit + countersteer, -0.58, 0.58) - car.steering) * (1 - Math.exp(-dt * 9));
+    const steer = clamp(input.turn * steeringLimit + countersteer, -0.64, 0.64);
+    car.steering += (steer - car.steering) * (arcade ? 1 : 1 - Math.exp(-dt * 9));
 
     const topSpeed = model.topSpeedKph / 3.6;
     const enginePower = model.powerKw * 1000 * 0.83;
     const launchForce = Math.min(mass * clamp(41 / model.zeroTo100Seconds, 2.1, 6.6), model.torqueNm * 48);
-    const drivingForce = Math.min(launchForce, enginePower / Math.max(4, Math.abs(speed))) * (input.nitro ? 1.38 : 1);
+    const manual = Number.isInteger(input.manualGear) ? transmission(model, input.manualGear, speed) : null;
+    const drivingForce = Math.min(launchForce, enginePower / Math.max(4, Math.abs(speed))) * (input.nitro ? 1.38 : 1) *
+      (manual?.drive ?? 1) * (arcade ? 1.16 : 1);
     const pedal = clamp(input.throttle || 0, -1, 1);
-    const throttle = pedal > 0 && speed >= -0.35 || pedal < 0 && speed <= 0.35 ? pedal : 0;
-    const braking = pedal !== 0 && !throttle || input.brake && Math.abs(speed) < 2;
+    const gearDirection = manual && Math.sign(manual.gear);
+    const throttle = manual ? pedal > 0 && speed * gearDirection >= -0.35 ? pedal * gearDirection : 0
+      : pedal > 0 && speed >= -0.35 || pedal < 0 && speed <= 0.35 ? pedal : 0;
+    const braking = (manual ? pedal < 0 : pedal !== 0 && !throttle) || input.brake && Math.abs(speed) < 2;
     const assisted = input.assist !== 'realistic';
     const airDrag = Math.max(0.1, (enginePower / topSpeed - mass * gravity * surfaces.asphalt.drag) / (topSpeed * topSpeed));
     const loadTransfer = clamp(-car.accel * (0.46 + model.groundClearanceM * 0.45) / (gravity * wheelbase), -0.14, 0.16);
@@ -85,8 +111,10 @@
         const longitudinal = vx * cx + vy * sx;
         const lateral = vy * cx - vx * sx;
         const rough = Math.max(0, material.drag - 0.02) * (Math.abs(longitudinal) / 19) ** 2;
-        const rolling = (material.drag + rough) * (1 - allTerrain * 0.5) +
-          (conditions.snow || 0) * 0.026 + (conditions.wet || 0) * material.drag * 0.22;
+        const snowDrag = clamp(conditions.snow || 0, 0, 1) * (1 - clamp(conditions.ice || 0, 0, 1) * 0.65) *
+          (material.drag >= 0.03 ? 0.026 : 0.012);
+        const rolling = (material.drag + rough) * (1 - allTerrain * 0.5) + snowDrag +
+          (conditions.wet || 0) * material.drag * 0.22;
         let fx = -normalLoad * rolling * clamp(longitudinal / 0.45, -1, 1);
         if (powered && !braking && (throttle > 0 || throttle < 0 && speed > -8)) {
           const driveLimit = limit * (assisted ? 0.93 - Math.abs(input.turn) * 0.16 : 1.08);
@@ -108,14 +136,15 @@
       }
     }
 
-    const nextYaw = clamp((yaw + torque / inertia * dt) * Math.exp(-dt * 0.23), -4, 4);
+    const nextYaw = arcade ? yaw + (clamp(Math.tan(car.steering) * speed / wheelbase, -2.2, 2.2) - yaw) *
+      (1 - Math.exp(-dt * 34)) : clamp((yaw + torque / inertia * dt) * Math.exp(-dt * 0.23), -4, 4);
     const deltaAngle = (yaw + nextYaw) / 2 * dt;
     const forward = speed + forceX / mass * dt;
     const lateral = sideways + forceY / mass * dt;
     const rotationX = Math.cos(deltaAngle);
     const rotationY = Math.sin(deltaAngle);
     let nextSpeed = forward * rotationX + lateral * rotationY;
-    let nextDrift = lateral * rotationX - forward * rotationY;
+    let nextDrift = (lateral * rotationX - forward * rotationY) * (arcade ? Math.exp(-dt * 15) : 1);
     if (!throttle && Math.hypot(nextSpeed, nextDrift) < 0.14) {
       nextSpeed = 0;
       nextDrift = 0;
@@ -129,6 +158,8 @@
       yawRate: nextYaw,
       accel: forceX / mass,
       contact,
+      gear: manual?.gear ?? null,
+      rpm: manual?.rpm ?? null,
     };
   }
 
@@ -241,7 +272,7 @@
       accel: impact > 4 ? 0 : next.accel, yawRate: next.yawRate * (impact > 4 ? 0.4 : 0.8) }, impact };
   }
 
-  const api = { step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact };
+  const api = { step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DrivePhysics = api;
 })();

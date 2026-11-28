@@ -6,6 +6,7 @@ const { emit } = require('./survival-sound.cjs');
 const { district } = require('./world-geography.cjs');
 const { models } = require('./dist/car-models.js');
 const physics = require('./dist/driving-physics.js');
+const { moveBody } = require('./dist/vehicle-contacts.js');
 const { containsBuilding } = require('./dist/geography.js');
 const { boardingRange, capacity, exitPositions } = require('./dist/vehicle-seats.js');
 const parking = [...require('./dist/neighborhood-transport.js'), ...require('./dist/utility-transport.js')]
@@ -355,29 +356,36 @@ function surfaceAt(area, x, y, weather) {
   return 'grass';
 }
 
-function runOver(room, vehicle, model, from, to, now) {
-  const speed = Math.hypot(to.speed, to.drift) * meters;
-  if (speed < 2.5 || distance(from, to) < 0.015) return;
-  const heading = Math.atan2(to.y - from.y, to.x - from.x);
-  for (const infected of room.zombies) {
-    if (infected.inside || infected.health <= 0 || infected.impactAt > now) continue;
-    const length = model.lengthM * 0.5 / meters + 0.43;
-    const width = model.widthM * 0.5 / meters + 0.33;
-    if (!physics.boxContact(infected.x, infected.y, to, length, width)) continue;
-    const approach = Math.atan2(infected.y - from.y, infected.x - from.x);
-    const strength = Math.max(0.23, Math.cos(approach - heading));
-    const frontal = Math.cos(approach - to.angle) > 0.55;
-    const bumper = vehicle.ramp && frontal;
-    const damage = speed * (model.massKg / 11500) * strength * (bumper ? 1.32 : 1);
-    if (damage < 0.12) continue;
-    infected.health = Math.max(0, infected.health - damage);
-    infected.impactAt = now + 650;
+function vehicleCabin(room, member) {
+  const vehicle = room.fleet.vehicles.get(member.vehicle);
+  return vehicle?.type === 'car' || vehicle?.type === 'van';
+}
+
+function runOver(room, vehicle, model, from, to, now, onImpact) {
+  if (distance(from, to) < 0.008) return;
+  const check = (actor, infected) => {
+    if (actor.inside || actor.vehicle || !infected && actor.health <= 0) return;
+    const contact = moveBody(from, to, model, actor, meters, (point) => room.area.dry(point.x, point.y));
+    if (!contact) return;
+    if (contact.moved) Object.assign(actor, contact.moved);
+    Object.assign(to, contact.moved ? contact.pose : from);
+    to.speed *= contact.factor;
+    to.drift *= contact.factor;
+    if (actor.health <= 0 || actor.impactAt > now || contact.damage < 0.1) return;
+    const bumper = vehicle.ramp && contact.frontal;
+    const damage = contact.damage * (bumper ? 1.32 : 1);
+    actor.impactAt = now + 650;
+    if (infected) actor.health = Math.max(0, actor.health - damage);
+    else onImpact(actor, damage, vehicle.driver);
     vehicle.condition = Math.max(0, vehicle.condition - damage * (bumper ? 0.75 : 2.2));
-    to.speed *= 1 - Math.min(0.22, damage / 18);
+  };
+  for (const infected of room.zombies) check(infected, true);
+  for (const member of room.members.values()) {
+    if (member.id !== vehicle.driver && !Object.values(vehicle.passengers).includes(member.id)) check(member, false);
   }
 }
 
-function tickTransport(room, conditions, now, dt, localConditions = () => conditions) {
+function tickTransport(room, conditions, now, dt, localConditions = () => conditions, onImpact = () => {}) {
   if (!dt) return;
   const { area, fleet, members } = room;
   for (const v of fleet.byDriver.values()) {
@@ -397,10 +405,11 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
       powerKw: base.powerKw * (0.58 + v.condition * 0.0042) };
     const current = { ...v.motion, x: v.x, y: v.y, angle: v.angle };
     const live = driver.health > 0 && now - driver.last <= 550;
-    const { x, y, brake } = live ? driver.move : { x: 0, y: 0, brake: true };
+    const { x, y, brake, manualGear } = live ? driver.move : { x: 0, y: 0, brake: true };
     if (!x && !y) driver.seatBrake = false;
-    const throttle = v.fuel > 0 && v.condition > 0 && !brake && !driver.seatBrake ? -Math.sign(y) : 0;
-    const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0, turn: x * (v.ramp ? 0.87 : 1), metersPerUnit: meters };
+    const throttle = !brake && !driver.seatBrake && (v.fuel > 0 && v.condition > 0 || manualGear != null && y > 0) ? -y : 0;
+    const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0, turn: x * (v.ramp ? 0.87 : 1),
+      metersPerUnit: meters, manualGear };
     const count = Math.ceil(dt / 0.02), step = dt / count;
     let pose = current;
     let collision;
@@ -428,10 +437,12 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
         const frontal = collision && next.speed > 0 && Math.cos(pose.angle) * collision.nx + Math.sin(pose.angle) * collision.ny < -0.55;
         v.condition = Math.max(0, v.condition - (result.impact - 2) * (v.ramp && frontal ? 0.6 : 1));
       }
-      runOver(room, v, model, pose, result.pose, now);
+      runOver(room, v, model, pose, result.pose, now, onImpact);
       pose = { ...result.pose, steering: pose.steering };
     }
-    if (throttle) v.fuel = Math.max(0, v.fuel - dt * (0.026 + Math.abs(pose.speed) * 0.004) * model.massKg / 1200);
+    if (manualGear == null ? throttle !== 0 : throttle > 0 && manualGear !== 0) {
+      v.fuel = Math.max(0, v.fuel - dt * (0.026 + Math.abs(pose.speed) * 0.004) * model.massKg / 1200);
+    }
     Object.assign(v, { x: pose.x, y: pose.y, angle: pose.angle, speed: Math.hypot(pose.speed, pose.drift), motion: pose });
     for (const id of [v.driver, ...Object.values(v.passengers)]) {
       const actor = members.get(id);
@@ -440,4 +451,4 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
   }
 }
 
-module.exports = { createTransport, interactVehicle, riding, tickTransport, loadTransport, worldSite, exitFor, stopped };
+module.exports = { createTransport, interactVehicle, riding, tickTransport, loadTransport, worldSite, exitFor, stopped, vehicleCabin };

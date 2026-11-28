@@ -33,6 +33,7 @@
   <script src="survival-scenarios.js" defer></script>
   <script src="surface-weather.js" defer></script>
   <script src="driving-physics.js" defer></script>
+  <script src="vehicle-contacts.js" defer></script>
   <script src="world-actors-data.js" defer></script>
   <script src="water-transport.js" defer></script>
   <script src="neighborhood-transport.js" defer></script>
@@ -70,7 +71,7 @@
       <span id="multiplayerText">Мультиплеер: подключение…</span>
     </aside>
     <aside id="activityHint" class="activity-hint panel" aria-live="polite">
-      E — выйти из машины · Shift — бежать · клик/«Огонь» — лазертаг
+      E — выйти из машины · Shift — бежать
     </aside>
 
     <aside class="navigation panel" aria-label="Навигация">
@@ -78,8 +79,8 @@
         <canvas id="miniMap" width="220" height="138" aria-label="Мини-карта. Север вверху." aria-describedby="miniMapScale"></canvas>
         <span id="miniMapScale" class="visually-hidden"></span>
         <span class="map-north" aria-hidden="true"><i></i>С</span>
-      </div>
         <button id="miniMapToggle" class="mini-map-toggle" type="button" aria-controls="miniMap" aria-pressed="false" aria-keyshortcuts="N">Обзор +</button>
+      </div>
       <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
         <span class="map-icon" aria-hidden="true"></span>
         Карта Марий Эл
@@ -101,6 +102,7 @@
           <summary>Управление</summary>
           <p><kbd>WASD</kbd> движение · <kbd>E</kbd> взаимодействие · <kbd>M</kbd> карта</p>
           <p>В транспорте <kbd>Пробел</kbd> тормоз. Пешком <kbd>Shift</kbd> бег.</p>
+          <p>В свободной поездке <kbd>1</kbd>–<kbd>3</kbd> оружие · <kbd>R</kbd> перезарядка. В выживании <kbd>Пробел</kbd> уклонение · <kbd>Z</kbd> бросок.</p>
           <p>В выживании <kbd>I</kbd> рюкзак · <kbd>1</kbd>–<kbd>5</kbd> быстрые слоты · <kbd>F</kbd> дверь · <kbd>C</kbd> присесть · <kbd>R</kbd> перезарядка.</p>
         </details>
       </details>
@@ -108,9 +110,9 @@
         <button id="explorationToggle" class="tool-button" type="button">Войти в исследование</button>
         <div id="explorationOptions" hidden>
           <label>Вождение <select id="explorationAssist"><option value="arcade">Аркадное</option><option value="balanced" selected>Сбалансированное</option><option value="realistic">Без помощи</option></select></label>
-          <label>Погода <select id="explorationWeather"><option value="live">Реальная</option><option value="clear">Сухо</option><option value="rain">Дождь</option><option value="snow">Снег</option><option value="ice">Гололёд</option></select></label>
+          <label>Погода <select id="explorationWeather"><option value="live">Реальная</option><option value="clear">Сухо</option><option value="rain">Дождь</option><option value="storm">Гроза</option><option value="clearing">После грозы</option><option value="snow">Снег</option><option value="ice">Гололёд</option></select></label>
           <label>Время <select id="explorationTime"><option value="live">Реальное</option><option value="dawn">Рассвет</option><option value="day">День</option><option value="dusk">Закат</option><option value="night">Ночь</option></select></label>
-          <label>Сезон <select id="explorationSeason"><option value="live">Текущий</option><option value="green">Лето</option><option value="autumn">Осень</option><option value="winter">Зима</option></select></label>
+          <label>Сезон <select id="explorationSeason"><option value="live">Текущий</option><option value="spring">Весна</option><option value="green">Лето</option><option value="autumn">Осень</option><option value="winter">Зима</option></select></label>
           <label>Столкновения <input type="checkbox" id="explorationCollision" checked></label>
           <label>Транспорт <select id="explorationVehicle"></select></label>
           <button id="explorationSpawn" class="tool-button" type="button">Сесть за руль</button>
@@ -169,6 +171,10 @@
         <span id="nitroPercent">100%</span>
       </div>
       <div class="speed-scale" aria-hidden="true"><div class="speed-fill"></div></div>
+      <div id="gearControls" class="manual-gear-controls" aria-label="Переключение передач" hidden>
+        <button id="gearDownButton" class="panel" type="button" aria-keyshortcuts="PageDown" aria-label="Передача ниже">−</button>
+        <button id="gearUpButton" class="panel" type="button" aria-keyshortcuts="PageUp" aria-label="Передача выше">+</button>
+      </div>
       <div id="surfaceStatus" class="surface-status"></div>
       <div id="driftStatus" class="drift-status" hidden></div>
     </section>
@@ -180,6 +186,9 @@
         <button id="touchSurvivalPace" type="button" class="touch-button touch-brake panel" hidden></button>
         <button id="touchNitro" type="button" class="touch-button touch-nitro panel" data-action="nitro" aria-label="Закись азота">N₂O</button>
         <button id="touchFire" type="button" class="touch-button touch-fire panel" data-action="fire" aria-label="Огонь" hidden>Огонь</button>
+        <button id="touchDodge" type="button" class="touch-button touch-brake panel" hidden>Уклон</button>
+        <button id="touchWeapon" type="button" class="touch-button touch-brake panel" hidden>Зарядить</button>
+        <button id="touchSwap" type="button" class="touch-button touch-brake panel" hidden>Сменить оружие</button>
       </div>
     </div>
 
@@ -338,6 +347,10 @@
             <option value="detail">Детальная</option>
           </select>
         </label>
+        <label class="setting-row" for="manualGearbox">
+          <span>Ручная коробка передач</span><input id="manualGearbox" type="checkbox" aria-describedby="gearboxHelp">
+        </label>
+        <small id="gearboxHelp">W — газ, S — тормоз. Page Up / Page Down или кнопки на приборной панели переключают передачи через N и R.</small>
       </div>
     </dialog>
     <aside id="survivalMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Зомби-выживание" hidden>

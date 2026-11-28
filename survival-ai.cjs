@@ -89,10 +89,16 @@ function updateZombies(room, living, noises, now, dt, hooks) {
   const { area } = room;
   const candidates = living.map((member) => ({ member, at: coordinates(area, member) }));
   const audible = noises.map((noise) => ({ ...noise, at: coordinates(area, noise) }));
+  let vocalBudget = 2;
   for (const z of room.zombies) {
     if (z.health <= 0) continue;
     const from = coordinates(area, z);
     if (z.resident && !candidates.some(({ at }) => distance(from, at) <= 94)) continue;
+    if (z.swing) {
+      if (z.swing.at <= now) hooks.finishAttack?.(room, z, now);
+      continue;
+    }
+    if (z.staggerUntil > now) continue;
 
     const staleTarget = z.pursuing && (z.pursuing.health <= 0 ||
       room.members && !room.members.has(z.pursuing.id));
@@ -116,6 +122,15 @@ function updateZombies(room, living, noises, now, dt, hooks) {
     }
 
     const prey = z.pursuing;
+    if (vocalBudget && !(z.vocalAt > now) && candidates.some(({ at }) => distance(from, at) < (prey ? 25 : 14))) {
+      const variation = stagger(z.id);
+      const scheduled = Number.isFinite(z.vocalAt);
+      z.vocalAt = now + (prey ? 3600 : 8700) + variation * 31;
+      if (scheduled || prey) {
+        hooks.vocalize?.(room, z, now, Boolean(prey));
+        vocalBudget--;
+      }
+    }
     if (prey?.health > 0 && floor(prey) === floor(z) && distance(z, prey) < (prey.vehicle ? 2.6 : 1.15) &&
         hooks.sees(room, z, prey)) {
       hooks.attack(room, z, prey, now);

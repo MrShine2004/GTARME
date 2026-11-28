@@ -43,6 +43,33 @@ test('an NPC report dispatches a police unit from a mapped station and it reache
   assert(![...fleet.vehicles.values()].some((v) => v.service?.callId === 'lake'));
 });
 
+test('a confirmed level three call brings a nearby patrol even with a full regular fleet', () => {
+  const clear = ({ x, y }) => !isWater(x, y) && shotBlocked(x, y, 0, 0) === null;
+  const fleet = new Fleet({ exitClear: clear });
+  const npc = new NpcTransport(fleet);
+  const police = new PoliceDispatch(npc);
+  const place = district.settlements.find(({ name, kind }) => name === 'Йошкар-Ола' && kind === 'city');
+  for (let index = 0; index < 72; index++) fleet.vehicles.set(`occupied:${index}`, { x: 0, y: index });
+  police.report('first', place, 1000, 'driver');
+  police.report('second', place, 1500, 'driver');
+  police.report('third', place, 2000, 'driver');
+  police.update(2100, 0.08, [{ ...place, mode: 'foot' }]);
+  const [call] = police.snapshot();
+  assert.equal(call.status, 'dispatched');
+  assert.equal(call.station, 'Ближайший патруль');
+  const unit = fleet.vehicles.get(call.unit);
+  const startGap = Math.hypot(unit.x - place.x, unit.y - place.y);
+  assert(startGap >= 145 && startGap <= 400);
+  assert.equal(fleet.vehicles.size, 73);
+  for (let now = 2200; now < 65000; now += 100) {
+    police.update(now, 0.1, []);
+    assert(clear(unit));
+    if (police.snapshot()[0].status === 'arrived') break;
+  }
+  assert.equal(police.snapshot()[0].status, 'arrived');
+  assert(Math.hypot(unit.x - place.x, unit.y - place.y) <= 42);
+});
+
 function arrivedScene(routes = {}) {
   const fleet = new Fleet({ sites: [], width: 1000, height: 1000 });
   let blocked = false;
@@ -132,7 +159,7 @@ test('vehicle pursuit starts through the road planner only with verified sight a
   assert.equal(unit.x, x);
 });
 
-test('an officer tagged out before detention cannot make an arrest', () => {
+test('an incapacitated officer cannot finish a detention', () => {
   const { dispatch, player, arrive } = arrivedScene();
   const players = new Map([['suspect', player]]);
   arrive();
