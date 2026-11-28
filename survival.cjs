@@ -599,10 +599,10 @@ class Survival {
     if (action === 'reload') {
       if (!weapon.ammo) return 'Этот предмет не перезаряжается.';
       if (member.reload) return 'Перезарядка уже идёт.';
-      if (gear.rounds >= weapon.magazine) return 'Магазин полный.';
-      if (!member[weapon.ammo]) return 'Нет подходящих патронов.';
+      if (gear.rounds >= weapon.magazine) return 'Оружие уже полностью заряжено.';
+      if (!member[weapon.ammo]) return 'Нет подходящих боеприпасов.';
       member.reload = { item: member.weapon, at: now + weapon.reload };
-      emit(room, member, member.weapon === 'shotgun' ? 'reload-shell' : 'reload', now);
+      emit(room, member, weapon.reloadSound || 'reload', now);
       return 'Перезарядка.';
     }
     if (member.reload || now - member.lastShot < weapon.delay) return '';
@@ -643,10 +643,10 @@ class Survival {
       }
       if (hit) hit.health = Math.max(0, hit.health - weapon.damage);
       room.flashes.push({ id: ++room.serial, x: member.x, y: member.y, angle, inside: member.inside,
-        length, melee: !weapon.ammo, until: now + 190 });
+        length, melee: !weapon.ammo, projectile: weapon.projectile, until: now + 190 });
     }
     room.noises.set(member.id, { x: member.x, y: member.y, inside: member.inside, range: weapon.noise, until: now + 6500 });
-    emit(room, member, member.weapon, now, weapon.ammo ? Math.max(35, weapon.noise) : 12);
+    emit(room, member, member.weapon, now, weapon.audible ?? (weapon.ammo ? Math.max(35, weapon.noise) : 12));
     return '';
   }
 

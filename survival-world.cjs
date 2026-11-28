@@ -36,6 +36,38 @@ const additionalLoot = new Map([
   [profiles.clinic, [[0, 2, 'bandage', 2], [1, 7, 'thermos', 1]]],
 ]);
 
+const weaponLoot = new Map([
+  [profiles.home, [[1, 6, 'bat', 1], [1, 19, 'hatchet', 1], [2, 26, 'spear', 1],
+    [1, 30, 'bolts', 4], [1, 47, 'rifleRounds', 5]]],
+  [profiles.work, [[0, 3, 'hatchet', 1], [1, 8, 'spear', 1], [2, 11, 'bolts', 4], [2, 32, 'rifleRounds', 5]]],
+  [profiles.shops, [[2, 9, 'bat', 1], [2, 13, 'hatchet', 1], [2, 14, 'bolts', 4], [2, 24, 'rifleRounds', 6]]],
+]);
+
+// Cumulative weights out of 144. One uncommon weapon and a small reserve per cabinet.
+const weaponCabinets = [
+  [4, 'revolver', 'ammo', 8],
+  [7, 'crossbow', 'bolts', 5],
+  [9, 'pumpShotgun', 'shells', 6],
+  [11, 'carbine', 'rifleRounds', 8],
+];
+
+function addWeaponLoot(stores, profile, houseSeed) {
+  const loot = weaponLoot.get(profile);
+  if (!loot) return;
+  const mixed = Math.imul(houseSeed ^ (houseSeed >>> 16), 0x45d9f3b);
+  const seed = (mixed ^ (mixed >>> 16)) >>> 0;
+  for (const [index, divisor, item, count] of loot) {
+    if (stores[index] && seed % divisor === 1) stores[index][item] = count;
+  }
+  const cabinet = stores[1];
+  if (profile !== profiles.home || !cabinet || cabinet.pistol || stores[2]?.shotgun) return;
+  const roll = seed % 144;
+  const cache = weaponCabinets.find(([limit]) => roll < limit);
+  if (!cache) return;
+  const [, weapon, ammo, count] = cache;
+  Object.assign(cabinet, { label: 'Шкаф с оружием', [weapon]: 1, [ammo]: Math.max(cabinet[ammo] || 0, count) });
+}
+
 function roads() {
   const cells = new Map();
   const segments = [];
@@ -193,6 +225,7 @@ function generate(shape, id) {
       if (houseSeed % divisor === 0) best.stores[Math.min(index, count - 1)][item] = stack;
     }
     if (profile === profiles.home && houseSeed % 23 === 8) best.stores[0].bandage = 1;
+    addWeaponLoot(best.stores, profile, houseSeed);
   }
   return best;
 }

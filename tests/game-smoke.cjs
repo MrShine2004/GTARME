@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 let namedDraws = 0;
+let paintCalls = null;
 const imageDraws = new Set();
 class MockPath { moveTo(...a) { valid(a); } lineTo(...a) { valid(a); } quadraticCurveTo(...a) { valid(a); } rect(...a) { valid(a); } closePath() {} }
 const gradient = { addColorStop() {} };
@@ -13,6 +14,7 @@ const ctx = new Proxy({}, { get(target, key) {
   if (typeof key === 'string' && key.startsWith('create')) return () => gradient;
   return target[key] || ((...args) => {
     valid(args);
+    if (paintCalls) paintCalls.push({ key, args, fill: target.fillStyle, stroke: target.strokeStyle });
     if (key === 'drawImage') {
       namedDraws += 1;
       if (args[0].filename) imageDraws.add(args[0].filename);
@@ -85,7 +87,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
     car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
-    updateCrossing, paintScene, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
+    updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
     survivalPace, updateSurvivalPace, receiveSurvival,
     setSurvivalForControls(self) { survivalWorld = { self }; },
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
@@ -374,6 +376,32 @@ for (const item of ['snacks', 'thermos', 'bandage', 'cloth', 'crowbar', 'flashli
   mixer.play(item);
   assert(gains.length > count, `${item} has an audible cue`);
 }
+const newWeapons = ['bat', 'hatchet', 'spear', 'revolver', 'crossbow', 'carbine', 'pumpShotgun'];
+const silhouettes = new Set();
+for (const weapon of newWeapons) {
+  const count = gains.length;
+  mixer.play(weapon);
+  assert(gains.length > count, `${weapon} has an audible attack cue`);
+  paintCalls = [];
+  game.paintPedestrian({ x: 0, y: 0, angle: 0, held: weapon }, '#52add1');
+  const parts = paintCalls.filter(({ key }) => key === 'fillRect').map(({ args, fill }) => [fill, ...args]);
+  assert(parts.length > 0, `${weapon} is visible in the character's hands`);
+  silhouettes.add(JSON.stringify(parts));
+}
+assert.equal(silhouettes.size, newWeapons.length, 'new weapons use distinct silhouettes');
+const beforeBolt = gains.length;
+mixer.play('reload-bolt');
+assert(gains.length > beforeBolt, 'the crossbow has its own reload cue');
+paintCalls = [];
+const roomBounds = { left: 0, top: 0, right: 20, bottom: 20 };
+window.SurvivalView.exterior(ctx, { bounds: roomBounds, openWorld: true, self: { inside: null },
+  team: [], zombies: [], buildings: [], ground: [], vehicles: [],
+  shots: [{ x: 8, y: 9, angle: 0, length: 4, inside: null, projectile: 'bolt' }],
+}, () => {}, () => {}, roomBounds, (actor) => actor);
+const boltTip = paintCalls.findLast(({ key }) => key === 'lineTo');
+assert.deepEqual(boltTip.args, [12, 9], 'the bolt ends at the server-authoritative hit position');
+assert.notEqual(boltTip.stroke, '#ffdb93', 'the bolt uses its own trace style');
+paintCalls = null;
 assert(window.test.cameraTargetZoom(720, 0, 5) > 2 * window.test.cameraTargetZoom(720, 0, 2));
 
 const inventoryElements = new Map();

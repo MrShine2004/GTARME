@@ -2283,6 +2283,39 @@
     view.restore();
   }
 
+  // Each rectangle is painted in the character's facing direction, from the hand forward.
+  const heldItemSprites = {
+    binoculars: [['#23272c', 0.35, -0.19, 0.32, 0.13], ['#23272c', 0.35, 0.06, 0.32, 0.13]],
+    flashlight: [['#23272c', 0.34, -0.085, 0.32, 0.17], ['#f8de98', 0.60, -0.11, 0.08, 0.22]],
+    pistol: [['#414c50', 0.42, -0.095, 0.25, 0.13]],
+    revolver: [['#624938', 0.40, -0.07, 0.17, 0.16], ['#8a9697', 0.53, -0.10, 0.13, 0.19],
+      ['#687779', 0.65, -0.06, 0.25, 0.10]],
+    shotgun: [['#78583e', 0.30, -0.12, 0.33, 0.24], ['#687679', 0.59, -0.095, 0.71, 0.16]],
+    pumpShotgun: [['#343e3f', 0.30, -0.13, 0.40, 0.24], ['#939c96', 0.63, -0.09, 0.87, 0.14],
+      ['#76875a', 0.88, -0.14, 0.32, 0.24], ['#444d46', 1.00, -0.14, 0.05, 0.24]],
+    carbine: [['#5f6d5e', 0.30, -0.11, 0.26, 0.19], ['#445557', 0.54, -0.12, 0.49, 0.21],
+      ['#859397', 1.00, -0.055, 0.38, 0.085], ['#90995f', 0.69, -0.08, 0.23, 0.07]],
+    crossbow: [['#6f523e', 0.37, -0.10, 0.61, 0.19], ['#789593', 0.72, -0.44, 0.12, 0.88],
+      ['#c4dfbd', 0.83, -0.035, 0.29, 0.065]],
+    hammer: [['#272b2a', 0.42, -0.095, 0.44, 0.13], ['#272b2a', 0.76, -0.23, 0.13, 0.37]],
+    knife: [['#dde3e4', 0.42, -0.095, 0.38, 0.13]],
+    boards: [['#b78048', 0.42, -0.095, 0.68, 0.13]],
+    crowbar: [['#963e34', 0.42, -0.095, 0.62, 0.13], ['#963e34', 0.94, -0.20, 0.10, 0.23]],
+    bat: [['#b18b59', 0.43, -0.07, 0.63, 0.14], ['#623f2d', 0.42, -0.08, 0.20, 0.16],
+      ['#ba9366', 0.92, -0.13, 0.30, 0.26]],
+    hatchet: [['#af7f62', 0.45, -0.07, 0.54, 0.14], ['#91a2a5', 0.89, -0.30, 0.18, 0.42],
+      ['#cad5d4', 0.92, -0.32, 0.18, 0.11]],
+    spear: [['#a99163', -0.10, -0.07, 1.42, 0.12], ['#82908e', 1.30, -0.10, 0.20, 0.18],
+      ['#c1d0c7', 1.49, -0.053, 0.16, 0.10]],
+    water: [['#669cbe', 0.36, -0.14, 0.27, 0.28]],
+    food: [['#c3956d', 0.36, -0.14, 0.27, 0.28]],
+    kits: [['#f1ecd8', 0.36, -0.14, 0.27, 0.28]],
+    fuel: [['#af4e3e', 0.36, -0.14, 0.27, 0.28]],
+    snacks: [['#d8b283', 0.36, -0.14, 0.27, 0.28]],
+    thermos: [['#627e72', 0.36, -0.14, 0.27, 0.28]],
+    bandage: [['#ddd9c8', 0.36, -0.14, 0.27, 0.28]],
+  };
+
   function paintPedestrian(person, color) {
     view.save();
     view.translate(person.x, person.y);
@@ -2326,30 +2359,10 @@
     view.beginPath();
     view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
     view.fill();
-    if (!person.zombie && person.held) {
-      view.fillStyle = '#23272c';
-      if (person.held === 'binoculars') {
-        view.fillRect(0.35, -0.19, 0.32, 0.13);
-        view.fillRect(0.35, 0.06, 0.32, 0.13);
-      } else if (person.held === 'flashlight') {
-        view.fillRect(0.34, -0.085, 0.32, 0.17);
-        view.fillStyle = '#f8de98';
-        view.fillRect(0.60, -0.11, 0.08, 0.22);
-      } else {
-        const length = { pistol: 0.25, shotgun: 0.88, hammer: 0.44, knife: 0.38, boards: 0.68, crowbar: 0.62 }[person.held];
-        if (length) {
-          view.fillStyle = { knife: '#dde3e4', boards: '#b78048', crowbar: '#963e34' }[person.held] || '#272b2a';
-          view.fillRect(0.42, -0.095, length, 0.13);
-          if (person.held === 'hammer') view.fillRect(0.76, -0.23, 0.13, 0.37);
-          if (person.held === 'crowbar') view.fillRect(0.94, -0.20, 0.10, 0.23);
-        } else {
-          const color = { water: '#669cbe', food: '#c3956d', kits: '#f1ecd8', fuel: '#af4e3e',
-            snacks: '#d8b283', thermos: '#627e72', bandage: '#ddd9c8' }[person.held];
-          if (color) {
-            view.fillStyle = color;
-            view.fillRect(0.36, -0.14, 0.27, 0.28);
-          }
-        }
+    if (!person.zombie && Object.hasOwn(heldItemSprites, person.held)) {
+      for (const [partColor, x, y, width, height] of heldItemSprites[person.held]) {
+        view.fillStyle = partColor;
+        view.fillRect(x, y, width, height);
       }
     }
     view.restore();

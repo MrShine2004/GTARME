@@ -34,6 +34,10 @@
       if (shot.inside !== world.self.inside) continue;
       const point = project(shot, true);
       const length = shot.length * (shot.inside ? world.buildings.find(({ id }) => id === shot.inside).scale : 1);
+      if (shot.projectile === 'bolt') {
+        paintBolt(ctx, point, length);
+        continue;
+      }
       ctx.strokeStyle = shot.melee ? '#a0cbce' : '#ffdb93';
       ctx.lineWidth = shot.melee ? 0.13 : 0.095;
       ctx.beginPath();
@@ -44,6 +48,28 @@
       }
       ctx.stroke();
     }
+  }
+
+  function paintBolt(ctx, point, length) {
+    const dx = Math.cos(point.angle), dy = Math.sin(point.angle);
+    const shaftStart = Math.max(0, length - 0.66);
+    const endX = point.x + dx * length, endY = point.y + dy * length;
+    ctx.save();
+    ctx.strokeStyle = '#b6d9cd88';
+    ctx.lineWidth = 0.075;
+    ctx.setLineDash([0.36, 0.28]);
+    ctx.beginPath();
+    ctx.moveTo(point.x, point.y);
+    ctx.lineTo(point.x + dx * shaftStart, point.y + dy * shaftStart);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#dcf1d2';
+    ctx.lineWidth = 0.13;
+    ctx.beginPath();
+    ctx.moveTo(point.x + dx * shaftStart, point.y + dy * shaftStart);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function exterior(ctx, world, paintPedestrian, paintVehicle, bounds, renderActor) {

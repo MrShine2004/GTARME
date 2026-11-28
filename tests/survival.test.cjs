@@ -9,6 +9,7 @@ const { areaFor } = require('../survival-areas.cjs');
 const { rayBuilding } = require('../dist/geography.js');
 const { district } = require('../world-geography.cjs');
 const { spawnAt } = require('../survival-world.cjs');
+const items = require('../dist/survival-items.js');
 const { coordinates, streamResidents, supplyCount, migrations, drySegment } = require('../survival-population.cjs');
 const { loadTransport, worldSite } = require('../survival-transport.cjs');
 
@@ -328,6 +329,104 @@ test('a survivor starts in weather-appropriate clothes and can load a found pist
   assert.equal(reloaded.equipment.pistol.rounds, 5);
   assert.equal(reloaded.inventory.ammo, undefined);
   assert.equal(reloaded.inventory.shells, 3);
+});
+
+test('new weapons use their own ammo, attack shape and wear in both clients', () => {
+  const service = new Survival();
+  let now = 10000, serial = 0;
+  const send = (id, action, options = {}, angle = 0) => service.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options }, survivalMove: { angle },
+  }, now, true);
+  const { code } = send('shooter', 'create');
+  send('partner', 'join', { code });
+  const room = service.membership.get('shooter');
+  const [, store] = combatTestRooms(room);
+  const shooter = room.members.get('shooter'), partner = room.members.get('partner');
+  Object.assign(shooter, { x: 6, y: 7, inside: store.id });
+  Object.assign(partner, { x: 7, y: 7, inside: store.id });
+  const target = { id: 820, x: 6, y: 6.1, inside: store.id, health: 2 };
+  room.zombies = [target];
+  const heading = rotation(store) - Math.PI / 2;
+
+  for (const item of ['bat', 'hatchet', 'spear', 'revolver', 'crossbow', 'carbine', 'pumpShotgun']) {
+    now += 3000;
+    room.flashes.length = 0;
+    room.effects.length = 0;
+    target.health = 2;
+    const { weapon } = items[item];
+    shooter[item] = 1;
+    shooter.gear[item] = { rounds: 0, condition: 100 };
+    assert.equal(send('shooter', 'equip', { item }).self.weapon, item);
+    if (weapon.ammo) {
+      const wrongAmmo = weapon.ammo === 'ammo' ? 'shells' : 'ammo';
+      shooter[wrongAmmo] = 5;
+      assert.match(send('shooter', 'reload').self.ack.message, /Нет подходящих/);
+      shooter[weapon.ammo] = weapon.magazine + 1;
+      const reload = send('shooter', 'reload');
+      assert.equal(reload.self.reloading, true);
+      assert.equal(reload.sounds.at(-1).kind, weapon.reloadSound || 'reload');
+      assert.equal(send('shooter', 'fire', {}, heading).shots.length, 0);
+      now += weapon.reload;
+    }
+
+    const result = send('shooter', 'fire', {}, heading);
+    const shotCount = weapon.pellets || 1;
+    assert.equal(result.shots.length, shotCount, item);
+    assert(target.health < 2, `${item} hits a nearby zombie`);
+    assert.equal(result.shots[0].projectile, weapon.projectile);
+    if (weapon.ammo) {
+      assert.equal(result.self.equipment[item].rounds, weapon.magazine - 1);
+      assert.equal(result.self.inventory[weapon.ammo], 1);
+      shooter[weapon.ammo] = 0;
+      shooter.ammo = shooter.shells = 0;
+    } else {
+      assert.equal(result.self.equipment[item].condition, 100 - weapon.wear);
+      assert.equal(result.shots[0].melee, true);
+    }
+    assert.equal(room.noises.get('shooter').range, weapon.noise);
+    const shared = service.sync('partner', {}, now, true);
+    assert.equal(shared.team.find(({ id }) => id === 'shooter').held, item);
+    assert.deepEqual(shared.shots, result.shots);
+    assert.equal(shared.sounds.at(-1).kind, item);
+    assert.equal(send('shooter', 'fire', {}, heading).shots.length, shotCount, 'server rejects a second immediate shot');
+    send('shooter', 'unequip', { item });
+    shooter[item] = 0;
+    delete shooter.gear[item];
+  }
+});
+
+test('a crossbow bolt stops at furniture and does not carry noise as far as gunfire', () => {
+  const service = new Survival();
+  let serial = 0;
+  const send = (id, action, options, now, angle = 0) => service.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options }, survivalMove: { angle },
+  }, now, true);
+  const { code } = send('shooter', 'create', {}, 10000);
+  send('partner', 'join', { code }, 10000);
+  const room = service.membership.get('shooter');
+  const [, store] = combatTestRooms(room);
+  const shooter = room.members.get('shooter'), partner = room.members.get('partner');
+  const origin = room.area.origin;
+  Object.assign(shooter, { ...origin, crossbow: 1, revolver: 1 });
+  Object.assign(partner, { x: origin.x + 18, y: origin.y });
+  shooter.gear.crossbow = { rounds: 1, condition: 100 };
+  shooter.gear.revolver = { rounds: 1, condition: 100 };
+  send('shooter', 'equip', { item: 'crossbow' }, 10000);
+  send('shooter', 'fire', {}, 10500);
+  const quiet = service.sync('partner', {}, 10500, true);
+  assert(!quiet.sounds.some(({ kind }) => kind === 'crossbow'));
+  send('shooter', 'equip', { item: 'revolver' }, 12000);
+  send('shooter', 'fire', {}, 12100);
+  assert(service.sync('partner', {}, 12100, true).sounds.some(({ kind }) => kind === 'revolver'));
+
+  const target = { id: 821, x: 2, y: 0.8, inside: store.id, health: 2 };
+  room.zombies = [target];
+  Object.assign(shooter, { x: 2, y: 4, inside: store.id, bolts: 1 });
+  send('shooter', 'equip', { item: 'crossbow' }, 13000);
+  send('shooter', 'reload', {}, 13000);
+  const fired = send('shooter', 'fire', {}, 16000, rotation(store) - Math.PI / 2);
+  assert.equal(target.health, 2);
+  assert(fired.shots.findLast(({ projectile, inside }) => projectile === 'bolt' && inside === store.id).length < 2.2);
 });
 
 test('binoculars extend directional sight without exposing targets behind walls', () => {
