@@ -115,8 +115,11 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   pointer-events: none;
 }
 .satellite-world.is-active { visibility: visible; }
+/* Keep the Google renderer visible to the browser while it prepares its first tiles. */
+.google-satellite:not(.is-active) { visibility: visible; opacity: 0; }
 .google-satellite.is-active { pointer-events: auto; }
-.game:has(#mapPanel[open]) > #googleWorld { visibility: hidden; }
+.game:has(#mapPanel[open]) > #googleWorld { opacity: 0; pointer-events: none; }
+.game.google-visible .mini-map-wrap { display: none; }
 .google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 var(--google-attribution-inset, 32px)); }
 .game.google-visible .dashboard, .game.google-visible .driving-tools,
 .game.google-visible .touch-controls, .game.google-visible .ferry-prompt { margin-bottom: calc(var(--google-attribution-inset, 32px) - 4px); }
