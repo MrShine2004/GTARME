@@ -774,7 +774,9 @@
   }
 
   const installedDetails = new Map();
+  const propBounds = ({ x, y }) => ({ left: x - 3, top: y - 3, right: x + 3, bottom: y + 3 });
   function attachDetails(records, region) {
+    const changes = [];
     for (const { id, layer, geometry } of records) {
       const key = `${region}:${id}`;
       const known = installedDetails.get(key);
@@ -791,18 +793,23 @@
         feature = geometry;
         useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => tile.props.push(feature));
       } else feature = indexLand(layer, geometry);
-      if (feature) installedDetails.set(key, { feature, references: 1 });
+      if (feature) {
+        installedDetails.set(key, { feature, references: 1 });
+        changes.push(layer === 'props' ? propBounds(feature) : feature.bounds);
+      }
     }
-    invalidateDetails();
+    invalidateDetails(changes);
   }
 
   function detachDetails(records, region) {
+    const changes = [];
     for (const { id, layer } of records) {
       const key = `${region}:${id}`;
       const entry = installedDetails.get(key);
       if (!entry || --entry.references > 0) continue;
       const { feature } = entry;
       installedDetails.delete(key);
+      changes.push(layer === 'props' ? propBounds(feature) : feature.bounds);
       if (layer === 'buildings') {
         const { left, top, right, bottom } = feature.bounds;
         useTiles(left - 5, top - 5, right + 5, bottom + 5, (tile) => { tile.buildings = tile.buildings.filter((item) => item !== feature); }, false);
@@ -818,21 +825,35 @@
         });
       }
     }
-    invalidateDetails();
+    invalidateDetails(changes);
   }
 
   let geometryRevision = 0;
-  function invalidateDetails() {
+  function invalidateDetails(changes) {
+    if (!changes.length) return;
     geometryRevision++;
-    sceneCache.clear();
-    satelliteSceneCache.clear();
-    vegetation.clear();
-    groundWeather.invalidate();
+    const area = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    for (const { left, top, right, bottom } of changes) {
+      area.left = Math.min(area.left, left);
+      area.top = Math.min(area.top, top);
+      area.right = Math.max(area.right, right);
+      area.bottom = Math.max(area.bottom, bottom);
+      for (let row = rowAt(top - 5); row <= rowAt(bottom + 5); row++) {
+        for (let col = columnAt(left - 5); col <= columnAt(right + 5); col++) {
+          const key = tileKey(col, row);
+          sceneCache.delete(key);
+          satelliteSceneCache.delete(key);
+          vegetation.delete(key);
+        }
+      }
+    }
+    groundWeather.invalidate(area);
   }
 
   const dem = window.ElevationData;
   const demBounds = dem && window.DriveGeography.rasterBounds(geoGrid, dem);
   const groundWeather = window.SurfaceWeather.create({
+    workBudgetMs: 3,
     ground: surfaceAt,
     clear: (x, y) => x >= 0 && y >= 0 && x < width && y < height && dry(x, y) && !hitsBuilding(x, y),
     elevation: (x, y) => window.SurfaceWeather.elevationAt(dem, demBounds, x, y),
@@ -856,8 +877,10 @@
   let pendingDeparture = null;
   let detailsLoading = false;
 
-  function detailAround({ x, y }, margin = 460) {
-    return detailChunks.ensure({ left: x - margin, right: x + margin, top: y - margin, bottom: y + margin });
+  function detailAround({ x, y }, margin = 460, preload = margin) {
+    const box = (reach) => ({ left: x - reach, right: x + reach, top: y - reach, bottom: y + reach });
+    const local = box(margin);
+    return detailChunks.ensure(local, preload === margin ? local : box(preload));
   }
 
   const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
@@ -1687,13 +1710,15 @@
 
   function buildingAt(x, y) {
     for (const building of tileAt(x, y).buildings) {
-      if (distance(x, y, building.x, building.y) > building.radius + 0.2) continue;
       if (building.rings) {
+        const { left, top, right, bottom } = building.bounds;
+        if (x < left || y < top || x > right || y > bottom) continue;
         if (window.DriveGeography.containsBuilding(building.rings, x, y)) return building;
         continue;
       }
       const dx = x - building.x;
       const dy = y - building.y;
+      if (dx * dx + dy * dy > (building.radius + 0.2) ** 2) continue;
       const cosine = Math.cos(building.angle || 0);
       const sine = Math.sin(building.angle || 0);
       if (Math.abs(dx * cosine + dy * sine) < building.width / 2 && Math.abs(dy * cosine - dx * sine) < building.height / 2) return building;
@@ -1707,11 +1732,12 @@
     for (const prop of tileAt(x, y).props) {
       const dx = x - prop.x;
       const dy = y - prop.y;
+      if (Math.abs(dx) > 2.3 || Math.abs(dy) > 2.3) continue;
       const cosine = Math.cos(prop.angle);
       const sine = Math.sin(prop.angle);
       if (Math.abs(dx * cosine + dy * sine) < 2.08 && Math.abs(dy * cosine - dx * sine) < 0.86) return prop;
     }
-    return treesForTile(columnAt(x), rowAt(y)).find((tree) => tree.size > 3.5 && distance(x, y, tree.x, tree.y) < 0.46);
+    return treesForTile(columnAt(x), rowAt(y)).find((tree) => tree.size > 3.5 && (x - tree.x) ** 2 + (y - tree.y) ** 2 < 0.46 ** 2);
   }
 
   function hitsProps(x, y) { return Boolean(propAt(x, y)); }
@@ -3704,13 +3730,14 @@
     const focus = activeActor();
     if (location.protocol === 'file:') weather.update(now, focus.x, focus.y);
     groundWeather.update(dt, focus.x, focus.y, weather.current);
-    const loading = !pendingDeparture && !detailAround(focus);
+    const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
+    const loading = !pendingDeparture && !detailAround(focus, Math.max(30, speed * 0.75), 1100 + speed * 3);
     if (loading !== detailsLoading) {
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');
     }
     const paused = mapOpen || settingsOpen || gameMenu.open || races.isDialogOpen() ||
-      (vehicleCommand && vehicleCommand.request.action !== 'takeover') || detailsLoading;
+      (vehicleCommand && vehicleCommand.request.action !== 'takeover') || pendingDeparture || detailsLoading;
     if (!canDrive()) nitroActive = false;
     if (!paused) {
       if (crossing) updateCrossing(dt);
@@ -3749,7 +3776,7 @@
   }
 
   function canDrive() {
-    return playerMode === 'car' && !detailsLoading && !vehicleCommand && !crossing && !mapOpen && !settingsOpen &&
+    return playerMode === 'car' && !detailsLoading && !pendingDeparture && !vehicleCommand && !crossing && !mapOpen && !settingsOpen &&
       !gameMenu.open && !races.isDialogOpen() && !races.waitingForStart();
   }
 

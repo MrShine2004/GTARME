@@ -90,6 +90,59 @@ test('detailed imagery is requested from Terrascope only for the visible region'
   assert.equal(requests.length, alreadyRequested);
 });
 
+test('driving can continue while distant detail loads, but needs nearby geometry fully indexed', async () => {
+  const window = { DriveGeography: geo };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/geo-chunks.js'), 'utf8'), { window });
+  const manifest = { regions: [{ id: 'test', cellSize: 1000, tiles: { '0:0': 'a', '1:0': 'b' } }] };
+  const scheduled = [], requested = [], batchSizes = [];
+  let now = 0, releaseNext;
+  const next = new Promise((resolve) => { releaseNext = resolve; });
+  const loader = window.DriveGeoChunks.create({ manifest,
+    schedule: (task) => scheduled.push(task), clock: () => now,
+    fetchChunk: (file) => { requested.push(file); return file === 'a' ? [0] : next; },
+    attach(records) { batchSizes.push(records.length); now += 3; }, detach: assert.fail,
+  });
+  const local = { left: 800, right: 940, top: 100, bottom: 200 };
+  const crossing = { ...local, right: 1040 };
+  assert.equal(loader.ensure(local, crossing), false);
+  await new Promise(setImmediate);
+  assert.deepEqual(requested, ['a', 'b']);
+  scheduled.shift()();
+  assert.equal(loader.ensure(local, crossing), true, 'network work ahead does not stop the car');
+  assert.equal(loader.ensure(crossing), false, 'unloaded geometry at the car still blocks movement');
+  releaseNext(Array.from({ length: 130 }, (_, i) => i));
+  await new Promise(setImmediate);
+  scheduled.shift()();
+  assert.equal(loader.ensure(crossing), false, 'a partially indexed chunk is not ready');
+  while (scheduled.length) scheduled.shift()();
+  assert.equal(loader.ensure(crossing), true);
+  assert.deepEqual(batchSizes, [1, 64, 64, 2]);
+  assert.deepEqual(requested, ['a', 'b'], 'changing safety bounds reuses the existing request');
+});
+
+test('an archive image becomes drawable only after decoding', async () => {
+  let finishDecode, redraws = 0;
+  class Image {
+    addEventListener(name, callback) { if (name === 'load') this.load = callback; }
+    set src(_) { this.load(); }
+    decode() { return new Promise((resolve) => { finishDecode = resolve; }); }
+  }
+  const window = { DriveGeography: geo, location: { protocol: 'https:' } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/local-imagery.js'), 'utf8'), { window, Image, performance });
+  const sources = [{ id: 'archive', crs: 'EPSG:4326', resolutionM: 10, tiles: [
+    { filename: 'archive.webp', west: 47, north: 57, east: 48, south: 56 },
+  ] }];
+  const imagery = window.LocalImagery.create(grid, sources, () => redraws++);
+  const { x, y } = grid.toWorld(47.5, 56.5);
+  const view = { box: { left: x - 10, top: y - 10, right: x + 10, bottom: y + 10 } };
+  imagery.update([view]);
+  assert.equal(imagery.ready(view).length, 0);
+  finishDecode();
+  await new Promise(setImmediate);
+  assert.equal(redraws, 1);
+  assert.equal(imagery.ready(view)[0]?.filename, 'archive.webp');
+});
+
 test('online imagery aims for device resolution and obeys the available zoom range', () => {
   const window = { DriveGeography: geo };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/yandex-imagery.js'), 'utf8'), { window, performance });

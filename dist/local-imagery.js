@@ -7,6 +7,8 @@
       return { ...bounds, filename: tile.filename, source };
     })).sort((a, b) => b.source.resolutionM - a.source.resolutionM);
     const cache = new Map();
+    const regionalAssets = new Map();
+    let drawable;
     const intersects = (asset, left, top, right, bottom) => asset.left < right && asset.top < bottom &&
       asset.left + asset.width > left && asset.top + asset.height > top;
     const overviewTiles = assets.filter((asset) => asset.source.overviewOnly);
@@ -20,6 +22,28 @@
     function visible(asset, { box, overview = false, detail = true }) {
       if (asset.source.overviewOnly ? !overview : !detail) return false;
       return intersects(asset, box.left, box.top, box.right, box.bottom);
+    }
+
+    function regionalAsset(column, row, resolution, step) {
+      const key = `${resolution}:${column}:${row}`;
+      let asset = regionalAssets.get(key);
+      if (asset) return asset;
+      const x = column * step, y = row * step;
+      const a = grid.toGeo(x, y), b = grid.toGeo(x + step, y + step);
+      const params = new URLSearchParams({
+        SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap',
+        LAYERS: 'esa-worldcover-s2rgbnir-10m-2021-v2_tcc', STYLES: '', CRS: 'EPSG:4326',
+        BBOX: [b.lat, a.lon, a.lat, b.lon].map((value) => value.toFixed(9)).join(','),
+        WIDTH: '384', HEIGHT: '384', FORMAT: 'image/jpeg', TIME: '2021-01-01',
+      });
+      asset = {
+        filename: `https://titiler.terrascope.be/wms?${params}`,
+        left: x, top: y, width: step, height: step, regional: true,
+        source: { id: 'worldcover-stream', resolutionM: resolution, date: '2021' },
+      };
+      regionalAssets.set(key, asset);
+      if (regionalAssets.size > 128) regionalAssets.delete(regionalAssets.keys().next().value);
+      return asset;
     }
 
     function regionalTiles({ box, detail = true, network, metersPerPixel = 10 }) {
@@ -38,18 +62,7 @@
           if (assets.some((asset) => asset.source.resolutionM <= resolution &&
               asset.left <= needed.left && asset.left + asset.width >= needed.right &&
               asset.top <= needed.top && asset.top + asset.height >= needed.bottom)) continue;
-          const a = grid.toGeo(x, y), b = grid.toGeo(x + step, y + step);
-          const params = new URLSearchParams({
-            SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap',
-            LAYERS: 'esa-worldcover-s2rgbnir-10m-2021-v2_tcc', STYLES: '', CRS: 'EPSG:4326',
-            BBOX: [b.lat, a.lon, a.lat, b.lon].map((value) => value.toFixed(9)).join(','),
-            WIDTH: '384', HEIGHT: '384', FORMAT: 'image/jpeg', TIME: '2021-01-01',
-          });
-          tiles.push({
-            filename: `https://titiler.terrascope.be/wms?${params}`,
-            left: x, top: y, width: step, height: step, regional: true,
-            source: { id: 'worldcover-stream', resolutionM: resolution, date: '2021' },
-          });
+          tiles.push(regionalAsset(column, row, resolution, step));
         }
       }
       return tiles;
@@ -68,25 +81,36 @@
           continue;
         }
         const image = new Image();
-        const request = { image, asset, ready: false, retryAt: 0 };
+        image.decoding = 'async';
+        const request = { asset: { ...asset, image }, ready: false, retryAt: 0 };
         cache.set(asset.filename, request);
-        image.addEventListener('load', () => {
+        function reveal() {
+          if (cache.get(asset.filename) !== request) return;
           request.ready = true;
+          drawable = null;
           repaint();
+        }
+        function retry() { request.retryAt = performance.now() + 30000; }
+        image.addEventListener('load', () => {
+          if (typeof image.decode === 'function') image.decode().then(reveal, retry);
+          else reveal();
         });
-        image.addEventListener('error', () => { request.retryAt = performance.now() + 30000; });
+        image.addEventListener('error', retry);
         image.src = asset.filename;
       }
       for (const filename of cache.keys()) {
         if (cache.size <= 32) break;
-        if (!needed.has(filename)) cache.delete(filename);
+        if (!needed.has(filename)) {
+          if (cache.get(filename).ready) drawable = null;
+          cache.delete(filename);
+        }
       }
     }
 
     function ready(view) {
-      return [...cache.values()].filter(({ asset, ready }) => ready && visible(asset, view))
-        .sort((a, b) => b.asset.source.resolutionM - a.asset.source.resolutionM || Number(!!b.asset.regional) - Number(!!a.asset.regional))
-        .map(({ asset, image }) => ({ ...asset, image }));
+      drawable ??= [...cache.values()].filter(({ ready }) => ready).map(({ asset }) => asset)
+        .sort((a, b) => b.source.resolutionM - a.source.resolutionM || Number(!!b.regional) - Number(!!a.regional));
+      return drawable.filter((asset) => visible(asset, view));
     }
 
     return { update, ready };

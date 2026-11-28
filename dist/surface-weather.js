@@ -22,8 +22,10 @@
       (values[i + data.columns] * (1 - t) + values[i + data.columns + 1] * t) * s;
   }
 
-  function create({ ground, clear, sheltered, elevation, canvas = typeof document === 'undefined' ? null : () => document.createElement('canvas') }) {
+  function create({ ground, clear, sheltered, elevation, workBudgetMs = 0, clock = () => performance.now(),
+    canvas = typeof document === 'undefined' ? null : () => document.createElement('canvas') }) {
     const patches = new Map(), regions = new Map(), terrainTiles = new Map();
+    const unfinished = new Map();
     let current = { wet: 0, snow: 0, ice: 0, melt: 0 };
 
     function update(dt, x, y, weather) {
@@ -112,31 +114,49 @@
         blend(random(gx, gy + 1, 31), random(gx + 1, gy + 1, 31), tx), ty);
     }
 
-    function terrainTile(i, j) {
+    function terrainTile(i, j, deadline) {
       const key = `${i}:${j}`;
       if (terrainTiles.has(key)) return terrainTiles.get(key);
-      const snow = canvas(), wet = canvas();
-      snow.width = snow.height = wet.width = wet.height = pixels;
-      const snowCtx = snow.getContext('2d'), wetCtx = wet.getContext('2d');
-      const snowImage = snowCtx.createImageData(pixels, pixels), wetImage = wetCtx.createImageData(pixels, pixels);
-      for (let row = 0; row < pixels; row++) for (let col = 0; col < pixels; col++) {
-        const x = (i + (col + 0.5) / pixels) * tileSize, y = (j + (row + 0.5) / pixels) * tileSize;
-        if (!clear(x, y)) continue;
-        const material = ground(x, y), paved = material === 'asphalt' || material === 'stone';
-        const t = texture(x, y), grain = random(i * pixels + col, j * pixels + row, 32);
-        const pixel = (row * pixels + col) * 4, light = t * 14 + grain * 9;
-        const shelter = sheltered(x, y);
-        snowImage.data.set([212 + light, 224 + light, 231 + light,
-          paved ? 20 + t * 77 + shelter * 18 : 154 + t * 61 + shelter * 12], pixel);
-        wetImage.data.set([36 + light / 3, 53 + light / 3, 54 + light / 2,
-          paved ? 114 + t * 47 : 65 + t * 58], pixel);
+      let tile = unfinished.get(key);
+      if (!tile) {
+        const snow = canvas(), wet = canvas();
+        snow.width = snow.height = wet.width = wet.height = pixels;
+        const snowCtx = snow.getContext('2d'), wetCtx = wet.getContext('2d');
+        tile = { i, j, row: 0, snow, wet, snowCtx, wetCtx,
+          snowImage: snowCtx.createImageData(pixels, pixels), wetImage: wetCtx.createImageData(pixels, pixels) };
+        if (unfinished.size >= 8) unfinished.delete(unfinished.keys().next().value);
+        unfinished.set(key, tile);
+      }
+      const { snowCtx, wetCtx, snowImage, wetImage } = tile;
+      const snowData = snowImage.data, wetData = wetImage.data;
+      while (tile.row < pixels) {
+        const row = tile.row++;
+        const y = (j + (row + 0.5) / pixels) * tileSize;
+        for (let col = 0; col < pixels; col++) {
+          const x = (i + (col + 0.5) / pixels) * tileSize;
+          if (!clear(x, y)) continue;
+          const material = ground(x, y), paved = material === 'asphalt' || material === 'stone';
+          const t = texture(x, y), grain = random(i * pixels + col, j * pixels + row, 32);
+          const pixel = (row * pixels + col) * 4, light = t * 14 + grain * 9;
+          const shelter = sheltered(x, y);
+          snowData[pixel] = 212 + light;
+          snowData[pixel + 1] = 224 + light;
+          snowData[pixel + 2] = 231 + light;
+          snowData[pixel + 3] = paved ? 20 + t * 77 + shelter * 18 : 154 + t * 61 + shelter * 12;
+          wetData[pixel] = 36 + light / 3;
+          wetData[pixel + 1] = 53 + light / 3;
+          wetData[pixel + 2] = 54 + light / 2;
+          wetData[pixel + 3] = paved ? 114 + t * 47 : 65 + t * 58;
+        }
+        if (workBudgetMs && clock() >= deadline && tile.row < pixels) return null;
       }
       snowCtx.putImageData(snowImage, 0, 0);
       wetCtx.putImageData(wetImage, 0, 0);
-      const tile = { snow, wet };
+      const ready = { i, j, snow: tile.snow, wet: tile.wet };
+      unfinished.delete(key);
       if (terrainTiles.size >= 56) terrainTiles.delete(terrainTiles.keys().next().value);
-      terrainTiles.set(key, tile);
-      return tile;
+      terrainTiles.set(key, ready);
+      return ready;
     }
 
     function paint(ctx, box, coverIntensity = 1) {
@@ -149,13 +169,25 @@
       ctx.save();
       if (canvas && coverIntensity > 0 && (current.snow > 0.025 || current.wet > 0.025)) {
         ctx.imageSmoothingEnabled = true;
-        for (let i = Math.floor(box.left / tileSize); i <= Math.floor(box.right / tileSize); i++) {
-          for (let j = Math.floor(box.top / tileSize); j <= Math.floor(box.bottom / tileSize); j++) {
-            const tile = terrainTile(i, j);
+        const left = Math.floor(box.left / tileSize), right = Math.floor(box.right / tileSize);
+        const top = Math.floor(box.top / tileSize), bottom = Math.floor(box.bottom / tileSize);
+        const deadline = workBudgetMs ? clock() + workBudgetMs : Infinity;
+        for (let i = left; i <= right; i++) {
+          for (let j = top; j <= bottom; j++) {
+            const tile = terrainTiles.get(`${i}:${j}`) || (clock() < deadline ? terrainTile(i, j, deadline) : null);
+            if (!tile) continue;
             for (const kind of ['wet', 'snow']) {
               if (current[kind] <= 0.025) continue;
               ctx.globalAlpha = coverIntensity * current[kind] ** (kind === 'snow' ? 0.84 : 1.15);
               ctx.drawImage(tile[kind], i * tileSize, j * tileSize, tileSize, tileSize);
+            }
+          }
+        }
+        // Build a small fringe before it enters the view, using the same frame budget.
+        if (workBudgetMs && (right - left + 3) * (bottom - top + 3) < 56) {
+          for (let i = left - 1; i <= right + 1 && clock() < deadline; i++) {
+            for (let j = top - 1; j <= bottom + 1 && clock() < deadline; j++) {
+              if (i < left || i > right || j < top || j > bottom) terrainTile(i, j, deadline);
             }
           }
         }
@@ -196,7 +228,24 @@
       }
       ctx.restore();
     }
-    return { update, at, paint, invalidate() { patches.clear(); terrainTiles.clear(); } };
+    function invalidate(box) {
+      if (!box) {
+        patches.clear();
+        terrainTiles.clear();
+        unfinished.clear();
+        return;
+      }
+      for (const [key, { x, y }] of patches) {
+        if (x >= box.left - step && x <= box.right + step && y >= box.top - step && y <= box.bottom + step) patches.delete(key);
+      }
+      for (const tiles of [terrainTiles, unfinished]) {
+        for (const [key, { i, j }] of tiles) {
+          const x = i * tileSize, y = j * tileSize;
+          if (x <= box.right + 5 && x + tileSize >= box.left - 5 && y <= box.bottom + 5 && y + tileSize >= box.top - 5) tiles.delete(key);
+        }
+      }
+    }
+    return { update, at, paint, invalidate };
   }
   return { create, elevationAt };
 });

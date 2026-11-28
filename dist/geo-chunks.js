@@ -1,49 +1,86 @@
 (() => {
   'use strict';
 
-  function create({ manifest, attach, detach, fetchChunk }) {
+  function create({ manifest, attach, detach, fetchChunk, schedule = requestAnimationFrame, clock = () => performance.now() }) {
     const cache = new Map();
-    const needed = new Set();
     const limit = 18;
+    const batchSize = 64;
+    const jobs = [];
+    let needed = new Set(), required = new Set(), scheduled = false;
 
-    function trim() {
-      for (const [filename, entry] of cache) {
-        if (cache.size <= limit) break;
-        if (needed.has(filename) || entry.loading) continue;
-        if (entry.records) detach(entry.records, entry.file.region);
-        cache.delete(filename);
-      }
+    function queueWork() {
+      if (scheduled || !jobs.length) return;
+      scheduled = true;
+      schedule(work);
     }
 
-    function ensure(box) {
-      const files = window.DriveGeography.filesIn(manifest, box);
-      needed.clear();
-      for (const { filename } of files) needed.add(filename);
-      let ready = true;
-      for (const file of files) {
-        const { filename } = file;
-        const current = cache.get(filename);
-        if (current) {
-          cache.delete(filename);
-          cache.set(filename, current);
-          if (current.records) continue;
-          if (current.loading || performance.now() < current.retryAt) {
-            ready = false;
-            continue;
-          }
+    function work() {
+      scheduled = false;
+      const deadline = clock() + 3;
+      let batches = 0;
+      while (jobs.length && batches++ < 10) {
+        const urgent = jobs.findIndex(({ key, state }) => state === 'installing' && required.has(key));
+        const index = Math.max(0, urgent);
+        const entry = jobs[index];
+        const end = Math.min(entry.offset + batchSize, entry.records.length);
+        const apply = entry.state === 'installing' ? attach : detach;
+        if (end > entry.offset) apply(entry.records.slice(entry.offset, end), entry.file.region);
+        entry.offset = end;
+        if (end === entry.records.length) {
+          jobs.splice(index, 1);
+          if (entry.state === 'retiring') cache.delete(entry.key);
+          else entry.state = 'ready';
         }
-        ready = false;
-        const entry = { file, loading: true };
-        cache.set(filename, entry);
-        Promise.resolve().then(() => fetchChunk(filename)).then((records) => {
-          if (!Array.isArray(records)) throw new Error('Invalid geographic chunk');
-          attach(records, file.region);
-          entry.records = records;
-        }).catch(() => { entry.retryAt = performance.now() + 2500; })
-          .finally(() => { entry.loading = false; trim(); });
+        if (clock() >= deadline) break;
       }
       trim();
-      return ready;
+      queueWork();
+    }
+
+    function trim() {
+      let retained = cache.size - jobs.filter(({ state }) => state === 'retiring').length;
+      for (const [key, entry] of cache) {
+        if (retained <= limit) break;
+        if (needed.has(key)) continue;
+        if (entry.state === 'failed') cache.delete(key);
+        else if (entry.state === 'ready') {
+          entry.state = 'retiring';
+          entry.offset = 0;
+          jobs.push(entry);
+        } else continue;
+        retained--;
+      }
+      queueWork();
+    }
+
+    function ensure(box, preload = box) {
+      const keyOf = ({ filename, region }) => `${region}:${filename}`;
+      const files = window.DriveGeography.filesIn(manifest, box);
+      const prefetch = preload === box ? [] : window.DriveGeography.filesIn(manifest, preload);
+      const wanted = new Map([...files, ...prefetch].map((file) => [keyOf(file), file]));
+      required = new Set(files.map(keyOf));
+      needed = new Set(wanted.keys());
+      for (const [key, file] of wanted) {
+        const current = cache.get(key);
+        if (current && (current.state !== 'failed' || clock() < current.retryAt)) {
+          cache.delete(key);
+          cache.set(key, current);
+          continue;
+        }
+        const entry = { key, file, state: 'loading', offset: 0 };
+        cache.set(key, entry);
+        Promise.resolve().then(() => fetchChunk(file.filename)).then((records) => {
+          if (!Array.isArray(records)) throw new Error('Invalid geographic chunk');
+          entry.records = records;
+          entry.state = 'installing';
+          jobs.push(entry);
+        }).catch(() => {
+          entry.state = 'failed';
+          entry.retryAt = clock() + 2500;
+        }).finally(trim);
+      }
+      trim();
+      return files.every((file) => cache.get(keyOf(file))?.state === 'ready');
     }
 
     return { ensure };

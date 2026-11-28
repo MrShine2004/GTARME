@@ -182,6 +182,30 @@ test('snow and dampness use joined terrain tiles with less snow on pavement and 
   assert.deepEqual([snow.x, snow.y, snow.w, snow.h], [0, 0, 96, 96]);
 });
 
+test('weather textures are baked over multiple frames and nearby invalidation keeps distant tiles', () => {
+  let now = 0;
+  const canvas = () => ({ getContext() { return {
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {},
+  }; } });
+  const ground = surface.create({ canvas, workBudgetMs: 3, clock: () => now,
+    ground: () => 'grass', sheltered: () => 0, elevation: () => null, clear: () => { now += 1 / 64; return true; } });
+  const ignore = () => {};
+  const drawn = [];
+  const ctx = { save: ignore, restore: ignore, beginPath: ignore, moveTo: ignore, lineTo: ignore, fill: ignore,
+    stroke: ignore, closePath: ignore, drawImage: (tile, x) => drawn.push({ tile, x }) };
+  const box = { left: 2, top: 3, right: 145, bottom: 90 };
+  ground.update(1, 0, 0, { temperature: -6, wet: 0, snow: 1 });
+  ground.paint(ctx, box);
+  assert.equal(drawn.length, 0, 'the renderer does not synchronously bake visible textures');
+  for (let frame = 0; frame < 45; frame++) ground.paint(ctx, box);
+  const distantTexture = drawn.find(({ x }) => x === 96)?.tile;
+  assert(distantTexture, 'incremental work makes the texture available');
+  ground.invalidate({ left: 7, top: 8, right: 11, bottom: 12 });
+  drawn.length = 0;
+  ground.paint(ctx, box);
+  assert.deepEqual(drawn, [{ tile: distantTexture, x: 96 }]);
+});
+
 test('falling snow differs from snow cover, and rain, snow and fog reach the renderer', () => {
   const conditions = (code, extra = {}) => decode({
     temperature_2m: 0, weather_code: code, wind_speed_10m: 2, wind_direction_10m: 0, ...extra,

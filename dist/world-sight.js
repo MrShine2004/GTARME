@@ -39,6 +39,7 @@
       nearest?.gaps.push([offset - opening.half, offset + opening.half]);
     }
     return edges.flatMap(({ x, y, dx, dy, length, gaps }) => {
+      if (!gaps.length) return [[x, y, dx, dy, surface]];
       const pieces = [];
       let from = 0;
       for (const [start, end] of [...gaps, [length, length]].sort((a, b) => a[0] - b[0])) {
@@ -48,6 +49,16 @@
       }
       return pieces;
     });
+  }
+
+  function lowerAngle(angles, target) {
+    let first = 0, end = angles.length;
+    while (first < end) {
+      const middle = (first + end) >>> 1;
+      if (angles[middle] < target) first = middle + 1;
+      else end = middle;
+    }
+    return first;
   }
 
   function trace({ x, y, angle = 0, range, beamRange = range, cone = Math.PI, close = 0 }, edges, hits) {
@@ -73,26 +84,48 @@
       }
     }
     const minCos = Math.cos(cone);
-    return angles.sort((a, b) => a - b).map((heading) => {
-      const dx = Math.cos(heading), dy = Math.sin(heading);
+    angles.sort((a, b) => a - b);
+    const cosines = angles.map((heading) => Math.cos(heading));
+    const sines = angles.map((heading) => Math.sin(heading));
+    const reaches = angles.map((heading) => {
       const facing = Math.cos(heading - angle) + 1e-9;
-      let reach = facing < minCos ? close : facing >= 0.82 ? maxRange : range;
-      let blocker;
-      for (const segment of edges) {
-        const [ax, ay, sx, sy] = segment;
+      return facing < minCos ? close : facing >= 0.82 ? maxRange : range;
+    });
+    const blockers = hits ? new Array(angles.length) : null;
+
+    function cast(first, last, rx, ry, sx, sy, blocker) {
+      const epsilon = 1e-9;
+      const distance = rx * sy - ry * sx;
+      for (let i = lowerAngle(angles, first - epsilon); i < angles.length && angles[i] <= last + epsilon; i++) {
+        const dx = cosines[i], dy = sines[i];
         const cross = dx * sy - dy * sx;
-        if (Math.abs(cross) < 1e-9) continue;
-        const rx = ax - x, ry = ay - y;
-        const along = (rx * sy - ry * sx) / cross;
-        if (along < 0.01 || along >= reach) continue;
+        if (Math.abs(cross) < epsilon) continue;
+        const along = distance / cross;
+        if (along < 0.01 || along >= reaches[i]) continue;
         const edge = (rx * dy - ry * dx) / cross;
-        if (edge >= 0 && edge <= 1) {
-          reach = along;
-          blocker = segment[4] === true ? segment : segment[4];
-        }
+        if (edge < 0 || edge > 1) continue;
+        reaches[i] = along;
+        if (blockers) blockers[i] = blocker;
       }
-      if (hits) hits.push([heading, blocker]);
-      return [x + dx * reach, y + dy * reach];
+    }
+
+    // A segment can only intersect rays within the shorter arc between its endpoints.
+    // Check these rays in the original segment order so equal hits still pick the same surface.
+    for (const segment of edges) {
+      const [ax, ay, sx, sy, surface] = segment;
+      const rx = ax - x, ry = ay - y;
+      const start = wrap(Math.atan2(ry, rx)), end = wrap(Math.atan2(ry + sy, rx + sx));
+      const first = Math.min(start, end), last = Math.max(start, end);
+      const blocker = surface === true ? segment : surface;
+      if (last - first <= Math.PI) cast(first, last, rx, ry, sx, sy, blocker);
+      else {
+        cast(0, first, rx, ry, sx, sy, blocker);
+        cast(last, turn, rx, ry, sx, sy, blocker);
+      }
+    }
+    return angles.map((heading, index) => {
+      if (hits) hits.push([heading, blockers[index]]);
+      return [x + cosines[index] * reaches[index], y + sines[index] * reaches[index]];
     });
   }
 
@@ -144,7 +177,7 @@
       ctx.beginPath();
       ctx.rect(box.left, box.top, box.right - box.left, box.bottom - box.top);
       ctx.moveTo(...polygon[0]);
-      for (const point of polygon.slice(1)) ctx.lineTo(...point);
+      for (let index = 1; index < polygon.length; index++) ctx.lineTo(...polygon[index]);
       ctx.closePath();
       ctx.fillStyle = '#101a1ff7';
       ctx.fill('evenodd');
@@ -152,6 +185,12 @@
       // Paint only the first surface struck by a ray. The original scene and actors stay masked behind it.
       const radius = Math.max(last.range, last.beamRange || 0) + 0.2;
       for (const [surface, spans] of surfaces) {
+        const wall = Array.isArray(surface);
+        if (wall) {
+          const [x, y, dx, dy] = surface;
+          if (Math.max(x, x + dx) < box.left - 0.2 || Math.min(x, x + dx) > box.right + 0.2 ||
+              Math.max(y, y + dy) < box.top - 0.2 || Math.min(y, y + dy) > box.bottom + 0.2) continue;
+        }
         ctx.save();
         ctx.beginPath();
         for (const [from, to] of spans) {
@@ -160,7 +199,7 @@
           ctx.closePath();
         }
         ctx.clip();
-        if (Array.isArray(surface)) paintWall(ctx, surface);
+        if (wall) paintWall(ctx, surface);
         else surface.paint(ctx);
         ctx.restore();
       }
