@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
-export function extractPbf(filename, inLocalBounds, tagsOfInterest) {
+export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes = false } = {}) {
   const source = readFileSync(filename);
   const elements = [];
   const memberWays = new Map();
@@ -175,7 +175,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest) {
         else if (number === 9) lon = Math.round((lonOffset + r.signed() * granularity) / 100);
         else r.skip(wire);
       });
-      cacheNode(id, lat, lon);
+      if (!onlyNodes) cacheNode(id, lat, lon);
       if (keys && values && inLocalBounds(lat / 1e7, lon / 1e7)) {
         const tags = tagObject(keys, values, strings);
         if (tagsOfInterest('node', tags, id)) elements.push({ type: 'node', id, tags, lat: lat / 1e7, lon: lon / 1e7 });
@@ -199,7 +199,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest) {
       longitude += longitudes.signed();
       const lat = Math.round((latOffset + latitude * granularity) / 100);
       const lon = Math.round((lonOffset + longitude * granularity) / 100);
-      cacheNode(id, lat, lon);
+      if (!onlyNodes) cacheNode(id, lat, lon);
       if (!keyValues || keyValues.at >= keyValues.bytes.length) continue;
       let key = keyValues.uint();
       if (!key) continue;
@@ -242,6 +242,10 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest) {
     if (selected && local) elements.push({ type: 'way', id, tags, geometry });
   }
 
+  if (onlyNodes) {
+    parseBlocks(new Set([1, 2]), collectNode);
+    return { elements, snapshot };
+  }
   parseBlocks(new Set([4]), collectRelation);
   parseBlocks(new Set([1, 2]), collectNode);
   parseBlocks(new Set([3]), collectWay);

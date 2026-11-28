@@ -6,6 +6,7 @@ const { containsBuilding, world } = require('./dist/geography.js');
 const { toWorld, toLocal } = require('./dist/room-geometry.js');
 const { pavement } = require('./dist/traffic.js');
 const { addWindows } = require('./survival-apertures.cjs');
+const { buildings: mappedEntrances } = require('./building-entrances.json');
 
 const box = { left: 0, top: 0, right: district.width, bottom: district.height };
 const grid = world(district);
@@ -166,6 +167,48 @@ function roomRectangle(room) {
   }));
 }
 
+function doorOn(rings, x, y, nx, ny) {
+  if (!containsBuilding(rings, x - 0.25 * nx, y - 0.25 * ny) ||
+      !dry(x + 0.8 * nx, y + 0.8 * ny) || !dry(x + 1.5 * nx, y + 1.5 * ny)) return null;
+  return { x: x + 1.5 * nx, y: y + 1.5 * ny, wallX: x, wallY: y, nx, ny };
+}
+
+function mappedRoom(shape, room) {
+  const entries = mappedEntrances[shape.key];
+  if (!entries) return room;
+  const ring = shape.rings[0];
+  for (const [x, y, nodeId] of entries) {
+    const walls = [];
+    for (let i = 1; i < ring.length; i++) {
+      const [ax, ay] = ring[i - 1], [bx, by] = ring[i];
+      const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy);
+      if (length < 0.05) continue;
+      const fraction = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (length * length)));
+      const wallX = ax + fraction * dx, wallY = ay + fraction * dy;
+      const offset = Math.hypot(wallX - x, wallY - y);
+      if (offset <= 0.57) walls.push({ wallX, wallY, nx: dy / length, ny: -dx / length, offset });
+    }
+    walls.sort((a, b) => a.offset - b.offset);
+    for (const { wallX, wallY, nx, ny } of walls) {
+      const door = doorOn(room.rings, wallX, wallY, nx, ny) || doorOn(room.rings, wallX, wallY, -nx, -ny);
+      if (!door) continue;
+      const fits = [-0.55, 0.55].every((along) => {
+        const x = wallX + along * door.ny, y = wallY - along * door.nx;
+        return containsBuilding(room.rings, x - 0.18 * door.nx, y - 0.18 * door.ny) &&
+          dry(x + 0.7 * door.nx, y + 0.7 * door.ny);
+      });
+      if (!fits) continue;
+      // Keep the local layout and loot keys stable when an existing house moves to a mapped facade.
+      for (const scale of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) {
+        if (Math.min(room.width, room.height) * scale < 1.52) break;
+        const candidate = { ...room, door: { ...door, source: 'osm', nodeId }, scale };
+        if (roomRectangle(candidate)) return candidate;
+      }
+    }
+  }
+  return room;
+}
+
 function generate(shape, id) {
   const { rings, kind } = shape;
   const ring = rings[0];
@@ -180,9 +223,8 @@ function generate(shape, id) {
     if (edge.length < 1.7) break;
     for (const sign of [-1, 1]) {
       const nx = sign * edge.dy / edge.length, ny = -sign * edge.dx / edge.length;
-      if (!containsBuilding(rings, edge.x - 0.25 * nx, edge.y - 0.25 * ny) ||
-          !dry(edge.x + 0.8 * nx, edge.y + 0.8 * ny) || !dry(edge.x + 1.5 * nx, edge.y + 1.5 * ny)) continue;
-      const door = { x: edge.x + 1.5 * nx, y: edge.y + 1.5 * ny, wallX: edge.x, wallY: edge.y, nx, ny };
+      const door = doorOn(rings, edge.x, edge.y, nx, ny);
+      if (!door) continue;
       const maxWidth = Math.min(30, edge.length - 0.12);
       for (const width of [maxWidth, maxWidth * 0.66, maxWidth * 0.42, 1.52]) {
         if (width < 1.5) continue;
@@ -200,6 +242,7 @@ function generate(shape, id) {
     if (best && best.width * best.height >= 26) break;
   }
   if (!best) return null;
+  best = mappedRoom(shape, best);
   best.windows = addWindows(best, dry);
   const { width, height } = best;
   const furniture = [];
@@ -259,7 +302,7 @@ function get(id) {
 function onWorld(start) {
   roadAt ||= roads();
   const nearDoors = (view) => [...buildingsIn(view)].map(worldRoom).filter(Boolean);
-  return { ...start, layout: 'shared-map-1', box, buildingAt, dry, permitsIce,
+  return { ...start, layout: 'shared-map-2', box, buildingAt, dry, permitsIce,
     latLon: grid.toGeo, nearbyShapes: (view) => [...buildingsIn(view)], wall: shotBlocked, nearDoors, interior: worldRoom,
     byBuilding: { get, has: (id) => Boolean(get(id)) }, roadSurface: (x, y) => roadAt(x, y) || 'grass',
     nearRoads: roadAt.nearby, roadById: roadAt.byId };

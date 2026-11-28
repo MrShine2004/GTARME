@@ -74,6 +74,47 @@ test('an aperture on a real Kozmodemyansk footprint admits a sightline but leave
   assert.equal(outside.inside, null);
 });
 
+test('mapped entrances on real Kozmodemyansk and Yoshkar-Ola facades can be crossed and closed', () => {
+  const { buildings } = require('../building-entrances.json');
+  const { areaFor } = require('../survival-areas.cjs');
+  const { onWorld } = require('../survival-world.cjs');
+  const { walk } = require('../survival.cjs');
+  const cases = [
+    ['kozmo', 'mari-el:buildings-115', 5825365383],
+    ['yoshkar', 'mari-el:osm-relation-16150968-0', 11083049650],
+  ];
+  for (const [town, key, nodeId] of cases) {
+    const [x, y] = buildings[key].find((entry) => entry[2] === nodeId);
+    const area = onWorld(areaFor(town));
+    const room = area.nearDoors({ left: x - 1, right: x + 1, top: y - 1, bottom: y + 1 })
+      .find(({ id }) => id.endsWith(`:${key}`));
+    const { door } = room;
+    assert.equal(area.byBuilding.get(room.id), room);
+    assert.equal(door.source, 'osm');
+    assert.equal(door.nodeId, nodeId);
+    assert(Math.hypot(door.wallX - x, door.wallY - y) <= 0.57);
+    assert(area.dry(door.x, door.y));
+
+    const survivor = { x: door.x, y: door.y, inside: null };
+    const closed = new Set([room.id]);
+    const dx = door.nx * 0.13, dy = door.ny * 0.13;
+    for (let step = 0; step < 24; step++) walk(survivor, -dx, -dy, closed, area);
+    assert.equal(survivor.inside, null);
+    for (let step = 0; step < 24 && !survivor.inside; step++) walk(survivor, -dx, -dy, new Set(), area);
+    assert.equal(survivor.inside, room.id);
+    for (let step = 0; step < 24 && survivor.inside; step++) walk(survivor, dx, dy, new Set(), area);
+    assert.equal(survivor.inside, null);
+    assert(area.dry(survivor.x, survivor.y));
+  }
+
+  const kozmo = areaFor('kozmo');
+  const area = onWorld(kozmo);
+  const unmarked = kozmo.shapes.filter(({ key }) => !buildings[key]).map(area.interior).find(Boolean);
+  assert(unmarked);
+  assert.equal(unmarked.door.source, undefined);
+  assert(area.dry(unmarked.door.x, unmarked.door.y));
+});
+
 test('a closed shutter muffles item sounds, and open shutters let more sound outside', () => {
   const building = makeBuilding();
   building.windows = addWindows(building, () => true);

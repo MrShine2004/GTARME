@@ -128,6 +128,10 @@
         paintShutters(ctx, world, building);
         ctx.restore();
       }
+      if (world.self.inside !== building.id) {
+        const label = building.door.source === 'osm' ? 'Вход по OSM' : 'Вход';
+        marker(ctx, building.door, label, world.closed.includes(building.id) ? '#e3b486' : '#a9dfc1');
+      }
     }
     for (const item of world.ground) {
       const building = world.buildings.find(({ id }) => id === item.inside);
