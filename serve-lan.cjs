@@ -20,6 +20,7 @@ const { createGzip } = require('node:zlib');
 console.log('[BOOT] Загрузка локальных модулей...');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
+const Exploration = require('./exploration.cjs');
 const Survival = require('./survival.cjs');
 const { createSave } = require('./survival-save.cjs');
 const NpcTransport = require('./npc-transport.cjs');
@@ -66,7 +67,7 @@ if (!fs.existsSync(root)) {
 console.log(`[BOOT] Папка со статикой: ${root}`);
 
 // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
-let players, save, survival, closing, overworld, races, fleet, npc, services, police, worldShots, processedShots;
+let players, save, survival, closing, overworld, exploration, races, fleet, npc, services, police, worldShots, processedShots;
 let isReady = false;
 
 const mime = new Map([
@@ -94,7 +95,8 @@ function prunePlayers(now) {
     if (now - player.updated > 5000) {
       players.delete(id);
       survival.leave(id);
-      fleet.disconnect(id, now);
+      if (player.exploring) exploration.disconnect(id, now);
+      else fleet.disconnect(id, now);
       services.forget(id);
     }
     else if (player.health === 0 && now >= player.respawnAt) {
@@ -104,13 +106,13 @@ function prunePlayers(now) {
   }
 }
 
-function activePlayers(now) {
+function activePlayers(now, exploring = false) {
   prunePlayers(now);
   const active = [];
   for (const [id, state] of players) {
-    if (survival.membership.has(id)) continue;
-    const { updated, respawnAt, sessionToken, ...player } = state;
-    active.push({ id, ...fleet.present(id, player) });
+    if (survival.membership.has(id) || Boolean(state.exploring) !== exploring) continue;
+    const { updated, respawnAt, sessionToken, exploring: mode, ...player } = state;
+    active.push({ id, ...(exploring ? exploration.fleet : fleet).present(id, player) });
   }
   return active;
 }
@@ -126,7 +128,7 @@ function acceptShots(data, now) {
     let target = null;
     let nearestAlong = 32;
     for (const [id, player] of players) {
-      if (id === data.id || survival.membership.has(id) || player.mode !== 'foot' || player.health <= 0) continue;
+      if (id === data.id || player.exploring || survival.membership.has(id) || player.mode !== 'foot' || player.health <= 0) continue;
       const dx = player.x - shot.x;
       const dy = player.y - shot.y;
       const along = dx * cosine + dy * sine;
@@ -258,6 +260,21 @@ const server = http.createServer((request, response) => {
           const room = races.membership.get(data.id);
           const locked = room && ['countdown', 'running'].includes(room.stage) && !room.members.get(data.id)?.finishedAt;
           const wasSurviving = survival.membership.has(data.id);
+          if (data.exploring === true && !wasSurviving && !locked) {
+            if (!previous?.exploring) {
+              if (room) races.leave(room, data.id);
+              fleet.disconnect(data.id, now);
+              services.forget(data.id);
+            }
+            Object.assign(player, { exploring: true, health: 3, score: 0, respawnAt: 0 });
+            players.set(data.id, player);
+            if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
+            const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
+            response.end(JSON.stringify({ ...snapshot, players: activePlayers(now, true), worldTime: now,
+              weather: conditionsAt(player.x, player.y, now) }));
+            return;
+          }
+          if (previous?.exploring) exploration.disconnect(data.id, now);
           let survivalError;
           const coop = survival.sync(data.id, data, now, !room && !fleet.byDriver.has(data.id) && !fleet.byPassenger.has(data.id),
             (reason) => { survivalError = reason; });
@@ -271,12 +288,12 @@ const server = http.createServer((request, response) => {
               weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) }));
             return;
           }
-          fleet.sync(data.id, player, data, previous, now, locked);
+          fleet.sync(data.id, player, data, previous?.exploring ? undefined : previous, now, locked);
           services.sync(data.id, data, now, locked);
           players.set(data.id, player);
           if (now >= fleet.nextRestock) fleet.tick(overworld(), now);
           acceptShots(data, now);
-          const race = races.sync(data.id, data.raceCommand, players, now);
+          const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
             services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError };
           if (save && wasSurviving && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
@@ -352,7 +369,8 @@ function initGame() {
   
   console.log('[BOOT] Инициализация RaceRooms...');
   closing = false;
-  overworld = () => new Map([...players].filter(([id]) => !survival.membership.has(id)));
+  overworld = () => new Map([...players].filter(([id, player]) => !player.exploring && !survival.membership.has(id)));
+  exploration = new Exploration();
   races = new RaceRooms();
   
   console.log('[BOOT] Инициализация Fleet...');
@@ -378,6 +396,7 @@ function initGame() {
     const now = Date.now();
     prunePlayers(now);
     fleet.tick(overworld(), now);
+    exploration.fleet.tick(explorers(), now);
   }, 1000).unref();
 
   setInterval(() => {
@@ -389,6 +408,10 @@ function initGame() {
 
   isReady = true;
   console.log('[SUCCESS] Игра успешно инициализирована и готова к работе!');
+}
+
+function explorers() {
+  return new Map([...players].filter(([, player]) => player.exploring));
 }
 
 server.on('error', (error) => {

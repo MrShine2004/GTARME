@@ -333,4 +333,30 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   await coop(survivors[0], {}, 'leave');
   assert.equal((await coop(survivors[1], {})).survival.crew, 1);
 
+  const host = { ...player(district.spawn.x), ...district.spawn, exploring: true };
+  const visitor = { ...player(district.spawn.x), ...district.spawn, exploring: true, mode: 'foot' };
+  const issued = await snapshot({ ...host, exploreSpawn: { id: randomUUID(), type: 'car', model: 'octavia' } });
+  assert.equal(issued.exploration, true);
+  const planned = issued.vehicles.find(({ id }) => id === issued.exploreAck.vehicleId);
+  assert.equal(planned.model, 'octavia');
+  assert.equal(planned.driver, host.id);
+  await snapshot(visitor);
+  const riding = await snapshot({ ...visitor, vehicleCommand: { id: randomUUID(), action: 'board', vehicleId: planned.id, seat: 1 } });
+  assert.equal(riding.vehicleAck.status, 'boarded');
+  assert.deepEqual(riding.players.map(({ id }) => id).sort(), [host.id, visitor.id].sort());
+  const switchWithPassenger = await snapshot({ ...host, exploreSpawn: { id: randomUUID(), type: 'helicopter' } });
+  assert.equal(switchWithPassenger.exploreAck.vehicleId, null);
+  const normal = await snapshot(player(500));
+  assert(normal.players.every(({ id }) => id !== host.id && id !== visitor.id));
+  assert(normal.vehicles.every(({ id }) => id !== planned.id));
+  await snapshot({ ...visitor, exploring: false });
+  const helicopter = await snapshot({ ...host, exploreSpawn: { id: randomUUID(), type: 'helicopter' } });
+  const air = helicopter.vehicles.find(({ id }) => id === helicopter.exploreAck.vehicleId);
+  assert.equal(air.type, 'helicopter');
+  const explorerView = await snapshot({ ...visitor, exploring: true });
+  assert(explorerView.vehicles.some(({ id, driver }) => id === air.id && driver === host.id));
+  const reused = await snapshot({ ...host, mode: 'transport', transport: 'helicopter', vehicleId: air.id,
+    exploreSpawn: { id: helicopter.exploreAck.id, type: 'helicopter' } });
+  assert.equal(reused.exploreAck.vehicleId, air.id);
+
 });

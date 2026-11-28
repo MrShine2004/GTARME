@@ -543,6 +543,10 @@ kbd {
 }
 
 .touch-controls { display: none; }
+.exploration-panel { margin-top: 6px; padding: 8px; max-height: 55dvh; overflow: auto; }
+.exploration-panel label { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-block: 6px; font-size: .76rem; }
+.exploration-panel select { min-width: 0; max-width: 62%; color: var(--ink); background: #263637; border-radius: 4px; padding: 3px; }
+.exploration-panel button { min-height: 34px; width: 100%; padding: 3px 7px; }
 
 .ferry-prompt {
   position: absolute;
@@ -916,29 +920,45 @@ kbd {
 @media (pointer: coarse) {
   .map-view-tools button, #destinationSelect, #transportSearch, .action-button { min-height: 44px; }
   .map-zoom { min-width: 44px; }
-  .game { --touch-size: clamp(44px, 9vw, 62px); --touch-gap: 5px; }
+  .game { --touch-size: clamp(46px, 9vw, 62px); --touch-gap: 7px; --stick-size: clamp(82px, 20vw, 110px); }
   .touch-controls {
     position: absolute;
     right: var(--edge-right);
     bottom: var(--edge-bottom);
     left: var(--edge-left);
     display: flex;
-    align-items: end;
+    align-items: center;
     justify-content: space-between;
     gap: var(--touch-gap);
     pointer-events: none;
   }
-  .touch-fire {
-    position: absolute;
-    bottom: calc(var(--touch-size) + var(--touch-gap));
-    left: 50%;
-    width: auto;
-    min-width: 64px;
-    padding-inline: 8px;
-    transform: translateX(-50%);
+  .touch-stick {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--stick-size);
+    height: var(--stick-size);
+    border-radius: 50%;
+    color: #f8f0ddbb;
+    text-align: center;
+    line-height: 1.1;
     pointer-events: auto;
+    touch-action: none;
+    user-select: none;
   }
-  .touch-group { display: flex; gap: var(--touch-gap); }
+  .touch-stick i {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 34%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #f0a26caa;
+    border: 1px solid var(--accent);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .touch-group { display: flex; gap: var(--touch-gap); align-items: center; }
   .touch-button {
     display: grid;
     place-items: center;
@@ -949,11 +969,11 @@ kbd {
     touch-action: none;
   }
   .touch-button:active, .touch-button.is-pressed { border-color: var(--accent); background: #584034; }
-  .touch-gas { color: #182022; background: var(--accent); }
+  .touch-button[hidden] { display: none; }
   .touch-nitro { color: #a8f2fa; font-size: .7rem; font-weight: 750; }
   .touch-brake { width: auto; min-width: 60px; padding-inline: 7px; font-size: .76rem; }
-  .dashboard, .driving-tools { bottom: calc(var(--edge-bottom) + var(--touch-size) + 7px); }
-  .ferry-prompt { bottom: calc(var(--edge-bottom) + var(--touch-size) + 92px); }
+  .dashboard, .driving-tools { bottom: calc(var(--edge-bottom) + var(--stick-size) + 7px); }
+  .ferry-prompt { bottom: calc(var(--edge-bottom) + var(--stick-size) + 92px); }
   .activity-hint { top: calc(var(--edge-top) + 8px); max-width: min(43vw, 340px); font-size: .7rem; }
   .keyboard-guide, .map-open kbd, .map-dialog-footer kbd { display: none; }
 }

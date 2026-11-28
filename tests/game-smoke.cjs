@@ -310,9 +310,16 @@ for(let i=0;i<2;i++){
  assert.equal(car.y,to.y);
  assert(game.dry(car.x,car.y));
 }
-const pedal=controls.find((el)=>el.id==='down');
-pedal.dispatch('pointerdown',{pointerId:1});run(32);pedal.dispatch('pointerup',{pointerId:1});
-assert(car.speed<0,'touch reverse works');
+const stickControl = elements.touchStick;
+stickControl.dispatch('pointerdown', { pointerId: 1, clientX: 400, clientY: 570 });
+run(25);
+assert(car.speed < 0, 'the joystick backs up');
+stickControl.dispatch('pointermove', { pointerId: 1, clientX: 535, clientY: 535 });
+run(7);
+assert(car.steering > 0, 'the same pointer steers while in reverse');
+stickControl.dispatch('pointercancel', { pointerId: 1 });
+assert.equal(elements.touchKnob.style.transform, 'translate(-50%, -50%)');
+assert.equal(elements.soundButton.attributes.get('aria-pressed'), 'true', 'sound is enabled by default');
 assert(namedDraws>200);
 elements.survivalMenu.hidden = elements.survivalInventory.hidden = true;
 const survivor = { gait: 'walk' };

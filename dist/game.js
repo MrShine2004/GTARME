@@ -750,10 +750,11 @@
         }
       }
     }
-    const time = new Date(worldClock.now(lastFrame || performance.now()));
+    const time = new Date(viewTime(lastFrame || performance.now()));
     const month = time.getUTCMonth();
-    const season = month <= 2 || month === 11 ? 'winter' : month >= 8 && month <= 10 ? 'autumn' : 'green';
-    const snow = weather.current.snow || 0;
+    const season = exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
+      month <= 2 || month === 11 ? 'winter' : month >= 8 && month <= 10 ? 'autumn' : 'green';
+    const snow = activeWeather().snow || 0;
     for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow);
   }
 
@@ -886,8 +887,30 @@
   const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
   const car = { x: 0, y: 0, angle: 0, ...stoppedCar };
   const pedestrian = { x: 0, y: 0, angle: 0 };
+  let exploring = false, exploreSpawn = null;
+  const explorationPanel = byId('explorationPanel'), explorationButton = byId('explorationButton');
+  const explorationWeather = byId('explorationWeather'), explorationSeason = byId('explorationSeason');
+  const explorationTime = byId('explorationTime'), explorationCollision = byId('explorationCollision');
+  const explorationVehicle = byId('explorationVehicle');
+  const plainWeather = { temperature: 16, wet: 0, snow: 0, ice: 0, windSpeed: 0, windX: 0, windY: 0 };
+  const explorationPresets = {
+    clear: { ...plainWeather, label: 'Сухо · исследование' },
+    rain: { ...plainWeather, label: 'Дождь · исследование', wet: 0.9, rainVisual: 0.68, cloudVisual: 0.75 },
+    snow: { ...plainWeather, label: 'Снег · исследование', temperature: -5, snow: 0.92, snowVisual: 0.64, cloudVisual: 0.6 },
+    ice: { ...plainWeather, label: 'Гололёд · исследование', temperature: -2, wet: 0.12, ice: 1, cloudVisual: 0.55 },
+  };
+  function activeWeather() {
+    return (exploring && explorationPresets[explorationWeather.value]) || weather.current;
+  }
+  function viewTime(now) {
+    const actual = worldClock.now(now);
+    const hour = exploring ? { dawn: 5, day: 9, dusk: 14, night: 20 }[explorationTime.value] : undefined;
+    if (hour === undefined) return actual;
+    return new Date(actual).setUTCHours(hour, 0, 0, 0);
+  }
   const weatherStatus = byId('weatherStatus');
   const weather = window.DriveWeather.create(geoGrid, (conditions) => {
+    if (exploring && explorationPresets[explorationWeather.value]) return;
     weatherStatus.textContent = conditions.label;
     weatherStatus.title = conditions.windSpeed ? `Ветер ${Math.round(conditions.windSpeed)} м/с · Open-Meteo` : 'Погода от Open-Meteo';
   });
@@ -922,6 +945,8 @@
   let yandexOverviewCreated = false;
   const keys = new Set();
   const touch = new Map();
+  const stick = { id: null, x: 0, y: 0 };
+  const touchStick = byId('touchStick'), touchKnob = byId('touchKnob');
   let aimPointer = null;
   const particles = [];
   const skidMarks = [];
@@ -934,10 +959,26 @@
     ShiftLeft: 'nitro', ShiftRight: 'nitro',
     KeyX: 'slow',
   };
-  function action(name) {
+  function buttonAction(name) {
     for (const key of keys) if (codeActions[key] === name) return true;
     for (const pressed of touch.values()) if (pressed === name) return true;
     return false;
+  }
+  function axis(positive, negative, value) {
+    return clamp(value + Number(buttonAction(positive)) - Number(buttonAction(negative)), -1, 1);
+  }
+  function action(name) {
+    return buttonAction(name) || (name === 'up' ? stick.y < -0.28 : name === 'down' ? stick.y > 0.28 :
+      name === 'left' ? stick.x < -0.28 : name === 'right' && stick.x > 0.28);
+  }
+  function resetStick() {
+    stick.id = null;
+    stick.x = stick.y = 0;
+    touchKnob.style.transform = 'translate(-50%, -50%)';
+  }
+  function clearTouch() {
+    touch.clear();
+    resetStick();
   }
   let mapOpen = false;
   let lastFrame = 0;
@@ -948,7 +989,7 @@
   let viewportHeight = 1;
   let ratio = 1;
   let audio = null;
-  let muted = true;
+  let muted = readPreference('hm-drive-muted') === 'on';
   let soundPosition = null;
   let soundWalking = 0;
   let selectedStart = district.spawn;
@@ -1057,7 +1098,7 @@
   function updateSurvivalPace() {
     const onFoot = Boolean(survivalWorld && !survivalWorld.self.vehicle);
     paceLabel.hidden = touchPace.hidden = !onFoot;
-    touchBrake.hidden = onFoot;
+    touchBrake.hidden = onFoot || playerMode === 'foot';
     if (!onFoot) return;
     const label = paceNames[survivalWorld.self.gait] || paceNames[survivalPace()];
     if (paceName.textContent !== label) paceName.textContent = label;
@@ -1285,7 +1326,7 @@
   let seatMenuSignature = '';
   const worldActors = window.WorldActors.create({
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y), onNotice: showActivityNotice, surfaceAt,
-    weather: () => weather.current,
+    weather: activeWeather,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
       if (site.service?.kind === 'police') showActivityNotice('Служебный транспорт полиции.');
@@ -1319,6 +1360,9 @@
     if (!vehicle) return;
     passenger = null;
     if (vehicle.owner === multiplayerId) {
+      selectedCar = normalizeId(vehicle.model);
+      carColor = vehicle.color || carColor;
+      showCarSelection();
       Object.assign(car, stoppedCar, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle });
       playerMode = 'car';
       return;
@@ -1743,6 +1787,7 @@
   function hitsProps(x, y) { return Boolean(propAt(x, y)); }
 
   function pedestrianBlocked(x, y) {
+    if (exploring && !explorationCollision.checked) return x < 0 || y < 0 || x > width || y > height;
     return !dry(x, y) || hitsBuilding(x, y) || hitsProps(x, y);
   }
 
@@ -1835,6 +1880,7 @@
   }
 
   function fireWeapon(angle = pedestrian.angle) {
+    if (exploring) return;
     if (gameMenu.open || !inventoryPanel.hidden || !survivalMenu.hidden) return;
     if (survivalWorld) {
       if (performance.now() < survivalFireAt || !survivalWorld.self.health || survivalWorld.self.vehicle) return;
@@ -1912,12 +1958,12 @@
       return;
     }
     if (aimPointer) aimPedestrianAt(aimPointer.x, aimPointer.y);
-    let moveX = Number(action('right')) - Number(action('left'));
-    let moveY = Number(action('down')) - Number(action('up'));
+    let moveX = axis('right', 'left', stick.x);
+    let moveY = axis('down', 'up', stick.y);
     const moveLength = Math.hypot(moveX, moveY);
     if (moveLength > 0) {
-      moveX /= moveLength;
-      moveY /= moveLength;
+      moveX /= Math.max(1, moveLength);
+      moveY /= Math.max(1, moveLength);
       const speed = action('nitro') ? 7.2 : 4.25;
       const stepX = moveX * speed * dt;
       const stepY = moveY * speed * dt;
@@ -1935,6 +1981,7 @@
     if (x > width - halfLength) return { nx: -1, ny: 0, depth: x - (width - halfLength) };
     if (y < halfLength) return { nx: 0, ny: 1, depth: halfLength - y };
     if (y > height - halfLength) return { nx: 0, ny: -1, depth: y - (height - halfLength) };
+    if (exploring && !explorationCollision.checked) return null;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
     let deepest = traffic.contact({ x, y, angle }, model, metersPerUnit, networkTraffic || undefined);
@@ -1990,21 +2037,21 @@
   }
 
   function updateCar(dt) {
-    const forward = action('up');
-    const reverse = action('down');
+    const pedal = axis('up', 'down', -stick.y);
     const brake = action('brake');
-    const turn = Number(action('right')) - Number(action('left'));
+    const turn = axis('right', 'left', stick.x);
     const model = carModels[selectedCar];
-    nitroActive = action('nitro') && nitroCharge > 0 && forward && !reverse && car.speed >= 0
+    nitroActive = action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
       && !(brake && car.speed * metersPerUnit < 2);
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
     const stepCount = Math.ceil(dt / 0.012);
     const stepTime = dt / stepCount;
     const contactAt = (pose) => carContact(pose, model);
     for (let step = 0; step < stepCount; step++) {
-      const next = window.DrivePhysics.step(car, model, stepTime, surfaceAt, weather.current, {
+      const next = window.DrivePhysics.step(car, model, stepTime, surfaceAt, activeWeather(), {
         surfaceConditions: groundWeather.at,
-        throttle: Number(forward) - Number(reverse), brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
+        throttle: pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
+        assist: exploring ? byId('explorationAssist').value : 'balanced',
       });
       const result = window.DrivePhysics.resolveMotion(car, next, model, stepTime, metersPerUnit, contactAt);
       Object.assign(car, result.pose);
@@ -2070,6 +2117,7 @@
   }
 
   function paintVisibility(focus, bounds) {
+    if (exploring) return;
     if (focus.altitude > 3) return;
     const self = survivalWorld?.self;
     const range = self?.sight ?? 155;
@@ -2305,7 +2353,7 @@
     view.translate(vehicle.x, vehicle.y);
     view.rotate(vehicle.angle);
     view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
-    art.drawCar(view, 0, 0, 0, options);
+    art.drawCar(view, 0, 0, 0, { ...options, reversing: vehicle.speed < -0.4 || vehicle.reverse });
     view.restore();
   }
 
@@ -2951,7 +2999,7 @@
     Object.assign(car, stoppedCar);
     particles.length = 0;
     keys.clear();
-    touch.clear();
+    clearTouch();
     traffic.reset();
     canvas.focus();
     updateFerryPrompt();
@@ -3171,7 +3219,7 @@
     if (mapOpen === nextOpen || (nextOpen && settingsOpen)) return;
     mapOpen = nextOpen;
     keys.clear();
-    touch.clear();
+    clearTouch();
     for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
     mapButton.setAttribute('aria-expanded', String(nextOpen));
     if (typeof mapPanel.showModal === 'function') {
@@ -3215,7 +3263,7 @@
     if (settingsOpen === nextOpen || (nextOpen && mapOpen)) return;
     settingsOpen = nextOpen;
     keys.clear();
-    touch.clear();
+    clearTouch();
     for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
     settingsButton.setAttribute('aria-expanded', String(nextOpen));
     if (nextOpen) {
@@ -3389,7 +3437,7 @@
       closeMap: () => setMap(false),
       clearInput: () => {
         keys.clear();
-        touch.clear();
+        clearTouch();
         for (const button of document.querySelectorAll('.is-pressed')) button.classList.remove('is-pressed');
       },
     });
@@ -3442,6 +3490,7 @@
       const actor = activeActor();
       const shotBatch = pendingShots.slice();
       const pendingSurvival = survivalCommand;
+      const sentExploration = exploring;
       const moveInSurvival = !mapOpen && !settingsOpen && !gameMenu.open && survivalMenu.hidden && inventoryPanel.hidden;
       const pace = survivalPace(moveInSurvival);
       try {
@@ -3452,11 +3501,13 @@
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, shots: shotBatch,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
           serviceCommand,
+          exploring: sentExploration,
+          exploreSpawn: sentExploration ? exploreSpawn : null,
           survivalCommand: pendingSurvival,
           survivalLayout: survivalWorld?.layout,
           ...(survivalWorld ? { survivalMove: {
-            x: Number(moveInSurvival && action('right')) - Number(moveInSurvival && action('left')),
-            y: Number(moveInSurvival && action('down')) - Number(moveInSurvival && action('up')),
+            x: moveInSurvival ? axis('right', 'left', stick.x) : 0,
+            y: moveInSurvival ? axis('down', 'up', stick.y) : 0,
             pace, run: pace === 'sprint', brake: action('brake'), angle: pedestrian.angle,
           } } : {}),
           nitroActive: canDrive() && nitroActive,
@@ -3465,6 +3516,8 @@
         }) });
         if (!sendResponse.ok) throw new Error('offline');
         const data = await sendResponse.json();
+        if (sentExploration !== exploring) return;
+        if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
         weather.accept(data.weather);
         receiveSurvival(data.survival, pendingSurvival, data.survivalError);
@@ -3513,10 +3566,23 @@
           if (!muted && !document.hidden && gap < 35) audio?.play('laser', 0.65 * (1 - gap / 35) ** 2);
         }
         receiveFleet(data);
+        if (exploreSpawn && data.exploreAck?.id === exploreSpawn.id) {
+          exploreSpawn = null;
+          const vehicle = fleetById.get(data.exploreAck.vehicleId);
+          if (vehicle) {
+            clearSharedVehicle();
+            worldActors.travel();
+            mountSharedVehicle(vehicle);
+            explorationPanel.hidden = true;
+            explorationButton.setAttribute('aria-expanded', 'false');
+            showActivityNotice('Транспорт готов.');
+          } else showActivityNotice('Не удалось выдать транспорт. Освободите пассажирские места или выберите точку на суше.');
+        }
         races.sync(data.race, data.players, multiplayerId);
         panel.classList.toggle('is-online', true);
         panel.classList.remove('is-offline');
-        label.textContent = multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
+        label.textContent = exploring ? `Исследование · игроков: ${multiplayerPlayers.size + 1}` :
+          multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
         redrawOverview();
       } catch {
         multiplayerPlayers.clear();
@@ -3534,15 +3600,26 @@
     window.addEventListener('pagehide', () => window.clearInterval(multiplayerTimer), { once: true });
   }
 
-  function toggleSound() {
-    muted = !muted;
-    if (!muted && !audio) {
+  function unlockAudio() {
+    if (muted) return;
+    if (!audio) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (Audio) {
         audio = window.GameAudio.create(new Audio());
       } else muted = true;
     }
-    if (!muted && audio?.context.state === 'suspended') audio.context.resume().catch(() => {});
+    if (audio?.context.state === 'suspended') audio.context.resume().catch(() => {});
+  }
+
+  function toggleSound() {
+    muted = !muted;
+    storePreference('hm-drive-muted', muted ? 'on' : 'off');
+    unlockAudio();
+    if (muted) audio?.silence();
+    showSoundState();
+  }
+
+  function showSoundState() {
     soundButton.setAttribute('aria-pressed', String(!muted));
     soundButton.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
   }
@@ -3574,7 +3651,7 @@
     audio.update({ dt, type, speed, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
-      windSpeed: weather.current.windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
+      windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
       volume: muted || mapOpen || settingsOpen || gameMenu.open || document.hidden ? 0 : Number(audioVolume.value) / 100 });
   }
 
@@ -3626,6 +3703,7 @@
     nitroReadout.hidden = playerMode !== 'car' || Boolean(crossing);
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot' && !drivingSurvival);
     const touchNitro = byId('touchNitro');
+    byId('touchFire').hidden = playerMode !== 'foot' || exploring;
     const actorType = mounted ? window.WorldActors.types[actor.type] : null;
     touchNitro.disabled = Boolean(actorType?.paving || actorType?.water && !actorType.water.boost);
     const touchBoost = { helicopter: 'Взлёт', plane: 'Тяга' };
@@ -3638,7 +3716,7 @@
       ? `${actor.controls} · E — выйти`
       : playerMode === 'foot' ? `Пешком · ♥ ${playerHealth}` : '';
     const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
-    const score = ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
+    const score = exploring ? '' : ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · ${survivalHint}` :
@@ -3729,7 +3807,8 @@
     }
     const focus = activeActor();
     if (location.protocol === 'file:') weather.update(now, focus.x, focus.y);
-    groundWeather.update(dt, focus.x, focus.y, weather.current);
+    const conditions = activeWeather();
+    groundWeather.update(dt, focus.x, focus.y, conditions);
     const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
     const loading = !pendingDeparture && !detailAround(focus, Math.max(30, speed * 0.75), 1100 + speed * 3);
     if (loading !== detailsLoading) {
@@ -3742,7 +3821,7 @@
     if (!paused) {
       if (crossing) updateCrossing(dt);
       else {
-        if (!networkTraffic) traffic.update(dt, focus.altitude ? car : focus, weather.current, playerMode === 'car' ? carModels[selectedCar] : null);
+        if (!networkTraffic) traffic.update(dt, focus.altitude ? car : focus, conditions, playerMode === 'car' ? carModels[selectedCar] : null);
         if (playerMode === 'transport') worldActors.update(dt);
         else if (playerMode === 'foot' && !survivalWorld) updatePedestrian(dt);
         else if (playerMode === 'car') {
@@ -3753,7 +3832,7 @@
     }
     paintScene(dt);
     updateSound(dt, activeActor());
-    const worldTime = worldClock.now(now);
+    const worldTime = viewTime(now);
     const minute = Math.floor(worldTime / 60000);
     if (displayedMinute !== minute) {
       displayedMinute = minute;
@@ -3763,7 +3842,7 @@
     if (!mapOpen) {
       const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
       const sun = window.WeatherView.daylight(worldTime, lat, lon);
-      atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, weather.current, sun,
+      atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
         Number(weatherEffects.value) / 100);
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
@@ -3876,12 +3955,42 @@
   document.addEventListener('keyup', (event) => keys.delete(event.code));
   window.addEventListener('blur', () => {
     keys.clear();
-    touch.clear();
+    clearTouch();
     document.querySelectorAll('.is-pressed').forEach((button) => button.classList.remove('is-pressed'));
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) audio?.silence();
+    if (document.hidden) { clearTouch(); audio?.silence(); }
   });
+  document.addEventListener('pointerdown', unlockAudio);
+  document.addEventListener('keydown', unlockAudio);
+
+  function moveStick(event) {
+    if (stick.id !== event.pointerId) return;
+    const box = touchStick.getBoundingClientRect();
+    const radius = Math.max(1, Math.min(box.width, box.height) * 0.35);
+    const x = (event.clientX - box.left - box.width / 2) / radius;
+    const y = (event.clientY - box.top - box.height / 2) / radius;
+    const length = Math.hypot(x, y);
+    const power = clamp((length - 0.14) / 0.86, 0, 1);
+    stick.x = length ? x / length * power : 0;
+    stick.y = length ? y / length * power : 0;
+    touchKnob.style.transform = `translate(calc(-50% + ${stick.x * radius}px), calc(-50% + ${stick.y * radius}px))`;
+    if (playerMode === 'foot' && power > 0) {
+      aimPointer = null;
+      pedestrian.angle = Math.atan2(stick.y, stick.x);
+    }
+  }
+  touchStick.addEventListener('pointerdown', (event) => {
+    if (stick.id !== null) return;
+    event.preventDefault();
+    stick.id = event.pointerId;
+    touchStick.setPointerCapture(event.pointerId);
+    moveStick(event);
+  });
+  touchStick.addEventListener('pointermove', moveStick);
+  for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    touchStick.addEventListener(eventName, (event) => { if (event.pointerId === stick.id) resetStick(); });
+  }
 
   touchPace.addEventListener('click', () => {
     walkingStance = touchPaces[(touchPaces.indexOf(walkingStance) + 1) % touchPaces.length];
@@ -4012,6 +4121,11 @@
   });
   survivalClearSpawn.addEventListener('click', () => setSurvivalSpawn(null));
   survivalButton.addEventListener('click', () => {
+    if (exploring) {
+      showActivityNotice('Сначала выйдите из свободного исследования.');
+      gameMenu.open = false;
+      return;
+    }
     gameMenu.open = false;
     setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;
@@ -4022,6 +4136,75 @@
     }
     byId('survivalIdentity').hidden = !survivalWorld || !validProfile(survivalProfile);
     if (survivalWorld && validProfile(survivalProfile)) survivalExport.value = survivalProfile;
+  });
+
+  function refreshExplorationClimate() {
+    groundWeather.resetClimate();
+    const conditions = activeWeather();
+    weatherStatus.textContent = conditions.label;
+    weatherStatus.title = exploring && explorationPresets[explorationWeather.value] ? 'Личная погода в исследовании' : 'Погода от Open-Meteo';
+  }
+
+  function setExploration(value) {
+    if (value === exploring) return;
+    const actor = activeActor();
+    const position = dry(actor.x, actor.y) && !hitsBuilding(actor.x, actor.y) && !actor.altitude ?
+      { x: actor.x, y: actor.y, angle: actor.angle } : nearestRoadPosition(actor) || district.spawn;
+    clearSharedVehicle();
+    passenger = null;
+    vehicleCommand = null;
+    exploreSpawn = null;
+    serviceCommand = null;
+    transportServices = null;
+    policeCalls = [];
+    pendingShots.length = 0;
+    visibleShots.length = 0;
+    fleetById.clear();
+    multiplayerPlayers.clear();
+    if (sharedFleetOnline) worldActors.setFleet([]);
+    closeSeatMenu();
+    reset(position);
+    exploring = value;
+    playerHealth = 3;
+    byId('raceButton').hidden = survivalButton.hidden = exploring;
+    byId('explorationOptions').hidden = !exploring;
+    byId('explorationToggle').textContent = exploring ? 'Вернуться к свободной поездке' : 'Войти в исследование';
+    byId('gameModeLabel').textContent = exploring ? 'Свободное исследование' : 'Свободная поездка';
+    document.title = exploring ? 'Марий Эл · Свободное исследование' : 'Марий Эл · Свободная поездка';
+    refreshExplorationClimate();
+  }
+
+  explorationButton.addEventListener('click', () => {
+    gameMenu.open = false;
+    explorationPanel.hidden = !explorationPanel.hidden;
+    explorationButton.setAttribute('aria-expanded', String(!explorationPanel.hidden));
+    clearTouch();
+  });
+  byId('explorationToggle').addEventListener('click', () => {
+    if (!exploring && (survivalWorld || survivalCommand || races.teleportLocked())) {
+      showActivityNotice('Сначала выйдите из выживания или завершите гонку.');
+      return;
+    }
+    setExploration(!exploring);
+    explorationPanel.hidden = !exploring;
+    explorationButton.setAttribute('aria-expanded', String(exploring));
+    canvas.focus();
+  });
+  explorationWeather.addEventListener('change', refreshExplorationClimate);
+  byId('explorationSpawn').addEventListener('click', () => {
+    if (!exploring || exploreSpawn || vehicleCommand) return;
+    const [type, model] = explorationVehicle.value.split(':');
+    if (!type) return;
+    if (type === 'car' && carModels[model]) {
+      selectedCar = model;
+      carModelInput.value = model;
+    }
+    if (!sharedFleetOnline) {
+      if (type === 'car') reset(car);
+      else showActivityNotice('Для выдачи транспорта подключитесь к игровому серверу.');
+      return;
+    }
+    exploreSpawn = { type, model, id: `explore-${Date.now().toString(36)}` };
   });
   survivalResumeButton.addEventListener('click', () => requestSurvival('resume', null, null,
     { profileKey: survivalProfile || readPreference(profilePreference) }));
@@ -4131,10 +4314,22 @@
     option.value = id;
     option.textContent = carModels[id].name;
     carModelInput.append(option);
+    const choice = document.createElement('option');
+    choice.value = `car:${id}`;
+    choice.textContent = carModels[id].name;
+    explorationVehicle.append(choice);
+  }
+  for (const [type, spec] of Object.entries(window.WorldActors.types)) {
+    if (type === 'car' || !['bicycle','mountainbike','scooter','motorcycle','van','tractor','plane','helicopter','skis','jetski','motorboat','kayak'].includes(type)) continue;
+    const choice = document.createElement('option');
+    choice.value = type;
+    choice.textContent = spec.name;
+    explorationVehicle.append(choice);
   }
   selectedCar = normalizeId(readPreference('hm-drive-model'));
   driftToggle.checked = readPreference('hm-drive-drift') === 'on';
   showCarSelection();
+  showSoundState();
   const storedDensity = readPreference('hm-drive-traffic');
   if (storedDensity !== null && Number.isFinite(Number(storedDensity))) densityInput.value = storedDensity;
   configureTraffic();

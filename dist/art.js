@@ -251,9 +251,12 @@
 
     if (options.headlights) {
       const glow = ctx.createLinearGradient(14, 0, 53, 0);
-      glow.addColorStop(0, 'rgba(255, 225, 151, .20)');
+      glow.addColorStop(0, 'rgba(255, 230, 174, .30)');
+      glow.addColorStop(0.48, 'rgba(255, 225, 151, .13)');
       glow.addColorStop(1, 'rgba(255, 225, 151, 0)');
-      polygon(ctx, [14, -5.2, 53, -14, 53, 14, 14, 5.2], glow);
+      for (const side of [-1, 1]) {
+        polygon(ctx, [14, side * 3.2, 14, side * 5.6, 53, side * 14, 53, side * 2.1], glow);
+      }
     }
 
     ctx.fillStyle = '#171c23';
@@ -354,6 +357,11 @@
     ctx.fillStyle = '#ee9e66';
     ctx.fillRect(-14.42, -5.07, 0.90, 0.55);
     ctx.fillRect(-14.42, 4.52, 0.90, 0.55);
+    if (options.reversing) {
+      ctx.fillStyle = '#e6f4ff';
+      ctx.fillRect(-14.7, -3.65, 1.42, 0.55);
+      ctx.fillRect(-14.7, 3.1, 1.42, 0.55);
+    }
     ctx.fillStyle = '#fff1ba';
     for (const side of [-1, 1]) {
       polygon(ctx, [15.1 - body.nose, side * 5.8, 14.9, side * 4.9, 14.9, side * 2.9, 13.6, side * 3.7], '#fff1ba');

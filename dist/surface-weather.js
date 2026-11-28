@@ -245,7 +245,11 @@
         }
       }
     }
-    return { update, at, paint, invalidate };
+    function resetClimate() {
+      regions.clear();
+      current = { wet: 0, snow: 0, ice: 0, melt: 0 };
+    }
+    return { update, at, paint, invalidate, resetClimate };
   }
   return { create, elevationAt };
 });
