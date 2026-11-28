@@ -21,6 +21,7 @@ console.log('[BOOT] Загрузка локальных модулей...');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
 const Exploration = require('./exploration.cjs');
+const { isCommand: isBattleCommand } = require('./battle-sessions.cjs');
 const Survival = require('./survival.cjs');
 const { createSave } = require('./survival-save.cjs');
 const NpcTransport = require('./npc-transport.cjs');
@@ -94,7 +95,7 @@ function prunePlayers(now) {
   for (const [id, player] of players) {
     if (now - player.updated > 5000) {
       players.delete(id);
-      survival.leave(id);
+      if (!survival.membership.get(id)?.battle) survival.leave(id, now);
       if (player.exploring) exploration.disconnect(id, now);
       else fleet.disconnect(id, now);
       services.forget(id);
@@ -232,7 +233,7 @@ const server = http.createServer((request, response) => {
           prunePlayers(now);
           const previous = players.get(data.id);
           if (typeof data.sessionToken !== 'string' || !/^[a-f0-9]{48}$/.test(data.sessionToken) ||
-              (previous && previous.sessionToken !== data.sessionToken)) {
+              previous && previous.sessionToken !== data.sessionToken || !survival.battleSessions.authenticate(data.id, data)) {
             response.writeHead(403).end();
             return;
           }
@@ -259,7 +260,9 @@ const server = http.createServer((request, response) => {
           };
           const room = races.membership.get(data.id);
           const locked = room && ['countdown', 'running'].includes(room.stage) && !room.members.get(data.id)?.finishedAt;
-          const wasSurviving = survival.membership.has(data.id);
+          const oldSession = survival.membership.get(data.id);
+          const wasSurviving = Boolean(oldSession);
+          const battleRequest = isBattleCommand(data.survivalCommand);
           if (data.exploring === true && !wasSurviving && !locked) {
             if (!previous?.exploring) {
               if (room) races.leave(room, data.id);
@@ -275,17 +278,19 @@ const server = http.createServer((request, response) => {
             return;
           }
           if (previous?.exploring) exploration.disconnect(data.id, now);
-          let survivalError;
+          let survivalError, battleError;
           const coop = survival.sync(data.id, data, now, !room && !fleet.byDriver.has(data.id) && !fleet.byPassenger.has(data.id),
-            (reason) => { survivalError = reason; });
-          if (coop) {
+            (reason) => { if (battleRequest) battleError = reason; else survivalError = reason; });
+          const joinedSession = survival.membership.get(data.id);
+          if (coop || joinedSession?.battle) {
             if (!wasSurviving) {
               fleet.disconnect(data.id, now);
               services.forget(data.id);
             }
             players.set(data.id, player);
-            response.end(JSON.stringify({ survival: coop, worldTime: now,
-              weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) }));
+            const battle = joinedSession.battle ? survival.battleSessions.snapshot(joinedSession, data.id, now) : undefined;
+            response.end(JSON.stringify({ ...(coop ? { survival: coop, weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) } : {}),
+              battle, battleError, worldTime: now }));
             return;
           }
           fleet.sync(data.id, player, data, previous?.exploring ? undefined : previous, now, locked);
@@ -295,8 +300,8 @@ const server = http.createServer((request, response) => {
           acceptShots(data, now);
           const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
-            services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError };
-          if (save && wasSurviving && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
+            services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
+          if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
           }
           response.end(JSON.stringify(snapshot));

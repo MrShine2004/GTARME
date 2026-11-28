@@ -9,6 +9,6 @@
   "scripts": {
     "start": "node serve-lan.cjs",
     "start:google": "node --env-file=.env serve-lan.cjs 127.0.0.1 8080",
-    "test": "node --test tests/game-smoke.cjs tests/server.test.cjs tests/skis.test.cjs tests/fleet.test.cjs tests/geography.test.cjs tests/collisions.test.cjs tests/water-transport.test.cjs tests/bicycles.test.cjs tests/neighborhood-transport.test.cjs tests/npc-transport.test.cjs tests/transport-services.test.cjs tests/police-dispatch.test.cjs tests/weather-view.test.cjs tests/survival.test.cjs tests/survival-ai.test.cjs tests/survival-transport.test.cjs tests/survival-apertures.test.cjs tests/survival-save.test.cjs"
+    "test": "node --test tests/game-smoke.cjs tests/server.test.cjs tests/skis.test.cjs tests/fleet.test.cjs tests/geography.test.cjs tests/collisions.test.cjs tests/water-transport.test.cjs tests/bicycles.test.cjs tests/neighborhood-transport.test.cjs tests/npc-transport.test.cjs tests/transport-services.test.cjs tests/police-dispatch.test.cjs tests/weather-view.test.cjs tests/survival.test.cjs tests/survival-ai.test.cjs tests/survival-transport.test.cjs tests/survival-apertures.test.cjs tests/survival-save.test.cjs tests/battle-rules.test.cjs tests/battle-combat.test.cjs tests/battle-server.test.cjs"
   }
 }

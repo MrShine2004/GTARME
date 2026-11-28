@@ -461,4 +461,45 @@ document.dispatch('pointermove', { pointerId: 9, clientX: 12, clientY: 10 });
 document.dispatch('pointerup', { pointerId: 9, clientX: 12, clientY: 10 });
 assert.deepEqual(inventoryActions, [['equip', 'backpack']], 'dragging the backpack to the back slot equips it');
 
+const battleElements = new Map();
+const getBattle = (id) => {
+  if (!battleElements.has(id)) battleElements.set(id, new Element(id));
+  return battleElements.get(id);
+};
+const battleActions = [];
+let battleWarnings = 0;
+const battle = window.BattleUI.create({ get: getBattle, playerId: () => 'first', playerName: (id) => id,
+  admit: () => '', show() {}, request: (action, code, options) => battleActions.push([action, code, options.format]),
+  play: () => battleWarnings++,
+});
+getBattle('battleButton').dispatch('click');
+getBattle('battleFormat').value = 'duo';
+getBattle('battleQuick').dispatch('click');
+getBattle('battleCode').value = '1234ABCD';
+getBattle('battleJoin').dispatch('click');
+assert.deepEqual(battleActions, [['battle-quick', null, 'duo'], ['battle-join', '1234abcd', 'duo']]);
+const lobbyView = { phase: 'lobby', code: '1234abcd', host: 'first', publicRoom: false, format: 'duo', teamSize: 2, limit: 12,
+  participants: ['first', 'second', 'third'].map((id) => ({ id, ready: true, team: null, alive: true })) };
+battle.receive(lobbyView);
+assert.equal(getBattle('battleRoster').children.length, 3, 'private lobby shows the ready participants');
+assert.equal(getBattle('battleStart').disabled, false, 'ready private lobby with more than one team can start');
+assert.equal(getBattle('battleStart').hidden, false);
+battle.receive({ ...lobbyView, publicRoom: true });
+assert.equal(getBattle('battleStart').hidden, true, 'public lobbies start automatically');
+const activeBattle = { ...lobbyView, phase: 'active', yourTeam: 1, stage: 'waiting', remainingMs: 5300,
+  current: { x: 12, y: 7, radius: 5 }, next: { x: 10, y: 8, radius: 2 } };
+battle.receive(activeBattle, null, null, { x: 20, y: 3 });
+assert.equal(battle.open, false, 'switching to the live match closes the lobby');
+assert.match(battle.summary(), /Вне зоны.*6 с/);
+battle.receive(activeBattle, null, null, { x: 21, y: 3 });
+assert.equal(battleWarnings, 1, 'the boundary warning does not repeat every packet');
+paintCalls = [];
+window.BattleUI.paintZones(ctx, activeBattle, { left: 0, right: 30, top: 0, bottom: 24 }, 1);
+assert.deepEqual(paintCalls.filter(({ key }) => key === 'arc').map(({ args }) => args.slice(0, 3)),
+  [[12, 7, 5], [12, 7, 5], [10, 8, 2]], 'both safe-zone rings use their world coordinates');
+paintCalls = null;
+battle.receive({ ...activeBattle, phase: 'finished', winner: { team: 1, ids: ['first'] } });
+assert.equal(battle.open, true, 'the panel shows the result of the finished match');
+assert.equal(battle.summary(), 'Победа!');
+
 console.log(`Game smoke OK: driving, controls, settings, map, ferry, touch, audio and inventory (${Math.round(ready + firstFrames)} ms startup)`);

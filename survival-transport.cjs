@@ -246,7 +246,7 @@ function loadTransport(room, positions, now) {
     if (fleet.loadedCells.has(key)) continue;
     const [col, row] = key.split(':').map(Number);
     for (const site of districtSites(room, col, row, key)) {
-      if (fleet.discovered.has(site.id)) continue;
+      if (fleet.discovered.has(site.id) || room.allowsTransport && !room.allowsTransport(site)) continue;
       const id = initialVehicleId(room, site.id);
       if (fleet.vehicles.has(id)) continue;
       const { seed, model } = site;

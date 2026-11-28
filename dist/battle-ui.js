@@ -1,0 +1,149 @@
+(() => {
+  'use strict';
+
+  const labels = { solo: 'Одиночный', duo: 'Пары', squad: 'Отряды' };
+  const errors = { busy: 'Выйдите из другого режима, общего транспорта или гонки.',
+    missing: 'Лобби с таким кодом не найдено.', full: 'В лобби уже нет свободных мест.',
+    invalid: 'Проверьте код и формат матча.', started: 'Матч уже начался.',
+    'not-ready': 'Для старта все участники должны быть готовы. Нужны как минимум две команды.', arena: 'Пока нет подходящей арены.' };
+
+  function ring(ctx, circle) {
+    if (!circle || ![circle.x, circle.y, circle.radius].every(Number.isFinite) || circle.radius <= 0) return false;
+    ctx.moveTo(circle.x + circle.radius, circle.y);
+    ctx.arc(circle.x, circle.y, circle.radius, 0, Math.PI * 2);
+    return true;
+  }
+
+  function paintZones(ctx, battle, bounds, scale) {
+    if (!battle?.current || !(scale > 0)) return;
+    const { left, top, right, bottom } = bounds;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, right - left, bottom - top);
+    if (ring(ctx, battle.current)) {
+      ctx.fillStyle = '#be514a2f';
+      ctx.fill('evenodd');
+      ctx.beginPath();
+      ring(ctx, battle.current);
+      ctx.strokeStyle = '#ffb286';
+      ctx.lineWidth = 2 / scale;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    if (ring(ctx, battle.next)) {
+      ctx.strokeStyle = '#9ce9ff';
+      ctx.lineWidth = 1.6 / scale;
+      ctx.setLineDash([5 / scale, 4 / scale]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function create({ get, request, playerId, playerName, admit, show, play }) {
+    const panel = get('battlePanel');
+    const button = get('battleButton');
+    const format = get('battleFormat');
+    const code = get('battleCode');
+    const roster = get('battleRoster');
+    const ready = get('battleReady');
+    const start = get('battleStart');
+    const leave = get('battleLeave');
+    const status = get('battleStatus');
+    let view = null, error = '', signature = '', outside = false, stage, eliminated = false;
+
+    function setOpen(open) {
+      if (open) show();
+      panel.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      if (open) refresh();
+    }
+
+    function summary() {
+      if (!view) return '';
+      if (view.phase === 'finished') {
+        if (view.winner == null) return 'Матч завершён · ничья';
+        if (view.winner.team === view.yourTeam) return 'Победа!';
+        return view.teamSize > 1 ? `Матч завершён · победила команда ${view.winner.team}` :
+          `Матч завершён · победитель ${playerName(view.winner.ids[0])}`;
+      }
+      if (view.phase === 'lobby') return `${labels[view.format] || 'Лобби'} · ${view.participants.length}/${view.limit}`;
+      const seconds = Math.max(0, Math.ceil(view.remainingMs / 1000));
+      const phase = view.stage === 'final' ? 'Последняя зона' : view.stage === 'shrinking' ? `Зона сужается · ${seconds} с` : `До сужения · ${seconds} с`;
+      const alive = view.participants.filter(({ alive }) => alive).length;
+      return `${eliminated ? 'Наблюдение · ' : ''}${outside ? 'Вне зоны · ' : ''}В живых: ${alive} · ${phase}`;
+    }
+
+    function refresh() {
+      if (panel.hidden) return;
+      const inLobby = view?.phase === 'lobby';
+      const players = inLobby && view.participants || [];
+      const self = players.find(({ id }) => id === playerId());
+      const line = error || (inLobby ? `Код матча ${view.code} · ${summary()}` : summary()) ||
+        'Выберите формат или войдите по коду.';
+      if (status.textContent !== line) status.textContent = line;
+      get('battleEntry').hidden = Boolean(view);
+      get('battleMembers').hidden = !inLobby;
+      leave.hidden = !view;
+      ready.hidden = !inLobby;
+      const readiness = self?.ready ? 'Снять готовность' : 'Готов';
+      if (ready.textContent !== readiness) ready.textContent = readiness;
+      const leader = view?.host === playerId();
+      start.hidden = !inLobby || !leader || view.publicRoom;
+      start.disabled = inLobby && (players.some(({ ready }) => !ready) || players.length <= view.teamSize);
+      const mark = JSON.stringify(players);
+      if (mark === signature) return;
+      signature = mark;
+      roster.replaceChildren(...players.map(({ id, ready: confirmed, team }) => {
+        const row = document.createElement('li');
+        const name = id === playerId() ? 'Вы' : playerName(id);
+        const group = view.teamSize > 1 && team != null ? ` · команда ${team}` : '';
+        row.textContent = `${name}${group} · ${confirmed ? 'готов' : 'ожидает'}`;
+        return row;
+      }));
+    }
+
+    function receive(next, problem, command, position, watching) {
+      const previous = view;
+      view = next || null;
+      if (command?.startsWith('battle-') || problem) error = problem ? errors[problem] || 'Действие сейчас недоступно.' : '';
+      if (!next && previous) { error = ''; setOpen(false); }
+      if (next && (!previous || previous.phase !== next.phase)) {
+        setOpen(next.phase === 'lobby' || next.phase === 'finished');
+      }
+      if (next?.phase === 'active') {
+        eliminated = Boolean(watching) || next.participants.some(({ id, alive }) => id === playerId() && !alive);
+        const circle = next.current;
+        const beyond = !eliminated && circle && position && Math.hypot(position.x - circle.x, position.y - circle.y) > circle.radius;
+        if (!eliminated && (beyond && !outside || next.stage === 'shrinking' && stage !== next.stage)) play();
+        outside = Boolean(beyond);
+        stage = next.stage;
+      } else { outside = false; stage = null; eliminated = false; }
+      refresh();
+    }
+
+    function send(action, entryCode = null) {
+      const blocked = admit(action);
+      if (blocked) { error = blocked; refresh(); return; }
+      error = '';
+      request(action, entryCode, { format: format.value || 'solo' });
+      refresh();
+    }
+
+    button.addEventListener('click', () => setOpen(panel.hidden));
+    get('battleClose').addEventListener('click', () => setOpen(false));
+    get('battleQuick').addEventListener('click', () => send('battle-quick'));
+    get('battleCreate').addEventListener('click', () => send('battle-create'));
+    get('battleJoin').addEventListener('click', () => {
+      const entered = code.value.trim().toLowerCase();
+      if (!/^[a-f0-9]{8}$/.test(entered)) { error = 'Введите код из восьми знаков.'; refresh(); return; }
+      send('battle-join', entered);
+    });
+    ready.addEventListener('click', () => send('battle-ready'));
+    start.addEventListener('click', () => send('battle-start'));
+    leave.addEventListener('click', () => send('leave'));
+    setOpen(false);
+    return { receive, refresh, setOpen, summary, get open() { return !panel.hidden; }, get state() { return view; } };
+  }
+
+  window.BattleUI = { create, paintZones };
+})();

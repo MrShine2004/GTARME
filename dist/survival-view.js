@@ -24,8 +24,10 @@
     for (const actor of world.team) {
       if (actor.vehicle) continue;
       const pose = project(renderActor(actor));
-      if (actor.health > 0) paintPedestrian(pose, actor.id === world.self.id ? '#52add1' : '#b4cf78');
-      else marker(ctx, pose, world.phase === 'lost' ? 'Погиб' : 'Нужна аптечка', '#ffd092');
+      const ally = !world.battle || world.battle.participants.some(({ id, team }) => id === actor.id && team === world.battle.yourTeam);
+      const color = actor.id === world.self.id ? '#52add1' : ally ? '#b4cf78' : '#df9a73';
+      if (actor.health > 0) paintPedestrian(pose, color);
+      else if (!world.battle) marker(ctx, pose, world.phase === 'lost' ? 'Погиб' : 'Нужна аптечка', '#ffd092');
     }
     for (const actor of world.zombies) {
       paintPedestrian({ ...project(renderActor(actor), true), zombie: true }, '#8d5439');

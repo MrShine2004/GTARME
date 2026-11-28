@@ -313,7 +313,7 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
 
   function flush(rooms, now) {
     if (!readable) return Promise.resolve(false);
-    const records = [...rooms.values()].slice(0, maxRooms);
+    const records = [...rooms.values()].filter((room) => !room.battle).slice(0, maxRooms);
     const payload = JSON.stringify({ version: 1, rooms: records.map((room) => writeRoom(room, now)) });
     if (Buffer.byteLength(payload) > maxBytes) {
       report('Survival save exceeded its size limit.');

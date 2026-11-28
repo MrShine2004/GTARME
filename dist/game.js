@@ -1087,6 +1087,27 @@
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
+  const battleUI = window.BattleUI.create({ get: byId, playerId: () => multiplayerId,
+    playerName: (id) => races.playerName(id),
+    request: (action, code, options) => requestSurvival(action, code, null, options),
+    admit: (action) => {
+      if (!multiplayerId) return 'Подключитесь к игровому серверу.';
+      if (survivalCommand) return 'Дождитесь ответа сервера.';
+      if (action === 'leave') return '';
+      if (exploring || survivalWorld && !survivalWorld.battle || sharedVehicleId || passenger ||
+          vehicleCommand || crossing || races.teleportLocked()) return 'Выйдите из другого режима, общего транспорта или гонки.';
+      return '';
+    },
+    show: () => {
+      gameMenu.open = false;
+      survivalMenu.hidden = true;
+      survivalButton.setAttribute('aria-expanded', 'false');
+      setInventory(false);
+      clearTouch();
+      keys.clear();
+    },
+    play: () => { if (!muted && !document.hidden) audio?.play('battle-warning', 0.8); },
+  });
   const survivalResumeButton = byId('survivalResume');
   const survivalImport = byId('survivalImport');
   const survivalExport = byId('survivalExport');
@@ -1171,13 +1192,14 @@
   }
 
   function setInventory(open) {
-    inventoryPanel.hidden = !(open && survivalWorld);
+    inventoryPanel.hidden = !(open && survivalWorld && (!survivalWorld.battle || survivalWorld.self.health > 0));
     inventoryButton.setAttribute('aria-expanded', String(!inventoryPanel.hidden));
     inventoryUI.closeContext();
     byId('inventoryFeedback').hidden = true;
     if (!inventoryPanel.hidden) {
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
+      battleUI.setOpen(false);
       updateInventory();
     }
   }
@@ -1187,7 +1209,7 @@
     inventoryButton.hidden = !self;
     inventoryUI.render(survivalWorld);
     const down = byId('survivalDown');
-    down.hidden = !self || self.health > 0;
+    down.hidden = !self || self.health > 0 || Boolean(survivalWorld?.battle);
     if (!down.hidden) {
       byId('survivalDownText').textContent = survivalWorld.phase === 'lost' ?
         'Группа погибла. Можно выйти в меню и начать новую сессию.' :
@@ -1213,6 +1235,8 @@
 
   function requestSurvival(action, code, item, options = {}) {
     if (survivalCommand) return;
+    if (battleUI.state && ['join', 'create', 'resume'].includes(action)) return;
+    if (survivalWorld?.battle && survivalWorld.self.health <= 0 && action !== 'leave') return;
     if (!survivalWorld && (sharedVehicleId || passenger || vehicleCommand || crossing || races.teleportLocked())) {
       survivalStatus.textContent = 'Выйдите из общего транспорта или завершите гонку.';
       return;
@@ -1228,16 +1252,18 @@
   }
 
   function survivalGoal() {
+    if (survivalWorld.battle) return battleUI.summary();
     const { phase, population } = survivalWorld;
     if (phase === 'lost') return 'Группа погибла';
     return population.residents ? `Местные заражённые: ${population.residents}` :
       population.total ? 'Район зачищен' : 'Поблизости нет местных заражённых';
   }
 
-  function receiveSurvival(state, pending, error) {
+  function receiveSurvival(state, pending, error, battlePacket = false) {
     if (survivalCommand === pending) survivalCommand = null;
     if (!state) {
       if (survivalWorld) {
+        const endedBattle = Boolean(survivalWorld.battle);
         survivalWorld = null;
         survivalPoses.clear();
         survivorMotion.clear();
@@ -1248,11 +1274,11 @@
         document.title = 'Марий Эл · Свободная поездка';
         playerHealth = 3;
         reset();
-        if (pending?.action !== 'leave' && validProfile(survivalProfile)) {
+        if (!endedBattle && pending?.action !== 'leave' && validProfile(survivalProfile)) {
           requestSurvival('resume', null, null, { profileKey: survivalProfile });
         }
       }
-      if (pending?.action === 'leave') {
+      if (!battlePacket && pending?.action === 'leave') {
         writeTab(resumeTab, null);
         survivalStatus.textContent = error === 'save' ? 'Игрок вышел, но сервер не смог записать сохранение на диск.' : 'Персонаж оставлен в сессии.';
       }
@@ -1268,10 +1294,11 @@
     }
     const entering = !survivalWorld;
     if (entering) {
-      setSurvivalSpawn(null);
+      if (!state.battle) setSurvivalSpawn(null);
       gameRoot.classList.add('is-survival');
-      byId('gameModeLabel').textContent = 'Зомби-выживание';
-      document.title = 'Марий Эл · Зомби-выживание';
+      const modeLabel = state.battle ? 'Королевская битва' : 'Зомби-выживание';
+      byId('gameModeLabel').textContent = modeLabel;
+      document.title = `Марий Эл · ${modeLabel}`;
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
       setMap(false);
@@ -1292,17 +1319,18 @@
         feedback.hidden = false;
         feedback.textContent = state.self.ack.message;
       }
-      if (validProfile(pending.profileKey)) {
+      if (!state.battle && validProfile(pending.profileKey)) {
         survivalProfile = pending.profileKey;
         writeTab(profileTab, survivalProfile);
         storePreference(profilePreference, survivalProfile);
         survivalImport.value = '';
       }
     }
-    if (entering && validProfile(survivalProfile)) writeTab(resumeTab, '1');
+    if (entering && !state.battle && validProfile(survivalProfile)) writeTab(resumeTab, '1');
     if (!state.buildings) state.buildings = survivalWorld?.buildings || [];
     if (!state.vehicles) state.vehicles = [];
     survivalWorld = state;
+    if (state.battle && state.self.health <= 0 && !inventoryPanel.hidden) setInventory(false);
     for (const { id, kind, level } of state.sounds || []) {
       if (heardSurvival.has(id)) continue;
       heardSurvival.add(id);
@@ -1539,6 +1567,7 @@
   }
 
   function activeActor() {
+    if (survivalWorld?.battle?.spectator) return survivalWorld.battle.spectator;
     if (survivalWorld?.self.vehicle) {
       const vehicle = survivalWorld.vehicles.find(({ id }) => id === survivalWorld.self.vehicle);
       if (vehicle) return { ...vehicle, ...survivalPoses.get(vehicle.id) };
@@ -1773,6 +1802,10 @@
   }
 
   function teleportLocked() {
+    if (battleUI.state) {
+      showActivityNotice('Переезд доступен после выхода из королевской битвы.');
+      return true;
+    }
     if (survivalWorld) {
       showActivityNotice('Переезд отключён в сессии выживания.');
       return true;
@@ -1876,6 +1909,7 @@
   }
 
   function toggleVehicleMode() {
+    if (battleUI.open || battleUI.state?.phase === 'lobby') return;
     if (survivalWorld) return requestSurvival('inspect');
     if (playerHealth <= 0 || vehicleCommand) return;
     closeSeatMenu();
@@ -1964,7 +1998,7 @@
   }
 
   function fireWeapon(angle = pedestrian.angle) {
-    if (exploring) return;
+    if (exploring || battleUI.open || battleUI.state?.phase === 'lobby') return;
     if (gameMenu.open || !inventoryPanel.hidden || !survivalMenu.hidden) return;
     if (survivalWorld) {
       if (performance.now() < survivalFireAt || !survivalWorld.self.health || survivalWorld.self.vehicle) return;
@@ -2204,7 +2238,7 @@
   }
 
   function paintVisibility(focus, bounds) {
-    if (exploring) return;
+    if (exploring || survivalWorld?.battle?.spectator) return;
     if (focus.altitude > 3) return;
     const self = survivalWorld?.self;
     const range = self?.sight ?? 155;
@@ -2345,6 +2379,7 @@
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor);
       paintVisibility(focus, bounds);
+      window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
       return;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
@@ -2823,7 +2858,8 @@
       paintFerryRoutes(ctx, scale);
       if (full) paintBoundary(ctx, scale);
     }
-    if (survivalWorld && !survivalWorld.openWorld) {
+    window.BattleUI.paintZones(ctx, survivalWorld?.battle, box, scale);
+    if (survivalWorld && !survivalWorld.openWorld && !survivalWorld.battle) {
       const zone = survivalWorld.bounds;
       ctx.fillStyle = '#d69c4420';
       ctx.strokeStyle = '#f1bd76';
@@ -2900,6 +2936,8 @@
     if (survivalWorld) {
       for (const ally of survivalWorld.team) {
         if (ally.id === survivalWorld.self.id || ally.vehicle && ally.vehicle === survivalWorld.self.vehicle) continue;
+        if (survivalWorld.battle && !survivalWorld.battle.participants.some(({ id, team }) =>
+          id === ally.id && team !== null && team === survivalWorld.battle.yourTeam)) continue;
         const building = ally.inside && survivalWorld.buildings.find(({ id }) => id === ally.inside);
         const point = building ? window.RoomGeometry.toWorld(building, ally.x, ally.y) : ally;
         paintPlayerMapMarker(ctx, left + point.x * scale, top + point.y * scale, ally.angle, '#b4cf78', 4.2);
@@ -3580,7 +3618,7 @@
       const shotBatch = pendingShots.slice();
       const pendingSurvival = survivalCommand;
       const sentExploration = exploring;
-      const moveInSurvival = !mapOpen && !settingsOpen && !gameMenu.open && survivalMenu.hidden && inventoryPanel.hidden;
+      const moveInSurvival = !mapOpen && !settingsOpen && !gameMenu.open && survivalMenu.hidden && inventoryPanel.hidden && !battleUI.open;
       const pace = survivalPace(moveInSurvival);
       try {
         const parked = personalCar?.pose || car;
@@ -3600,7 +3638,7 @@
             pace, run: pace === 'sprint', brake: action('brake'), angle: pedestrian.angle,
           } } : {}),
           nitroActive: canDrive() && nitroActive,
-          raceCommand: races.pendingCommand(),
+          raceCommand: battleUI.state ? null : races.pendingCommand(),
           ...(playerMode === 'transport' ? { transport: actor.type, transportId: actor.id, altitude: actor.altitude } : {}),
         }) });
         if (!sendResponse.ok) throw new Error('offline');
@@ -3609,11 +3647,31 @@
         if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
         weather.accept(data.weather);
-        receiveSurvival(data.survival, pendingSurvival, data.survivalError);
-        if (data.survival) {
+        const battle = data.survival?.battle || data.battle;
+        const wasBattle = Boolean(battleUI.state);
+        const battlePacket = Boolean(battle || wasBattle || pendingSurvival?.action?.startsWith('battle-'));
+        receiveSurvival(data.survival, pendingSurvival, data.survivalError, battlePacket);
+        if (battlePacket || data.battleError) {
+          battleUI.receive(battle, data.battleError, pendingSurvival?.action, data.survival?.mapFocus, battle?.spectator);
+          if (wasBattle !== Boolean(battle)) {
+            byId('raceButton').hidden = Boolean(battle) || exploring;
+            survivalButton.hidden = Boolean(battle) || exploring;
+            explorationButton.hidden = Boolean(battle);
+            if (battle && !data.survival) {
+              multiplayerPlayers.clear();
+              networkTraffic = [];
+              npcReactions = [];
+              policeCalls = [];
+              transportServices = null;
+              worldActors.setFleet([]);
+            }
+          }
+        }
+        if (data.survival || battle) {
           panel.classList.toggle('is-online', true);
           panel.classList.remove('is-offline');
-          label.textContent = `Группа выживания · ${data.survival.crew}`;
+          const status = battle ? `Королевская битва · ${battle.arena || 'лобби'}` : `Группа выживания · ${data.survival.crew}`;
+          if (label.textContent !== status) label.textContent = status;
           return;
         }
         const sentIds = new Set(shotBatch.map((shot) => shot.id));
@@ -3809,14 +3867,15 @@
     const score = exploring ? '' : ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
-    const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${survivalWorld.self.health} · ${survivalHint}` :
+    const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
+      battleUI.state ? battleUI.summary() :
       `${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const interactionLabel = playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
     vehicleToggle.setAttribute('aria-label', interactionLabel);
     vehicleToggle.title = `${interactionLabel} (E)`;
-    worldActors.updateProximity(playerMode === 'foot' && !survivalWorld ? pedestrian : null);
+    worldActors.updateProximity(playerMode === 'foot' && !survivalWorld && !battleUI.state ? pedestrian : null);
     if (survivalWorld && playerMode === 'foot' && !drivingSurvival && survivalMenu.hidden && inventoryPanel.hidden && !mapOpen && !settingsOpen) {
       if (aimPointer) aimPedestrianAt(aimPointer.x, aimPointer.y);
       if (action('fire')) fireWeapon();
@@ -3846,9 +3905,9 @@
       locationValue.textContent = street;
     }
     updateFerryPrompt();
-    byId('resetButton').disabled = races.teleportLocked();
+    byId('resetButton').disabled = Boolean(battleUI.state) || races.teleportLocked();
     const rescueButton = byId('rescueButton');
-    rescueButton.disabled = races.teleportLocked();
+    rescueButton.disabled = Boolean(battleUI.state) || races.teleportLocked();
     const skiRecovery = mounted && actor.type === 'skis';
     const recovery = skiRecovery ? 'skis' : 'road';
     if (rescueButton.dataset.recovery !== recovery) {
@@ -3906,7 +3965,7 @@
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');
     }
-    const paused = mapOpen || settingsOpen || gameMenu.open || races.isDialogOpen() ||
+    const paused = mapOpen || settingsOpen || gameMenu.open || races.isDialogOpen() || battleUI.open || battleUI.state?.phase === 'lobby' ||
       (vehicleCommand && vehicleCommand.request.action !== 'takeover') || pendingDeparture || detailsLoading;
     if (!canDrive()) nitroActive = false;
     if (!paused) {
@@ -3947,7 +4006,7 @@
 
   function canDrive() {
     return playerMode === 'car' && !detailsLoading && !pendingDeparture && !vehicleCommand && !crossing && !mapOpen && !settingsOpen &&
-      !gameMenu.open && !races.isDialogOpen() && !races.waitingForStart();
+      !gameMenu.open && !battleUI.open && !battleUI.state && !races.isDialogOpen() && !races.waitingForStart();
   }
 
   function changeCamera(direction) {
@@ -3962,6 +4021,11 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (battleUI.open) {
+      if (event.code === 'Escape') { battleUI.setOpen(false); event.preventDefault(); }
+      return;
+    }
+    if (battleUI.state?.phase === 'lobby' && event.code !== 'Escape') return;
     if ([byId('survivalCode'), survivalImport, survivalExport].includes(event.target)) return;
     if (event.code === 'KeyC' || event.code === 'KeyX') {
       if (!survivalWorld || survivalWorld.self.vehicle || mapOpen || settingsOpen || !survivalMenu.hidden ||
@@ -4258,6 +4322,7 @@
     exploring = value;
     playerHealth = 3;
     byId('raceButton').hidden = survivalButton.hidden = exploring;
+    byId('battleButton').hidden = exploring;
     byId('explorationOptions').hidden = !exploring;
     byId('explorationToggle').textContent = exploring ? 'Вернуться к свободной поездке' : 'Войти в исследование';
     byId('gameModeLabel').textContent = exploring ? 'Свободное исследование' : 'Свободная поездка';
@@ -4272,7 +4337,7 @@
     clearTouch();
   });
   byId('explorationToggle').addEventListener('click', () => {
-    if (!exploring && (survivalWorld || survivalCommand || races.teleportLocked())) {
+    if (!exploring && (survivalWorld || survivalCommand || battleUI.state || races.teleportLocked())) {
       showActivityNotice('Сначала выйдите из выживания или завершите гонку.');
       return;
     }

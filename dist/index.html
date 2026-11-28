@@ -43,6 +43,7 @@
   <script src="world-sight.js" defer></script>
   <script src="survival-view.js" defer></script>
   <script src="game-inventory.js" defer></script>
+  <script src="battle-ui.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -88,6 +89,7 @@
           <button id="raceButton" class="tool-button panel" type="button">Гонки</button>
           <button id="explorationButton" class="tool-button panel" type="button" aria-controls="explorationPanel" aria-expanded="false">Свободное исследование</button>
           <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
+          <button id="battleButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="battlePanel">Королевская битва</button>
           <button id="settingsButton" class="tool-button panel" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
           <button id="soundButton" class="tool-button panel" type="button" title="Звук игры (V)" aria-label="Выключить звук" aria-pressed="true">Звук</button>
           <button id="zoomOutButton" class="tool-button panel" type="button" title="Колесо или −">Камера −</button>
@@ -361,7 +363,29 @@
       </details>
       <button id="survivalLeave" type="button" hidden>Выйти из сессии</button>
     </aside>
-    <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь выживания" hidden>
+    <aside id="battlePanel" class="world-actors-panel world-actors-dialogue seat-menu battle-panel" aria-label="Королевская битва" hidden>
+      <div class="battle-panel-heading">
+        <h2>Королевская битва</h2>
+        <button id="battleClose" type="button" aria-label="Закрыть панель битвы">Закрыть</button>
+      </div>
+      <p id="battleStatus" aria-live="polite"></p>
+      <div id="battleEntry">
+        <label>Формат <select id="battleFormat"><option value="solo">Одиночный</option><option value="duo">Пары</option><option value="squad">Отряды</option></select></label>
+        <div class="battle-panel-actions">
+          <button id="battleQuick" type="button">Быстрая игра</button>
+          <button id="battleCreate" type="button">Закрытый матч</button>
+        </div>
+        <label>Код матча <input id="battleCode" autocomplete="off" maxlength="8" spellcheck="false"></label>
+        <button id="battleJoin" type="button">Войти по коду</button>
+      </div>
+      <div id="battleMembers" hidden><ul id="battleRoster" aria-label="Участники"></ul></div>
+      <div class="battle-panel-actions">
+        <button id="battleReady" type="button" hidden>Готов</button>
+        <button id="battleStart" type="button" hidden>Начать матч</button>
+        <button id="battleLeave" type="button" hidden>Покинуть матч</button>
+      </div>
+    </aside>
+    <aside id="survivalInventory" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Инвентарь" hidden>
       <header class="inventory-heading">
         <div><h2>Рюкзак</h2><span id="inventoryWeight"></span></div>
         <button id="inventoryClose" type="button" aria-label="Закрыть инвентарь">Закрыть</button>

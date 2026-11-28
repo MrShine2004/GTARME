@@ -784,6 +784,13 @@ kbd {
 .world-satellite-settings { padding-top: 8px; border-top: 1px solid var(--line); }
 .setting-row select { color: var(--ink); background: #243232; max-width: 65%; }
 #graphicsQuality { min-height: 36px; }
+.battle-panel { width: min(345px, calc(100vw - 32px)); max-height: min(440px, 68vh); overflow-y: auto; }
+.battle-panel-heading, .battle-panel-actions { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+.battle-panel h2 { margin: 0; font-size: 1.1rem; }
+.battle-panel p { margin-block: 8px; user-select: text; }
+.battle-panel label { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin-block: 8px; }
+.battle-panel select, .battle-panel input { width: 56%; color: var(--ink); background: #243232; border: 1px solid var(--line); border-radius: 5px; padding: 6px; }
+.battle-panel ul { margin: 8px 0; padding-left: 22px; }
 .world-satellite-settings .setting-row { padding-block: 8px; }
 .world-satellite-status:empty { display: none; }
 .world-satellite-status { display: block; min-height: 1.3em; margin-top: 6px; color: var(--muted); font-size: .76rem; line-height: 1.4; }
