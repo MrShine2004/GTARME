@@ -13,6 +13,16 @@
     mud: { grip: 0.33, drag: 0.115, wet: 0.38, snow: 0.25 },
   };
 
+  function gripFor(surface, conditions = {}) {
+    const material = surfaces[surface] || surfaces.grass;
+    const part = (name) => clamp(Number(conditions[name]) || 0, 0, 1);
+    const mix = (a, b, fraction) => a + (b - a) * fraction;
+    const wet = material.grip * (1 - material.wet * part('wet'));
+    const snow = mix(wet, material.grip * (1 - material.snow) * 0.82, part('snow'));
+    const slush = mix(snow, Math.min(material.grip, 0.4), part('slush'));
+    return mix(slush, Math.min(material.grip, 0.12), part('ice'));
+  }
+
   function step(car, model, dt, segmentSurface, weather, input) {
     const mass = model.massKg;
     const wheelbase = model.wheelbaseM;
@@ -35,8 +45,10 @@
     const enginePower = model.powerKw * 1000 * 0.83;
     const launchForce = Math.min(mass * clamp(41 / model.zeroTo100Seconds, 2.1, 6.6), model.torqueNm * 48);
     const drivingForce = Math.min(launchForce, enginePower / Math.max(4, Math.abs(speed))) * (input.nitro ? 1.38 : 1);
-    const throttle = input.throttle === 1 && speed >= -0.35 ? 1 : input.throttle === -1 && speed <= 0.35 ? -1 : 0;
-    const braking = input.throttle !== 0 && !throttle || input.brake && Math.abs(speed) < 2;
+    const pedal = clamp(input.throttle || 0, -1, 1);
+    const throttle = pedal > 0 && speed >= -0.35 || pedal < 0 && speed <= 0.35 ? pedal : 0;
+    const braking = pedal !== 0 && !throttle || input.brake && Math.abs(speed) < 2;
+    const assisted = input.assist !== 'realistic';
     const airDrag = Math.max(0.1, (enginePower / topSpeed - mass * gravity * surfaces.asphalt.drag) / (topSpeed * topSpeed));
     const loadTransfer = clamp(-car.accel * (0.46 + model.groundClearanceM * 0.45) / (gravity * wheelbase), -0.14, 0.16);
     const frontLoad = frontShare + loadTransfer;
@@ -61,8 +73,8 @@
         contact.push(surface);
         const material = surfaces[surface] || surfaces.grass;
         const conditions = input.surfaceConditions?.(x, y) || weather;
-        let grip = material.grip * (1 - material.wet * conditions.wet) * (1 - material.snow * conditions.snow) *
-          (1 - 0.77 * conditions.ice) * (1 - 0.21 * (conditions.slush || 0));
+        let grip = gripFor(surface, conditions);
+        if (input.assist === 'arcade') grip = Math.max(grip, material.grip * 0.8);
         const allTerrain = clamp((model.groundClearanceM - 0.14) * 4, 0, 0.44);
         if (material.drag >= 0.03) grip *= 1 + allTerrain * 0.43;
         if (!front && (input.brake || input.drift && Math.abs(input.turn) > 0.1 && speed > 7)) grip *= input.brake ? 0.54 : 0.73;
@@ -72,11 +84,15 @@
         const longitudinal = vx * cx + vy * sx;
         const lateral = vy * cx - vx * sx;
         const rough = Math.max(0, material.drag - 0.02) * (Math.abs(longitudinal) / 19) ** 2;
-        const rolling = (material.drag + rough) * (1 - allTerrain * 0.5) + weather.snow * 0.026 + weather.wet * material.drag * 0.22;
+        const rolling = (material.drag + rough) * (1 - allTerrain * 0.5) +
+          (conditions.snow || 0) * 0.026 + (conditions.wet || 0) * material.drag * 0.22;
         let fx = -normalLoad * rolling * clamp(longitudinal / 0.45, -1, 1);
-        if (powered && !braking && (throttle > 0 || throttle < 0 && speed > -8)) fx += throttle * drivingForce * powerShare * (throttle < 0 ? 0.62 : 1);
+        if (powered && !braking && (throttle > 0 || throttle < 0 && speed > -8)) {
+          const driveLimit = limit * (assisted ? 0.93 - Math.abs(input.turn) * 0.16 : 1.08);
+          fx += clamp(throttle * drivingForce * powerShare * (throttle < 0 ? 0.62 : 1), -driveLimit, driveLimit);
+        }
         if (braking || input.brake && !front) {
-          const brakeForce = limit * (braking ? (front ? 1.1 : 0.88) : 0.91);
+          const brakeForce = limit * (braking ? (front ? (assisted ? 0.94 : 1.1) : 0.88) : 0.91);
           fx -= clamp(longitudinal * mass * 0.25 / dt, -brakeForce, brakeForce);
         }
         fx = clamp(fx, -limit, limit);
@@ -224,7 +240,7 @@
       accel: impact > 4 ? 0 : next.accel, yawRate: next.yawRate * (impact > 4 ? 0.4 : 0.8) }, impact };
   }
 
-  const api = { step, resolveMotion, boxContact, polygonNormal, vehicleContact };
+  const api = { step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DrivePhysics = api;
 })();

@@ -13,7 +13,7 @@
     const snow = cap((data.snow_depth || 0) * 16 + (data.snowfall || 0) * 4);
     const freezing = [56, 57, 66, 67].includes(code);
     const wet = cap(rain * 2 + (code >= 51 && code <= 67 ? 0.25 : 0) + (code >= 80 && code <= 99 && code < 85 ? 0.3 : 0));
-    const ice = freezing ? 0.85 : temperature < 0 ? cap(wet * 0.8 + snow * 0.18) : 0;
+    const ice = freezing ? 0.85 : temperature < 0 ? cap(wet * 0.38) : 0;
     const angle = direction * Math.PI / 180;
     const description = freezing ? 'Гололёд' : code >= 95 ? 'Гроза' : snow > 0.15 || code >= 71 && code <= 77 ? 'Снег' : wet > 0 ? 'Дождь' : code >= 45 && code <= 48 ? 'Туман' : code > 1 ? 'Облачно' : 'Ясно';
     const fallingSnow = (code >= 71 && code <= 77) || code === 85 || code === 86;

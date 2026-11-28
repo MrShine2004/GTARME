@@ -15,6 +15,28 @@ const { resolveMotion, vehicleContact } = window.DrivePhysics;
 const model = window.DriveCars.models.vaz;
 const wall = ({ x }) => x > 0 ? { nx: -1, ny: 0, depth: x } : null;
 
+test('Octavia turns under power on snowy asphalt and ice still lengthens braking', () => {
+  const { step, gripFor } = window.DrivePhysics;
+  const model = window.DriveCars.models.octavia;
+  const dry = { wet: 0, snow: 0, ice: 0 };
+  const snow = { ...dry, snow: 1 };
+  const ice = { ...dry, ice: 1 };
+  const run = (weather, throttle, turn, seconds, assist = 'balanced') => {
+    const pose = { x: 0, y: 0, angle: 0, speed: 60 / 3.6, drift: 0, yawRate: 0, steering: 0, accel: 0 };
+    for (let i = 0; i < seconds * 100; i++) {
+      Object.assign(pose, step(pose, model, 0.01, () => 'asphalt', weather, { throttle, turn, metersPerUnit: 1, assist }));
+      if (throttle < 0 && pose.speed < 0.15) break;
+    }
+    return pose;
+  };
+  assert(gripFor('asphalt', dry) > gripFor('asphalt', { ...dry, wet: 1 }));
+  assert(gripFor('asphalt', snow) > gripFor('asphalt', ice));
+  assert(run(snow, -1, 0, 25).x > run(dry, -1, 0, 25).x * 2);
+  assert(run(ice, -1, 0, 25).x > run(snow, -1, 0, 25).x * 2);
+  assert(run(snow, 1, 1, 1).angle > 0.04);
+  assert(run(snow, 1, 1, 1).angle > run(snow, 1, 1, 1, 'realistic').angle);
+});
+
 function move(car, dt, contactAt = wall) {
   const { speed, drift, angle } = car;
   const next = { ...car, x: car.x + (speed * Math.cos(angle) - drift * Math.sin(angle)) * dt,
