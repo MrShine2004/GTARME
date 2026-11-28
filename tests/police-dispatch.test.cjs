@@ -106,6 +106,15 @@ test('a confirmed level three call brings a nearby patrol even with a full regul
   }
   assert.equal(police.snapshot()[0].status, 'arrived');
   assert(Math.hypot(unit.x - place.x, unit.y - place.y) <= 42);
+
+  const driver = { ...place, mode: 'car', health: 3 };
+  police.track(new Map([['driver', driver]]), 65000);
+  police.update(65100, 0.1, [driver, unit]);
+  const [primary, backup] = police.snapshot();
+  assert.equal(primary.unit, unit.id);
+  assert.equal(backup?.status, 'dispatched');
+  assert.notEqual(backup.unit, unit.id);
+  assert(clear(backup.origin));
 });
 
 function arrivedScene(routes = {}) {
@@ -135,7 +144,7 @@ test('wanted level records confirmed reports and foot arrest requires an arrived
   assert.equal(dispatch.wantedFor('suspect', 1000).level, 1);
   dispatch.report('witness', incident, 1100, 'suspect');
   assert.equal(dispatch.wantedFor('suspect', 1100).level, 1);
-  for (const witness of ['second', 'third', 'fourth', 'fourth']) dispatch.report(witness, incident, 1200, 'suspect');
+  for (const witness of ['second', 'third', 'third']) dispatch.report(witness, incident, 1200, 'suspect');
   assert.equal(dispatch.wantedFor('suspect', 1400).level, 3);
   assert.equal(dispatch.snapshot().length, 1);
   call.status = 'dispatched';
@@ -214,4 +223,71 @@ test('an incapacitated officer cannot finish a detention', () => {
   assert.equal(dispatch.officersAround(player)[0].health, 0);
   for (let now = 2800; now < 5400; now += 80) dispatch.track(players, now, assert.fail);
   assert.equal(dispatch.wantedFor('suspect', 5400).stage, 'searching');
+});
+
+test('five wanted levels schedule bounded reinforcements and replace an incapacitated crew', () => {
+  const { dispatch, incident, player, call, arrive } = arrivedScene();
+  arrive();
+  for (let i = 0; i < 9; i++) dispatch.report(`report-${i}`, incident, 1200, 'suspect');
+  const players = new Map([['suspect', player]]);
+  for (const now of [2000, 8500, 15000, 21500, 28000]) dispatch.track(players, now);
+  assert.equal(dispatch.wantedFor('suspect', 28000).level, 5);
+  assert.equal(dispatch.calls.size, 4);
+  call.officer.health = 0;
+  call.urgentAt = null;
+  let requests = 0;
+  dispatch.dispatch = () => 'unreachable';
+  dispatch.patrol = (entry) => {
+    if (entry === call) requests++;
+    return false;
+  };
+  dispatch.update(28100, 0.08, []);
+  dispatch.update(32300, 0.08, []);
+  assert.equal(requests, 1);
+});
+
+test('high-level cruiser attacks respect walls and ram the targeted shared vehicle', () => {
+  const { fleet, dispatch, incident, player, call, unit, arrive, block } = arrivedScene({
+    path: (from, to) => [{ x: from.x, y: from.y }, { x: to.x, y: to.y }],
+  });
+  arrive();
+  for (let i = 0; i < 3; i++) dispatch.report(`report-${i}`, incident, 1200, 'suspect');
+  const target = { id: 'getaway', x: unit.x + 4.08, y: unit.y };
+  Object.assign(player, target, { mode: 'car', vehicleId: target.id });
+  fleet.byDriver.set('suspect', target);
+  const players = new Map([['suspect', player]]);
+  let shots = 0, rams = 0;
+  dispatch.onAttack = () => shots++;
+  dispatch.dispatch = () => 'unreachable';
+  dispatch.onRam = (id, struck) => { assert.equal(struck, target); rams++; };
+  block(true);
+  dispatch.track(players, 2000);
+  assert.equal(shots, 0);
+  assert.equal(call.pursuit, undefined);
+  block(false);
+  dispatch.track(players, 2080);
+  assert.equal(shots, 1);
+  unit.speed = 7;
+  dispatch.update(2160, 0.08, [target]);
+  assert.equal(rams, 1);
+  dispatch.track(players, 2240);
+  assert.equal(shots, 1);
+});
+
+test('police takeover preserves an independent anomalous car in two fleet snapshots', () => {
+  const fleet = new Fleet({ sites: [], exitClear: () => true });
+  const npc = new NpcTransport(fleet);
+  const dispatch = npc.police = new PoliceDispatch(npc);
+  const point = district.spawn;
+  const car = npc.spawnUnit('car', point, 1000, 'Патруль', { model: 'vesta' });
+  car.service = { kind: 'police', callId: 'old-case' };
+  const player = { ...point, mode: 'foot', health: 3 };
+  assert.equal(npc.stage(car, 'first', 'take', player, 1100), 'pending');
+  assert.equal(npc.stage(car, 'second', 'race', player, 1101), 'unavailable');
+  fleet.replies.set('first', { id: 'take', status: 'pending' });
+  npc.resolve(1800, new Map([['first', player]]));
+  assert.equal(fleet.drivenBy('first'), car);
+  assert.equal(car.service, undefined);
+  for (const id of ['first', 'second']) assert.equal(fleet.snapshot(id, player).vehicles.find(({ id }) => id === car.id).anomalous, true);
+  assert.equal(dispatch.wantedFor('first', 1800).level, 1);
 });

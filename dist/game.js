@@ -1477,17 +1477,16 @@
     manualGear: () => manualGearboxInput.checked ? requestedGear : null,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
-      if (site.service?.kind === 'police') showActivityNotice('Служебный транспорт полиции.');
-      else if (site.service?.kind === 'shuttle') toggleSeatMenu();
+      if (site.service?.kind === 'shuttle') toggleSeatMenu();
       else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
     },
     drawSharedCar: (site) => {
       paintVehicle(site, { model: site.model, color: site.color });
-      if (site.service?.kind !== 'police') return;
+      if (site.service?.kind !== 'police' && !site.anomalous) return;
       view.save();
       view.translate(site.x, site.y);
       view.rotate(site.angle);
-      view.fillStyle = '#2b60bc';
+      view.fillStyle = site.anomalous ? '#963bc1' : '#2b60bc';
       view.fillRect(-0.35, -0.91, 0.65, 0.25);
       view.fillRect(-0.35, 0.65, 0.65, 0.25);
       const blink = Math.floor(performance.now() / 180) % 2;
@@ -1527,7 +1526,7 @@
     showCarSelection();
     carModelInput.disabled = colorInput.disabled = true;
     playerMode = 'car';
-    showActivityNotice('Вы сели в общий автомобиль.');
+    showActivityNotice(vehicle.anomalous ? 'Патрульная аномалия · разворот на месте и мгновенный реверс' : 'Вы сели в общий автомобиль.');
   }
 
   function clearSharedVehicle() {
@@ -1671,7 +1670,7 @@
     if (survivalWorld || mapOpen || settingsOpen || crossing || races.isDialogOpen()) return null;
     if (passenger) return passenger.target;
     if (playerMode !== 'foot') return controlledVehicle();
-    return [...fleetById.values()].filter((vehicle) => vehicle.service?.kind !== 'police' &&
+    return [...fleetById.values()].filter((vehicle) =>
       (vehicle.seats?.length > 1 || vehicle.npcDriver) &&
       distance(vehicle.x, vehicle.y, pedestrian.x, pedestrian.y) <= seatRules.boardingRange(vehicle))
       .sort((a, b) => Number(Boolean(b.driver)) - Number(Boolean(a.driver)) ||
@@ -1716,7 +1715,7 @@
       seatMenu.append(item);
     }
     if (driving) button(vehicle.locked ? 'Открыть посадку' : 'Закрыть посадку', 'access');
-    if (ownSeat < 0 && vehicle.npcDriver && !vehicle.service) {
+    if (ownSeat < 0 && vehicle.npcDriver && (!vehicle.service || vehicle.service.kind === 'police')) {
       const item = document.createElement('button');
       item.type = 'button';
       item.textContent = 'Перехватить управление';
@@ -2262,15 +2261,16 @@
     const brake = action('brake');
     const turn = axis('right', 'left', stick.x);
     const model = carModels[selectedCar];
+    const anomalous = fleetById.get(sharedVehicleId)?.anomalous;
     const manualGear = manualGearboxInput.checked ? requestedGear : undefined;
-    nitroActive = action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
+    nitroActive = !anomalous && action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
       && (manualGear == null || manualGear > 0) && !(brake && car.speed * metersPerUnit < 2);
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
     const stepCount = Math.ceil(dt / 0.012);
     const stepTime = dt / stepCount;
     const contactAt = (pose) => carContact(pose, model);
     for (let step = 0; step < stepCount; step++) {
-      const next = window.DrivePhysics.step(car, model, stepTime, surfaceAt, activeWeather(), {
+      const next = anomalous ? anomalyMotion(car, pedal, turn, brake, stepTime) : window.DrivePhysics.step(car, model, stepTime, surfaceAt, activeWeather(), {
         surfaceConditions: groundWeather.at,
         throttle: pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
         assist: exploring ? byId('explorationAssist').value : 'balanced',
@@ -2305,6 +2305,13 @@
         if (skidMarks.length > 160) skidMarks.splice(0, 2);
       }
     }
+  }
+
+  function anomalyMotion(pose, throttle, turn, brake, dt) {
+    const angle = pose.angle + turn * 4.2 * dt;
+    const speed = brake ? 0 : throttle * 38 / metersPerUnit;
+    return { ...pose, angle, speed, drift: 0, contact: [],
+      x: pose.x + Math.cos(angle) * speed * dt, y: pose.y + Math.sin(angle) * speed * dt };
   }
 
   function manualGearCount() {
@@ -4096,7 +4103,7 @@
     const nearAmmo = suppliesAvailable && playerMode === 'foot' && playerHealth > 0 && streetCombat?.canRefill &&
       nearestAmmo(pedestrian, ammoSupplyMap.radius);
     const wantedLevel = ordinary ? wanted?.level || 0 : 0;
-    const wantedLabel = ordinary && wanted ? `${wantedLevel ? `Розыск ${wantedLevel}/3 · ` : ''}${wantedLabels[wanted.stage]}` : '';
+    const wantedLabel = ordinary && wanted ? `${wantedLevel ? `Розыск ${wantedLevel}/5 · ` : ''}${wantedLabels[wanted.stage]}` : '';
     const personalCall = ordinary && wanted?.call ? policeCalls.find((call) => call.id === wanted.call) : null;
     localPoliceCall = !ordinary ? null : personalCall || policeCalls.reduce((best, call) => {
       const away = distance(call.x, call.y, actor.x, actor.y);

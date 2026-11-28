@@ -10,6 +10,9 @@ const { drySegment } = require('./survival-population.cjs');
 const { exitPositions } = require('./dist/vehicle-seats.js');
 
 const wantedTtl = 180000;
+const maxWanted = 5;
+const crewLimit = [0, 1, 1, 2, 3, 4];
+const stages = ['reported', 'responding', 'searching', 'pursuing', 'detaining', 'detained'];
 const stationResponseDistance = 1600;
 const searchLimit = 68;
 const seeRange = 34;
@@ -17,13 +20,30 @@ const detainRange = 2.1;
 const detainTime = 1800;
 const roadTransports = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'van', 'tractor']);
 
+function approachRoute(path, setback) {
+  if (!setback || !path?.length) return path;
+  for (let i = path.length - 1; i > 0; i--) {
+    const end = path[i], start = path[i - 1];
+    const gap = distance(start, end);
+    if (gap > setback) {
+      const part = setback / gap;
+      return [...path.slice(0, i), { x: end.x + (start.x - end.x) * part, y: end.y + (start.y - end.y) * part }];
+    }
+    setback -= gap;
+  }
+  return path.slice(0, 1);
+}
+
 class PoliceDispatch {
-  constructor(npc, { wall = shotBlocked } = {}) {
+  constructor(npc, { wall = shotBlocked, onAttack = () => {}, onRam = () => {} } = {}) {
     this.npc = npc;
     this.fleet = npc.fleet;
     this.stations = anchors.filter((point) => point.kind === 'police');
     this.calls = new Map();
     this.wanted = new Map();
+    this.serial = 0;
+    this.onAttack = onAttack;
+    this.onRam = onRam;
     this.area = { dry: (x, y) => {
       const point = { x, y, angle: 0 };
       return this.fleet.inWorld(point) && this.fleet.exitClear(point);
@@ -38,7 +58,7 @@ class PoliceDispatch {
     if (existing?.expires > now) {
       if (existing.stage === 'detained' || existing.witnesses.has(witness) || existing.witnesses.size >= 24) return;
       existing.witnesses.add(witness);
-      existing.level = Math.min(3, existing.level + 1);
+      existing.level = Math.min(maxWanted, existing.level + 1);
       existing.expires = now + wantedTtl;
       const call = this.calls.get(existing.call);
       if (call && existing.level >= 3) {
@@ -62,13 +82,18 @@ class PoliceDispatch {
   }
 
   launch(call, start, path, now, station) {
+    path = approachRoute(path, call.setback);
     const moving = path?.length > 1;
     const angle = moving ? Math.atan2(path[1].y - start.y, path[1].x - start.x) : 0;
     const car = this.npc.spawnUnit('car', { ...start, angle }, now, 'Экипаж полиции', { model: 'vesta', color: '#f0efe7' });
     car.service = { kind: 'police', callId: call.id };
-    Object.assign(call, { unit: car.id, station, origin: { x: start.x, y: start.y }, status: moving ? 'dispatched' : 'arrived' });
+    delete call.urgentAt;
+    Object.assign(call, { unit: car.id, station, departed: now, origin: { x: start.x, y: start.y }, status: moving ? 'dispatched' : 'arrived' });
     if (moving) call.motion = trip(path, { speed: 16, dwell: 0 });
-    else call.next = now + (call.offender ? 42000 : 23000);
+    else {
+      delete call.motion;
+      call.next = now + (call.offender ? 42000 : 23000);
+    }
     return call.status;
   }
 
@@ -96,7 +121,10 @@ class PoliceDispatch {
   }
 
   patrol(call, now, obstacles) {
-    if (this.fleet.vehicles.size >= 74 || !this.npc.routes.nearby) return false;
+    const former = this.fleet.vehicles.get(call.unit);
+    const replace = former?.service?.callId === call.id;
+    if (!this.npc.routes.nearby || (replace && (former.brakingForNpcExit || Object.keys(former.passengers || {}).length)) ||
+        (!replace && this.fleet.vehicles.size >= 74)) return false;
     const target = call.lastReport || call;
     const goal = this.npc.routes.roadPoint(target, 'police');
     if (!goal) return false;
@@ -121,8 +149,7 @@ class PoliceDispatch {
       tried.push(start);
       const path = this.npc.routes.path(start, goal, { type: 'police', maxDistance: 1200 });
       if (path?.length > 1 && distance(path.at(-1), goal) <= 0.3) {
-        const former = this.fleet.vehicles.get(call.unit);
-        if (former && !Object.keys(former.passengers || {}).length) this.fleet.vehicles.delete(former.id);
+        if (replace) this.fleet.vehicles.delete(former.id);
         Object.assign(call, target, { urgentAt: null, patrolSent: now });
         delete call.officer;
         delete call.pursuit;
@@ -135,7 +162,13 @@ class PoliceDispatch {
 
   update(now, dt, obstacles) {
     for (const [id, call] of this.calls) {
-      const vehicle = this.fleet.vehicles.get(call.unit);
+      const entry = this.fleet.vehicles.get(call.unit);
+      const vehicle = entry?.service?.callId === id ? entry : null;
+      const wanted = this.wanted.get(call.offender);
+      if (wanted?.level > 0 && wanted.expires > now && call.unit && (!vehicle || call.officer?.health === 0)) {
+        call.urgentAt ??= now + 4200;
+      }
+      if (wanted?.level >= 3 && call.status === 'dispatched' && now - call.departed > 60000) call.urgentAt ??= now;
       if (Number.isFinite(call.urgentAt) && call.urgentAt <= now) {
         if (this.patrol(call, now, obstacles)) continue;
         call.urgentAt = now + 5500;
@@ -148,7 +181,7 @@ class PoliceDispatch {
           call.next = now + 75000;
         } else if (result === 'busy') call.next = now + 3500;
       } else if (call.status === 'dispatched') {
-        if (!vehicle || now - call.received > 600000) {
+        if (!vehicle || now - call.departed > 600000) {
           if (vehicle) this.fleet.vehicles.delete(vehicle.id);
           call.status = 'unreachable';
           call.next = now + 75000;
@@ -161,12 +194,21 @@ class PoliceDispatch {
           call.next = now + (call.offender ? 42000 : 23000);
           delete call.motion;
         }
-      } else if (call.status !== 'received' && now >= call.next) {
+      } else if (call.status !== 'received' && now >= call.next && !(wanted?.level > 0 && wanted.expires > now)) {
         if (vehicle) this.fleet.vehicles.delete(vehicle.id);
         this.calls.delete(id);
       } else if (call.status === 'arrived' && vehicle && call.pursuit) {
-        advance(vehicle, call.pursuit, now, dt, obstacles);
-        if (call.pursuit.done) delete call.pursuit;
+        const target = call.ramTarget && this.fleet.drivenBy(call.offender);
+        const ram = target && target.id === call.ramTarget && distance(vehicle, target) < 28;
+        advance(vehicle, call.pursuit, now, dt, ram ? obstacles.filter((actor) => actor !== target && actor.vehicleId !== target.id) : obstacles);
+        const ahead = ram && (target.x - vehicle.x) * Math.cos(vehicle.angle) + (target.y - vehicle.y) * Math.sin(vehicle.angle);
+        if (ahead > 0 && vehicle.speed > 3 && this.clearSight(vehicle, target, 4) && !(call.nextRam > now)) {
+          call.nextRam = now + 2200;
+          this.onRam(call.offender, target, vehicle, now);
+          vehicle.speed = 0;
+          delete call.pursuit;
+        }
+        if (call.pursuit?.done) delete call.pursuit;
       }
     }
   }
@@ -176,7 +218,7 @@ class PoliceDispatch {
       .sort((a, b) => distance(a, call) - distance(b, call))[0];
     if (!curb) return null;
     const angle = Math.atan2(call.y - curb.y, call.x - curb.x);
-    call.officer = { id: `police:${call.id}`, ...curb, angle, speed: 0, role: 'police', phase: 'searching',
+    call.officer = { id: `police:${unit.id}`, ...curb, angle, speed: 0, role: 'police', phase: 'searching',
       color: '#405a87', health: 3, maxHealth: 3, look: 4 };
     return call.officer;
   }
@@ -192,17 +234,30 @@ class PoliceDispatch {
     if (step > 0 && drySegment(this.area, officer, position)) Object.assign(officer, position, { speed: step / dt });
   }
 
-  follow(call, unit, suspect, now) {
+  clearSight(from, target, range) {
+    const gap = distance(from, target);
+    return gap <= range && this.area.wall(from.x, from.y, Math.atan2(target.y - from.y, target.x - from.x), gap) === null;
+  }
+
+  fire(call, from, suspect, now) {
+    const wanted = this.wanted.get(call.offender);
+    if (!wanted || wanted.nextShot > now || !this.clearSight(from, suspect, 25)) return;
+    wanted.nextShot = now + 2100;
+    const angle = Math.atan2(suspect.y - from.y, suspect.x - from.x);
+    this.onAttack({ x: from.x, y: from.y, angle }, call.offender, suspect, now, 'pistol');
+  }
+
+  follow(call, unit, suspect, now, level = 1) {
     const gap = distance(unit, suspect);
     const angle = Math.atan2(suspect.y - unit.y, suspect.x - unit.x);
-    const visible = gap > 3 && gap <= seeRange && distance(call, suspect) <= searchLimit * 2 &&
+    const visible = gap > 3 && gap <= (level >= 3 ? 100 : seeRange) && (level >= 3 || distance(call, suspect) <= searchLimit * 2) &&
       this.area.wall(unit.x, unit.y, angle, gap) === null;
     if (!visible) return false;
     if (!call.pursuit || distance(call.pursuit.points.at(-1), suspect) > 13) {
       if (!(call.nextFollow > now)) {
         call.nextFollow = now + 3200;
-        const route = this.npc.routes.path(unit, suspect, { type: 'police', goalOnRoad: true, maxDistance: 220 });
-        if (route?.length > 1 && distance(route.at(-1), suspect) <= 16) call.pursuit = trip(route, { speed: 17, dwell: 0 });
+        const route = this.npc.routes.path(unit, suspect, { type: 'police', goalOnRoad: true, maxDistance: level >= 3 ? 520 : 220 });
+        if (route?.length > 1 && distance(route.at(-1), suspect) <= 16) call.pursuit = trip(route, { speed: level >= 3 ? 24 + level * 2 : 17, dwell: 0 });
       }
     }
     return Boolean(call.pursuit);
@@ -213,70 +268,100 @@ class PoliceDispatch {
     const dt = Math.max(0, Math.min(0.2, elapsed / 1000));
     this.lastTrack = now;
     for (const [id, wanted] of this.wanted) {
-      const suspect = players.get(id), call = this.calls.get(wanted.call);
-      if (elapsed > 280) wanted.nearSince = null;
-      if (!call || !suspect || now >= wanted.expires) {
-        if (call?.offender === id) {
-          delete call.officer;
-          delete call.offender;
-          delete call.pursuit;
-          const unit = this.fleet.vehicles.get(call.unit);
-          if (call.status === 'arrived' && unit) unit.speed = 0;
-        }
+      const suspect = players.get(id), primary = this.calls.get(wanted.call);
+      const calls = [...this.calls.values()].filter((call) => call.offender === id);
+      if (!primary || !suspect || now >= wanted.expires) {
+        for (const call of calls) this.endResponse(call, now);
         this.wanted.delete(id);
         continue;
       }
       if (wanted.stage === 'detained') continue;
-      if (call.status !== 'arrived') {
-        wanted.stage = call.status === 'dispatched' ? 'responding' : 'reported';
-        continue;
+      if (calls.length < crewLimit[wanted.level] && this.calls.size < 24 && !(wanted.nextCrew > now)) {
+        wanted.nextCrew = now + 6500;
+        const key = `${primary.id}:crew:${++this.serial}`;
+        const at = primary.lastReport || primary;
+        this.calls.set(key, { id: key, x: at.x, y: at.y, area: primary.area, offender: id,
+          status: 'received', received: now, next: now, urgentAt: now, setback: calls.length * 13 });
       }
-      const unit = this.fleet.vehicles.get(call.unit);
-      wanted.stage = 'searching';
-      if (!unit || unit.service?.callId !== call.id) continue;
-      const live = suspect.health > 0 && (!Number.isFinite(suspect.updated) || now - suspect.updated <= 1200);
-      const driving = suspect.mode === 'car' || suspect.mode === 'transport' && roadTransports.has(suspect.transport);
-      if (live && driving && !call.officer) {
-        if (this.follow(call, unit, suspect, now)) wanted.stage = 'pursuing';
-        wanted.nearSince = null;
-        continue;
+      let stage = 'reported';
+      for (const call of calls) {
+        if (elapsed > 280) call.nearSince = null;
+        const current = this.trackUnit(call, wanted, suspect, now, dt);
+        if (stages.indexOf(current) > stages.indexOf(stage)) stage = current;
+        if (current === 'detained') {
+          wanted.expires = now + 3600;
+          wanted.level = 0;
+          for (const response of calls) this.endResponse(response, now);
+          onArrest(id, call.officer, now);
+          break;
+        }
       }
-      if (call.pursuit || unit.speed > 0.8) continue;
-      const officer = call.officer || this.sendOfficer(call, unit);
-      if (!officer?.health) {
-        wanted.nearSince = null;
-        continue;
-      }
-      const gap = distance(officer, suspect);
-      const angle = Math.atan2(suspect.y - officer.y, suspect.x - officer.x);
-      const available = live && suspect.mode === 'foot';
-      const visible = available && distance(unit, suspect) <= searchLimit && gap <= seeRange &&
-        this.area.wall(officer.x, officer.y, angle, gap) === null;
-      if (!visible) {
-        wanted.nearSince = null;
-        officer.phase = 'searching';
-        this.approach(officer, call, unit, dt);
-        continue;
-      }
-      if (gap > detainRange || !drySegment(this.area, officer, suspect)) {
-        wanted.nearSince = null;
-        wanted.stage = officer.phase = 'pursuing';
-        this.approach(officer, suspect, unit, dt);
-        continue;
-      }
-      wanted.stage = officer.phase = 'detaining';
-      wanted.nearSince ??= now;
-      officer.angle = angle;
-      officer.speed = 0;
-      if (now - wanted.nearSince < detainTime) continue;
-      wanted.stage = 'detained';
-      wanted.expires = now + 3600;
-      wanted.level = 0;
-      delete call.offender;
-      officer.phase = 'searching';
-      call.next = Math.min(call.next, now + 8000);
-      onArrest(id, officer, now);
+      wanted.stage = stage;
     }
+  }
+
+  endResponse(call, now) {
+    delete call.offender;
+    delete call.pursuit;
+    delete call.urgentAt;
+    delete call.ramTarget;
+    const unit = this.fleet.vehicles.get(call.unit);
+    if (unit?.service?.callId === call.id) unit.speed = 0;
+    delete call.motion;
+    if (call.status === 'dispatched') call.status = 'arrived';
+    call.next = now + 8000;
+  }
+
+  trackUnit(call, wanted, suspect, now, dt) {
+    if (call.status !== 'arrived') {
+      return call.status === 'dispatched' ? 'responding' : 'reported';
+    }
+    const unit = this.fleet.vehicles.get(call.unit);
+    if (!unit || unit.service?.callId !== call.id) return 'searching';
+    const live = suspect.health > 0 && (!Number.isFinite(suspect.updated) || now - suspect.updated <= 1200);
+    const driving = suspect.mode === 'car' || suspect.mode === 'transport' && roadTransports.has(suspect.transport);
+    call.ramTarget = live && driving && wanted.level >= 4 && this.clearSight(unit, suspect, 45) ? suspect.vehicleId : null;
+    if (live && driving && call.officer?.health && distance(call.officer, unit) <= 12) delete call.officer;
+    if (live && driving && !call.officer) {
+      call.nearSince = null;
+      if (wanted.level >= 3) this.fire(call, unit, suspect, now);
+      if (this.follow(call, unit, suspect, now, wanted.level)) {
+        call.lastReport = { x: suspect.x, y: suspect.y };
+        wanted.expires = now + wantedTtl;
+        return 'pursuing';
+      }
+      return 'searching';
+    }
+    if (call.pursuit || unit.speed > 0.8) return 'pursuing';
+    const officer = call.officer || this.sendOfficer(call, unit);
+    if (!officer?.health) {
+      call.nearSince = null;
+      return 'searching';
+    }
+    const gap = distance(officer, suspect);
+    const angle = Math.atan2(suspect.y - officer.y, suspect.x - officer.x);
+    const available = live && suspect.mode === 'foot';
+    const visible = available && distance(unit, suspect) <= searchLimit && gap <= seeRange &&
+      this.area.wall(officer.x, officer.y, angle, gap) === null;
+    if (!visible) {
+      call.nearSince = null;
+      officer.phase = 'searching';
+      this.approach(officer, live && driving ? unit : call, unit, dt);
+      return 'searching';
+    }
+    if (wanted.level >= 4) this.fire(call, officer, suspect, now);
+    wanted.expires = now + wantedTtl;
+    if (gap > detainRange || !drySegment(this.area, officer, suspect)) {
+      call.nearSince = null;
+      officer.phase = 'pursuing';
+      this.approach(officer, suspect, unit, dt);
+      return 'pursuing';
+    }
+    officer.phase = 'detaining';
+    call.nearSince ??= now;
+    officer.angle = angle;
+    officer.speed = 0;
+    return now - call.nearSince < detainTime ? 'detaining' : 'detained';
   }
 
   wantedFor(id, now = Date.now()) {
@@ -296,6 +381,10 @@ class PoliceDispatch {
     officer.health = Math.max(0, officer.health - damage);
     if (officer.health === 0) Object.assign(officer, { phase: 'down', speed: 0 });
     this.report(officer.id, shot, now, offender);
+    if (!officer.health) {
+      const wanted = this.wanted.get(offender);
+      if (wanted?.level > 0) wanted.level = Math.min(maxWanted, Math.max(3, wanted.level + 1));
+    }
   }
 
   officersAround(player) {
@@ -304,9 +393,10 @@ class PoliceDispatch {
   }
 
   snapshot() {
-    return [...this.calls.values()].map(({ next, motion, offender, officer, pursuit, nextFollow, urgentAt, lastReport, patrolSent, ...call }) => {
+    return [...this.calls.values()].map(({ next, motion, offender, officer, pursuit, nextFollow, urgentAt, lastReport, patrolSent, departed,
+      ramTarget, nextRam, nearSince, setback, ...call }) => {
       const unit = this.fleet.vehicles.get(call.unit);
-      return unit ? { ...call, unitPosition: { x: unit.x, y: unit.y } } : call;
+      return unit?.service?.callId === call.id ? { ...call, unitPosition: { x: unit.x, y: unit.y } } : { ...call, unit: null };
     });
   }
 }

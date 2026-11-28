@@ -88,7 +88,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
     car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
-    survivalPace, updateSurvivalPace, receiveSurvival,
+    survivalPace, updateSurvivalPace, receiveSurvival, anomalyMotion,
     setSurvivalForControls(self) { survivalWorld = { self }; },
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
   }; })();`);
@@ -435,6 +435,10 @@ assert.deepEqual(boltTip.args, [12, 9], 'the bolt ends at the server-authoritati
 assert.notEqual(boltTip.stroke, '#ffdb93', 'the bolt uses its own trace style');
 paintCalls = null;
 assert(window.test.cameraTargetZoom(720, 0, 5) > 2 * window.test.cameraTargetZoom(720, 0, 2));
+const turningPatrol = game.anomalyMotion({ x: 20, y: 30, angle: 0, speed: 10 }, 0, 1, false, 0.1);
+assert(turningPatrol.angle > 0 && turningPatrol.x === 20 && turningPatrol.y === 30);
+const reversingPatrol = game.anomalyMotion({ x: 20, y: 30, angle: 0, speed: 10 }, -1, 0, false, 0.1);
+assert(reversingPatrol.speed < 0 && reversingPatrol.x < 20);
 
 const inventoryElements = new Map();
 const getInventory = (id) => {

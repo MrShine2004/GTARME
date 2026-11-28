@@ -131,7 +131,7 @@ function activePlayers(now, exploring = false) {
   const active = [];
   for (const [id, state] of players) {
     if (survival.membership.has(id) || Boolean(state.exploring) !== exploring) continue;
-    const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, ...player } = state;
+    const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, policeImpact, ...player } = state;
     active.push({ id, ...(exploring ? exploration.fleet : fleet).present(id, player),
       held: !exploring && player.mode === 'foot' && player.health > 0 ? combat?.weapon : null });
   }
@@ -409,6 +409,13 @@ const server = http.createServer((request, response) => {
           player.combat = previous?.combat || streetKit();
           acceptCombat(data, player, now);
           const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
+          const impact = previous?.policeImpact;
+          const driven = impact && fleet.drivenBy(data.id);
+          if (driven?.id === impact?.vehicleId && impact && now - impact.at < 1200) {
+            player.vehicleCorrection = { vehicleId: driven.id, x: driven.x, y: driven.y, angle: driven.angle,
+              speed: 0, drift: 0 };
+            driven.speed = 0;
+          }
           const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
             combat: combatSnapshot(player), combatSupplies: data.supplyMap === 1 ? undefined : { points: ammoSupplies, radius: pickupRange },
@@ -504,7 +511,12 @@ function initGame() {
   npc.services = services;
   
   console.log('[BOOT] Инициализация Police...');
-  police = new PoliceDispatch(npc);
+  police = new PoliceDispatch(npc, { onAttack: npcAttack, onRam: (id, target, cruiser, now) => {
+    const driver = players.get(id);
+    if (!driver || driver.health <= 0 || now - (driver.policeImpact?.at ?? -Infinity) < 1200) return;
+    driver.policeImpact = { vehicleId: target.id, at: now };
+    receiveCombatHit(driver, Math.min(0.7, cruiser.speed * 0.045), now);
+  } });
   npc.police = police;
   const { x, y, angle } = district.spawn;
   ammoSupplies = createSupplies(district, npc.routes, fleet.exitClear);

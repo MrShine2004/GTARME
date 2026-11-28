@@ -409,7 +409,7 @@
       }
       if (openedNpc && candidate !== openedNpc) clearUi();
       nearby = candidate;
-      const text = candidate.service?.kind === 'police' ? 'Экипаж полиции · служебный транспорт' :
+      const text = candidate.service?.kind === 'police' ? (candidate.speed > 5 ? 'Экипаж полиции · машина движется' : 'E · Угнать патрульную машину') :
         candidate.service?.kind === 'shuttle' ?
         `E · Места · ${candidate.service.atStop || 'Дождитесь остановки'}` :
         isNpc(candidate.type) ? `E · Поговорить · ${candidate.name}` : candidate.npcDriver ?

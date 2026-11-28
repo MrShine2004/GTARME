@@ -118,7 +118,7 @@ class NpcTransport {
   }
 
   stage(vehicle, id, commandId, player, now) {
-    if (vehicle.service || !vehicle.npcDriver || vehicle.driver !== vehicle.npcDriver || this.attempts.has(vehicle.id) ||
+    if ((vehicle.service && vehicle.service.kind !== 'police') || !vehicle.npcDriver || vehicle.driver !== vehicle.npcDriver || this.attempts.has(vehicle.id) ||
         vehicle.speed > 5 || !this.nearSeat(player, vehicle)) return 'unavailable';
     const defensive = vehicle.type === 'tractor' || vehicle.type === 'van' || vehicle.type === 'motorboat';
     if (defensive && (vehicle.npcResistance?.id !== id || vehicle.npcResistance.until < now)) {
@@ -150,13 +150,14 @@ class NpcTransport {
       reply.status = 'unavailable';
       if (!eligible || now >= job.expires) continue;
       const driver = vehicle.npcDriver;
+      const policeCar = vehicle.service?.kind === 'police';
       const angle = Math.atan2(exit.y - vehicle.y, exit.x - vehicle.x);
       const reports = vehicle.type === 'van' || vehicle.type === 'tractor' || vehicle.type === 'motorboat' ||
         (vehicle.type === 'car' && vehicle.model !== 'vaz2107');
       if (this.displaced.size >= 48) this.displaced.delete(this.displaced.keys().next().value);
       this.displaced.set(driver, { id: driver, ...exit, angle, vehicleId: vehicle.id, phase: 'protest',
         location: { x: vehicle.x, y: vehicle.y }, health: vehicle.npcHealth || 3, maxHealth: 3,
-        role: 'civilian', speed: 0, look: driver.charCodeAt(4) % 12, color: '#806d63',
+        role: policeCar ? 'police' : 'civilian', speed: 0, look: driver.charCodeAt(4) % 12, color: policeCar ? '#405a87' : '#806d63',
         defensive: vehicle.type === 'tractor' || vehicle.type === 'van', reports, started: now, offender: job.id });
       delete vehicle.npcDriver;
       delete vehicle.npcHealth;
@@ -167,6 +168,11 @@ class NpcTransport {
       this.road.remove(vehicle);
       for (const key of ['segment', 'forward', 'progress', 'style']) delete vehicle[key];
       Object.assign(vehicle, { locked: false, speed: 0, driver: job.id, drivenAt: now });
+      if (policeCar) {
+        delete vehicle.service;
+        vehicle.anomalous = true;
+        this.police?.report(driver, vehicle, now, job.id);
+      }
       this.fleet.byDriver.set(job.id, vehicle);
       reply.status = 'claimed';
     }
@@ -240,7 +246,7 @@ class NpcTransport {
     this.police?.update(now, dt, traffic);
     if (now < this.nextSpecialty) return;
     this.nextSpecialty = now + 1000;
-    const attendants = [...this.fleet.vehicles.values()].filter((vehicle) => vehicle.npcDriver && !vehicle.traffic);
+    const attendants = [...this.fleet.vehicles.values()].filter((vehicle) => vehicle.npcDriver && !vehicle.traffic && !vehicle.service);
     for (const vehicle of attendants) {
       if (!this.attempts.has(vehicle.id) && !viewers.some((player) => distance(player, vehicle) < 480)) {
         vehicle.npcDriver = null;
