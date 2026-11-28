@@ -305,13 +305,15 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
       const moves = views.map(({ self }) => {
         const current = self.inside ? toWorld(shelter, self.x, self.y) : self;
         const x = point.x - current.x, y = point.y - current.y, range = Math.hypot(x, y);
-        return range > radius ? { x: x / range, y: y / range, run: true } : {};
+        const input = 1 / Math.max(1, range);
+        return range > radius ? { x: x * input, y: y * input, run: range > 1.5 } : {};
       });
       if (moves.every((move) => !move.x && !move.y)) return;
       views = (await Promise.all(survivors.map((guest, index) => coop(guest, moves[index])))).map((r) => r.survival);
       await delay(110);
     }
-    assert.fail('both clients reach the destination');
+    assert.fail(`both clients reach ${point.x.toFixed(2)}, ${point.y.toFixed(2)}; ` +
+      views.map(({ self }) => `${self.x.toFixed(2)}, ${self.y.toFixed(2)} in ${self.inside || 'outside'}`).join(' / '));
   }
   await approach(shelter.door, 0.32);
   await approach(toWorld(shelter, shelter.width / 2, shelter.height - 0.8), 0.25);
