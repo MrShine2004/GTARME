@@ -66,6 +66,16 @@ test('ready check, team assignment and lobby DTO do not disclose player coordina
   assert.deepEqual(snapshot.participants[0], { id: 'a', ready: true, team: 1, alive: true });
 });
 
+test('any lobby format supports a two-player duel with players on opposing teams', () => {
+  for (const format of ['solo', 'duo', 'squad']) {
+    const { players, state, arena } = setup(format);
+    players.delete('c');
+    for (const id of players.keys()) state.ready.add(id);
+    assert.equal(startMatch(state, players, 100, Math.random, () => arena), arena);
+    assert.deepEqual([...state.teams], [['a', 1], ['b', 2]]);
+  }
+});
+
 test('zone wait, movement and damage use server times and the last surviving team wins', () => {
   const { players, state, arena } = setup('duo');
   for (const id of players.keys()) state.ready.add(id);

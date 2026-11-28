@@ -116,6 +116,16 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   assert.deepEqual(result.battle.winner.ids, [host.id]);
   assert.equal(result.survival.battle.phase, 'finished');
   assert.equal((await state(publicGuest)).battle.phase, 'lobby');
+  await state(stranger, command('battle-ready'));
+  await state(publicGuest, command('battle-ready'));
+  let pairMatch = (await state(stranger)).battle;
+  for (let attempt = 0; pairMatch.phase === 'lobby' && attempt < 30; attempt++) {
+    await delay(50, undefined, { signal: t.signal });
+    pairMatch = (await state(stranger)).battle;
+  }
+  assert.equal(pairMatch.phase, 'active');
+  assert.equal(pairMatch.format, 'duo');
+  assert.notEqual(pairMatch.yourTeam, (await state(publicGuest)).battle.yourTeam);
   const left = await state(host, command('leave'));
   assert(!left.battle && !left.survival);
 });

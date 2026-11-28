@@ -110,7 +110,7 @@ class BattleSessions {
   upkeep(room, now) {
     for (const [id, member] of room.members) if (now - member.last > reconnectMs) this.leave(room, id, now);
     if (room.battle.phase === 'lobby' && room.battle.publicRoom &&
-        room.members.size > room.battle.teamSize && room.battle.ready.size === room.members.size &&
+        room.members.size >= 2 && room.battle.ready.size === room.members.size &&
         now >= (room.battle.retryAt || 0)) {
       room.battle.retryAt = now + 2500;
       this.start(room, now);

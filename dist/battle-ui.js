@@ -5,7 +5,7 @@
   const errors = { busy: 'Выйдите из другого режима, общего транспорта или гонки.',
     missing: 'Лобби с таким кодом не найдено.', full: 'В лобби уже нет свободных мест.',
     invalid: 'Проверьте код и формат матча.', started: 'Матч уже начался.',
-    'not-ready': 'Для старта все участники должны быть готовы. Нужны как минимум две команды.', arena: 'Пока нет подходящей арены.' };
+    'not-ready': 'Для старта нужны хотя бы два игрока. Все должны быть готовы.', arena: 'Пока нет подходящей арены.' };
 
   function ring(ctx, circle) {
     if (!circle || ![circle.x, circle.y, circle.radius].every(Number.isFinite) || circle.radius <= 0) return false;
@@ -89,7 +89,7 @@
       if (ready.textContent !== readiness) ready.textContent = readiness;
       const leader = view?.host === playerId();
       start.hidden = !inLobby || !leader || view.publicRoom;
-      start.disabled = inLobby && (players.some(({ ready }) => !ready) || players.length <= view.teamSize);
+      start.disabled = inLobby && (players.some(({ ready }) => !ready) || players.length < 2);
       const mark = JSON.stringify(players);
       if (mark === signature) return;
       signature = mark;

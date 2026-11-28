@@ -179,11 +179,12 @@ function createState(format, host, now, publicRoom) {
 }
 
 function startMatch(state, members, now, random = Math.random, chooseArena = arenaFor) {
-  if (state.phase !== 'lobby' || members.size <= state.teamSize || members.size > state.limit ||
+  if (state.phase !== 'lobby' || members.size < 2 || members.size > state.limit ||
       [...members.keys()].some((id) => !state.ready.has(id))) return null;
   const arena = chooseArena(members.size, random);
   if (!arena) return null;
-  state.teams = new Map([...members.keys()].map((id, index) => [id, Math.floor(index / state.teamSize) + 1]));
+  const seats = Math.min(state.teamSize, Math.ceil(members.size / 2));
+  state.teams = new Map([...members.keys()].map((id, index) => [id, Math.floor(index / seats) + 1]));
   state.phase = 'active';
   state.arena = arena;
   state.startedAt = now;
