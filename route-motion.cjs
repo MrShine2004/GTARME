@@ -24,7 +24,8 @@ function advance(vehicle, trip, now, dt, obstacles) {
       Math.abs(x * sin - y * cos) < (trip.water ? 2.1 : 1.55);
   });
   const slowing = trip.stops?.[trip.index] || trip.index === trip.points.length - 1;
-  const limit = trip.flight && horizontal < 0.01 ? 7 : trip.speed;
+  const limit = trip.flight && horizontal < 0.01 ? 7 :
+    trip.flight && rise < 0 && !next.altitude ? Math.min(28, trip.speed) : trip.speed;
   const desired = vehicle.brakingForNpcExit || barrier ? 0 : slowing ? Math.min(limit, Math.sqrt(5 * length)) : limit;
   vehicle.speed += Math.max(-5 * dt, Math.min((trip.flight ? 4.2 : 2.2) * dt, desired - vehicle.speed));
   if (vehicle.speed <= 0.01) return;

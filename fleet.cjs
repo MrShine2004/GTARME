@@ -19,6 +19,7 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pose = ({ x, y, angle }) => ({ x, y, angle });
 const localReserve = new Set(['car', 'bicycle', 'mountainbike', 'scooter', 'motorcycle', 'van', 'tractor', 'jetski', 'motorboat', 'kayak']);
 const parkedAtSite = (vehicle, site) => site && distance(vehicle, site) <= (watercraft(vehicle) ? 8 : 35);
+const maxSiteVehicles = 56;
 
 class Fleet {
   constructor({ sites = allSites, width = defaults.width, height = defaults.height, idleMs = 180000, exitClear = () => true } = {}) {
@@ -250,7 +251,9 @@ class Fleet {
     }
     // Give small groups a chance to get a vehicle before stocking larger groups.
     demand.sort((a, b) => a.region.length - b.region.length);
+    let siteBudget = maxSiteVehicles - [...this.vehicles.values()].filter((vehicle) => this.siteById.has(vehicle.siteId)).length;
     for (const { type, cap, range, region } of demand) {
+      if (siteBudget <= 0) break;
       const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
       const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
       const candidates = this.sitesByType.get(type)
@@ -263,7 +266,7 @@ class Fleet {
       const base = localReserve.has(type) || airborne(type) ? 2 : 1;
       const target = Math.min(airborne(type) ? 6 : 12, Math.max(base, cluster) +
         Math.floor(region.length / (airborne(type) ? 5 : 2)));
-      let deficit = Math.min(target - stock, cap - live.length, 72 - this.vehicles.size);
+      let deficit = Math.min(target - stock, cap - live.length, siteBudget, 72 - this.vehicles.size);
       if (deficit <= 0) continue;
       candidates
         .sort((a, b) => a.distance + Number(a.used) * 150 - b.distance - Number(b.used) * 150);
@@ -274,6 +277,7 @@ class Fleet {
             ![...this.personal.values()].some((vehicle) => vehicle.materialized && distance(vehicle, site) < clearance) &&
             !everyone.some((player) => distance(player, site) < 2)) {
           this.spawn(site, now);
+          siteBudget--;
           if (!--deficit) break;
         }
       }

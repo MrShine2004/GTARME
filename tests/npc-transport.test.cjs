@@ -20,8 +20,13 @@ test('NPC aircraft use real landing sites and skis require snow', () => {
     const run = npc.outings.get(vehicle.id);
     assert(run?.flight);
     assert.equal(run.points.at(-1).altitude, 0);
-    for (let now = 10000; now < 50000 && vehicle.altitude < 2; now += 100) advance(vehicle, run, now, 0.1, []);
+    let now = 10000;
+    for (; now < 50000 && vehicle.altitude < 2; now += 100) advance(vehicle, run, now, 0.1, []);
     assert(vehicle.altitude >= 2);
+    for (; now < 900000 && !run.done; now += 100) advance(vehicle, run, now, 0.1, []);
+    assert(run.done);
+    assert.equal(vehicle.altitude, 0);
+    assert.equal(vehicle.speed, 0);
     npc.outings.delete(vehicle.id);
     fleet.vehicles.delete(vehicle.id);
   }

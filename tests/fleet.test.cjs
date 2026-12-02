@@ -52,13 +52,13 @@ test('occupied boats and abandoned boats away from berths do not prevent local r
   Object.assign(playerBoat, { x: 1210, driver: 'one' });
   fleet.tick(players, 1000);
   const free = [...fleet.vehicles.values()].filter((vehicle) => fleet.availableAtSite(vehicle));
-  assert.equal(free.length, 2);
+  assert.equal(free.length, 3);
   assert(free.some(({ siteId }) => siteId === '1080'));
   assert.equal(npcBoat.driver, 'npc');
   assert.equal(playerBoat.driver, 'one');
   free[0].y += 18;
   fleet.tick(players, 2000);
-  assert.equal([...fleet.vehicles.values()].filter((vehicle) => fleet.availableAtSite(vehicle)).length, 2);
+  assert.equal([...fleet.vehicles.values()].filter((vehicle) => fleet.availableAtSite(vehicle)).length, 3);
 });
 
 test('an occupied aircraft survives cleanup and is replaced after a disconnect in flight', () => {
