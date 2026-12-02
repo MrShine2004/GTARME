@@ -26,6 +26,21 @@ try {
 const browserMapKey = process.env.GOOGLE_MAPS_BROWSER_KEY?.trim() || '';
 const googleOnly = process.env.MAP_PROFILE === 'google' && Boolean(browserMapKey);
 
+function serverInteger(name, fallback, min, max) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (Number.isInteger(value) && value >= min && value <= max) return value;
+  console.warn(`${name}: ожидается целое число от ${min} до ${max}. Используется ${fallback}.`);
+  return fallback;
+}
+
+const gameSettings = Object.freeze({
+  trafficDensity: serverInteger('GAME_TRAFFIC_DENSITY', 35, 0, 100),
+  policeMaxCrews: serverInteger('GAME_POLICE_MAX_CREWS', 4, 1, 4),
+  wantedSeconds: serverInteger('GAME_WANTED_SECONDS', 180, 30, 900),
+});
+
 console.log('[BOOT] Загрузка локальных модулей...');
 const RaceRooms = require('./races.cjs');
 const Fleet = require('./fleet.cjs');
@@ -265,7 +280,8 @@ function acceptCombat(data, shooter, now) {
 function multiplayerSnapshot(now = Date.now()) {
   for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
   const activeShots = [...worldShots.values()].map(({ created, ...shot }) => shot);
-  return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now };
+  return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now,
+    gameSettings: { trafficDensity: gameSettings.trafficDensity } };
 }
 
 // --- СЕТЕВЫЕ НАСТРОЙКИ ДЛЯ LAN ---
@@ -503,6 +519,7 @@ function initGame() {
   
   console.log('[BOOT] Инициализация Npc...');
   npc = new NpcTransport(fleet);
+  npc.road.setDensity(gameSettings.trafficDensity);
   npc.onAttack = npcAttack;
   fleet.npc = npc;
   
@@ -511,12 +528,14 @@ function initGame() {
   npc.services = services;
   
   console.log('[BOOT] Инициализация Police...');
-  police = new PoliceDispatch(npc, { onAttack: npcAttack, onRam: (id, target, cruiser, now) => {
-    const driver = players.get(id);
-    if (!driver || driver.health <= 0 || now - (driver.policeImpact?.at ?? -Infinity) < 1200) return;
-    driver.policeImpact = { vehicleId: target.id, at: now };
-    receiveCombatHit(driver, Math.min(0.7, cruiser.speed * 0.045), now);
-  } });
+  police = new PoliceDispatch(npc, { maxCrews: gameSettings.policeMaxCrews, wantedSeconds: gameSettings.wantedSeconds,
+    onAttack: npcAttack, onRam: (id, target, cruiser, now) => {
+      const driver = players.get(id);
+      if (!driver || driver.health <= 0 || now - (driver.policeImpact?.at ?? -Infinity) < 1200) return;
+      driver.policeImpact = { vehicleId: target.id, at: now };
+      receiveCombatHit(driver, Math.min(0.7, cruiser.speed * 0.045), now);
+    },
+  });
   npc.police = police;
   const { x, y, angle } = district.spawn;
   ammoSupplies = createSupplies(district, npc.routes, fleet.exitClear);

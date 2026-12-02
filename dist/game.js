@@ -1574,7 +1574,10 @@
       networkTraffic = data.vehicles.filter((vehicle) => vehicle.type === 'car' && vehicle.npcDriver);
       npcReactions = data.npcReactions;
       densityInput.disabled = true;
-      densityValue.textContent = 'Сервер';
+      const serverDensity = data.gameSettings?.trafficDensity;
+      if (Number.isInteger(serverDensity)) densityInput.value = serverDensity;
+      const label = Number.isInteger(serverDensity) ? `${serverDensity} % · сервер` : 'Сервер';
+      if (densityValue.textContent !== label) densityValue.textContent = label;
     }
     ownedVehicle = data.vehicles.find((vehicle) => vehicle.owner === multiplayerId) || null;
     worldActors.setFleet(data.vehicles);

@@ -13,6 +13,9 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   delete env.PORT;
   env.GOOGLE_MAPS_PERMITTED = 'false';
   env.MAP_PROFILE = 'standard';
+  env.GAME_TRAFFIC_DENSITY = '45';
+  env.GAME_POLICE_MAX_CREWS = '2';
+  env.GAME_WANTED_SECONDS = 'invalid';
   delete env.SURVIVAL_SAVE_FILE;
   const root = path.resolve(__dirname, '..');
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });
@@ -46,7 +49,10 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     await delay(100, undefined, { signal: startup });
   }
   assert.equal(initial.status, 200);
-  assert.deepEqual((await initial.json()).players, []);
+  const lobby = await initial.json();
+  assert.deepEqual(lobby.players, []);
+  assert.deepEqual(lobby.gameSettings, { trafficDensity: 45 });
+  assert.match(errorOutput, /GAME_WANTED_SECONDS:.*180/);
 
   const maps = await request('/map-config');
   assert.deepEqual(await maps.json(), { googleMapsKey: '' });
