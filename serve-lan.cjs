@@ -37,7 +37,7 @@ function serverInteger(name, fallback, min, max) {
 
 const gameSettings = Object.freeze({
   trafficDensity: serverInteger('GAME_TRAFFIC_DENSITY', 35, 0, 100),
-  policeMaxCrews: serverInteger('GAME_POLICE_MAX_CREWS', 4, 1, 4),
+  policeMaxCrews: serverInteger('GAME_POLICE_MAX_CREWS', 8, 1, 12),
   wantedSeconds: serverInteger('GAME_WANTED_SECONDS', 180, 30, 900),
 });
 
@@ -219,10 +219,13 @@ function combatEffect({ x, y, angle }, now, details) {
 
 function npcAttack(actor, offender, player, now, weapon) {
   const spec = weaponItems[weapon].weapon;
-  receiveCombatHit(player, spec.damage, now);
+  receiveCombatHit(player, spec.ammo && inVehicle(player) ? spec.damage * cabinDamage : spec.damage, now);
   combatEffect(actor, now, { length: Math.hypot(player.x - actor.x, player.y - actor.y),
     weapon, sound: weapon, melee: !spec.ammo });
 }
+
+const cabinDamage = 0.65;
+const inVehicle = (player) => player.vehicleId && ['car', 'transport', 'passenger'].includes(player.mode);
 
 function acceptCombat(data, shooter, now) {
   const combat = shooter.combat;
@@ -254,14 +257,18 @@ function acceptCombat(data, shooter, now) {
   const { item, weapon } = result;
   acknowledge(result.message || '');
   if (!weapon) return;
-  const targets = [...overworld().values()];
+  const targets = [...overworld().values()].filter((player) => player !== shooter && player.health > 0);
+  const occupants = targets.filter((player) => inVehicle(player) && (player.altitude ?? 0) < 1)
+    .sort((a, b) => (a.seat ?? 0) - (b.seat ?? 0));
   let direct;
   const angles = pelletAngles(weapon, origin.angle, false, combatSerial);
   for (const [index, angle] of angles.entries()) {
     const cosine = Math.cos(angle), sine = Math.sin(angle);
     const obstruction = shotBlocked(origin.x, origin.y, angle, weapon.range);
-    const playerHit = nearestActor(origin, cosine, sine, obstruction ?? weapon.range, targets, weapon.ammo ? 0.75 : 0.62,
-      (player) => player !== shooter && player.mode === 'foot' && player.health > 0);
+    const footHit = nearestActor(origin, cosine, sine, obstruction ?? weapon.range, targets, weapon.ammo ? 0.75 : 0.62,
+      (player) => player.mode === 'foot');
+    const occupied = weapon.ammo && nearestActor(origin, cosine, sine, footHit.reach, occupants, 1.1, () => true);
+    const playerHit = occupied?.target ? occupied : footHit;
     const civilianHit = civilians.target(origin, cosine, sine, playerHit.reach);
     const officerHit = police.target(origin, cosine, sine, civilianHit.reach);
     const driverHit = npc.targetDisplaced(origin, cosine, sine, officerHit.reach);
@@ -270,7 +277,7 @@ function acceptCombat(data, shooter, now) {
     else if (civilianHit.target) {
       civilians.hit(civilianHit.target, data.id, origin, now, weapon.damage);
       direct = civilianHit.target;
-    } else if (playerHit.target && receiveCombatHit(playerHit.target, weapon.damage, now)) shooter.score++;
+    } else if (playerHit.target && receiveCombatHit(playerHit.target, weapon.damage * (occupied?.target ? cabinDamage : 1), now)) shooter.score++;
     combatEffect({ ...origin, angle }, now, { length: driverHit.reach, weapon: item, melee: !weapon.ammo,
       projectile: weapon.projectile, sound: index === 0 ? item : null });
   }

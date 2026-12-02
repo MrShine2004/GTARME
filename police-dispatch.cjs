@@ -10,7 +10,7 @@ const { drySegment } = require('./survival-population.cjs');
 const { exitPositions } = require('./dist/vehicle-seats.js');
 
 const maxWanted = 5;
-const crewLimit = [0, 1, 1, 2, 3, 4];
+const crewLimit = [0, 1, 2, 4, 8, 12];
 const stages = ['reported', 'responding', 'searching', 'pursuing', 'detaining', 'detained'];
 const stationResponseDistance = 1600;
 const searchLimit = 68;
@@ -34,7 +34,7 @@ function approachRoute(path, setback) {
 }
 
 class PoliceDispatch {
-  constructor(npc, { wall = shotBlocked, onAttack = () => {}, onRam = () => {}, maxCrews = 4, wantedSeconds = 180 } = {}) {
+  constructor(npc, { wall = shotBlocked, onAttack = () => {}, onRam = () => {}, maxCrews = 8, wantedSeconds = 180 } = {}) {
     this.npc = npc;
     this.maxCrews = maxCrews;
     this.wantedTtl = wantedSeconds * 1000;
@@ -125,7 +125,7 @@ class PoliceDispatch {
     const former = this.fleet.vehicles.get(call.unit);
     const replace = former?.service?.callId === call.id;
     if (!this.npc.routes.nearby || (replace && (former.brakingForNpcExit || Object.keys(former.passengers || {}).length)) ||
-        (!replace && this.fleet.vehicles.size >= 74)) return false;
+        (!replace && this.fleet.vehicles.size >= 96)) return false;
     const target = call.lastReport || call;
     const goal = this.npc.routes.roadPoint(target, 'police');
     if (!goal) return false;
@@ -242,8 +242,9 @@ class PoliceDispatch {
 
   fire(call, from, suspect, now) {
     const wanted = this.wanted.get(call.offender);
-    if (!wanted || wanted.nextShot > now || !this.clearSight(from, suspect, 25)) return;
-    wanted.nextShot = now + 2100;
+    if (!wanted || wanted.nextShot > now || call.nextShot > now || !this.clearSight(from, suspect, 25)) return;
+    call.nextShot = now + 2100;
+    wanted.nextShot = now + (wanted.level === 5 ? 950 : wanted.level === 4 ? 1350 : 2100);
     const angle = Math.atan2(suspect.y - from.y, suspect.x - from.x);
     this.onAttack({ x: from.x, y: from.y, angle }, call.offender, suspect, now, 'pistol');
   }
@@ -278,11 +279,11 @@ class PoliceDispatch {
       }
       if (wanted.stage === 'detained') continue;
       if (calls.length < Math.min(this.maxCrews, crewLimit[wanted.level]) && this.calls.size < 24 && !(wanted.nextCrew > now)) {
-        wanted.nextCrew = now + 6500;
+        wanted.nextCrew = now + (wanted.level >= 4 ? 2100 : 4800);
         const key = `${primary.id}:crew:${++this.serial}`;
         const at = primary.lastReport || primary;
         this.calls.set(key, { id: key, x: at.x, y: at.y, area: primary.area, offender: id,
-          status: 'received', received: now, next: now, urgentAt: now, setback: calls.length * 13 });
+          status: 'received', received: now, next: now, urgentAt: now, setback: 10 + (calls.length - 1) % 5 * 10 });
       }
       let stage = 'reported';
       for (const call of calls) {
@@ -395,7 +396,7 @@ class PoliceDispatch {
 
   snapshot() {
     return [...this.calls.values()].map(({ next, motion, offender, officer, pursuit, nextFollow, urgentAt, lastReport, patrolSent, departed,
-      ramTarget, nextRam, nearSince, setback, ...call }) => {
+      ramTarget, nextRam, nextShot, nearSince, setback, ...call }) => {
       const unit = this.fleet.vehicles.get(call.unit);
       return unit?.service?.callId === call.id ? { ...call, unitPosition: { x: unit.x, y: unit.y } } : { ...call, unit: null };
     });

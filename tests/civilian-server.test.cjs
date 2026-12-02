@@ -168,4 +168,22 @@ test('HTTP weapons share ammo, injuries, reactions and witness calls across clie
   const explorer = await state(observer, { exploring: true });
   assert.equal(explorer.exploration, true);
   assert(!explorer.pedestrians?.length && !explorer.policeCalls?.length && !explorer.combat && !explorer.combatSupplies);
+
+  const driver = { ...player(supply.x), y: supply.y, mode: 'car' };
+  const attacker = player(supply.x);
+  for (let index = 1; index <= 5; index++) {
+    const scene = await state(driver);
+    const occupant = scene.players.find(({ id }) => id === driver.id);
+    assert.equal(occupant.mode, 'car');
+    assert(occupant.vehicleId);
+    const line = planShot([occupant, ...scene.pedestrians], { x: 0, y: 0 }, false);
+    assert.equal(line?.target.id, driver.id);
+    const report = await state({ ...attacker, ...line.point }, { combatCommand: { id: `cabin-${index}`, action: 'fire' } });
+    const victim = report.players.find(({ id }) => id === driver.id);
+    assert(Math.abs(victim.health - Math.max(0, 3 - index * 0.65)) < 1e-6);
+    if (index < 5) await delay(330, undefined, { signal: t.signal });
+  }
+  const down = await state(driver);
+  assert.equal(down.players.find(({ id }) => id === driver.id).health, 0);
+  assert(down.vehicles.every((vehicle) => vehicle.driver !== driver.id));
 });

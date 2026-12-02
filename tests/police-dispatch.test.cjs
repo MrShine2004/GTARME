@@ -230,9 +230,10 @@ test('five wanted levels schedule bounded reinforcements and replace an incapaci
   arrive();
   for (let i = 0; i < 9; i++) dispatch.report(`report-${i}`, incident, 1200, 'suspect');
   const players = new Map([['suspect', player]]);
-  for (const now of [2000, 8500, 15000, 21500, 28000]) dispatch.track(players, now);
+  dispatch.maxCrews = 12;
+  for (let now = 2000; now <= 28000; now += 2100) dispatch.track(players, now);
   assert.equal(dispatch.wantedFor('suspect', 28000).level, 5);
-  assert.equal(dispatch.calls.size, 4);
+  assert.equal(dispatch.calls.size, 12);
   call.officer.health = 0;
   call.urgentAt = null;
   let requests = 0;
