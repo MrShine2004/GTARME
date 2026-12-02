@@ -153,6 +153,11 @@
       const point = building ? window.RoomGeometry.toWorld(building, item.x, item.y) : item;
       if (inSight(point)) marker(ctx, point, `${window.SurvivalItems[item.item].label} ×${item.count}`, '#f3cc88');
     }
+    for (const cache of world.caches || []) {
+      const building = world.buildings.find(({ id }) => id === cache.inside);
+      const point = building ? window.RoomGeometry.toWorld(building, cache.x, cache.y) : cache;
+      if (inSight(point)) marker(ctx, point, cache.label, '#f3cc88');
+    }
     for (const vehicle of world.vehicles) if (vehicle.id === world.self.vehicle || inSight(vehicle)) paintVehicle(vehicle);
     actors(ctx, world, paintPedestrian, renderActor, inSight);
   }

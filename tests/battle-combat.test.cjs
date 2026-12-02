@@ -59,14 +59,36 @@ test('battle uses existing weapons, respects walls and removes eliminated player
   assert.equal(match.zombies.length, 0);
   assert.deepEqual(match.self.inventory, {});
   const [red, partner, blue] = room.members.values();
-  assert(room.ground.filter(({ item }) => item === 'sniper').length === 3);
-  assert(room.ground.some(({ item, gear, x, y }) => item === 'sniper' && gear.rounds === 5 && Math.hypot(x - red.x, y - red.y) <= 7.01));
+  assert.equal(match.self.airborne, 'plane');
+  assert.equal(send('red', 'inspect').self.airborne, 'fall');
+  assert.equal(send('red', 'inspect').self.airborne, 'chute');
+  assert(room.battleCaches.length > 3);
+  assert.equal(room.ground.length, 0);
+  Object.assign(red, room.battle.arena.spawns[0]);
+  red.drop.height = 0.1;
+  require('../battle-drop.cjs').step(room, red, now, 0.1);
+  assert.equal(red.drop, undefined);
+  assert(room.area.dry(red.x, red.y));
+  for (const [index, member] of [...room.members.values()].entries()) {
+    delete member.drop;
+    Object.assign(member, room.battle.arena.spawns[index]);
+  }
   let wall = 2;
-  room.area = { ...room.area, wall: () => wall };
+  room.area = { ...room.area, wall: (_x, _y, _angle, range) => range >= 2 ? wall : null };
   Object.assign(red, { pistol: 1, weapon: 'pistol' });
   red.gear.pistol = { rounds: 4, condition: 100 };
   Object.assign(partner, { x: red.x + 1.5, y: red.y });
   Object.assign(blue, { x: red.x + 4, y: red.y, kits: 1 });
+  simulation.battleDamage(room, partner, 4, now);
+  assert(partner.downedUntil > now);
+  assert.equal(room.stock.get('equipment:partner'), undefined);
+  assert.match(send('red', 'inspect').self.ack.message, /Поднимаете/);
+  now += 4000;
+  red.last = now;
+  simulation.tickBattlePlayers(room, now);
+  assert.equal(partner.downedUntil, undefined);
+  assert.equal(partner.health, 1);
+  partner.health = 3;
   send('red', 'fire');
   assert.equal(blue.health, 3);
   assert.equal(red.gear.pistol.rounds, 3);
@@ -77,11 +99,30 @@ test('battle uses existing weapons, respects walls and removes eliminated player
   }
   assert.equal(partner.health, 3, 'team members do not take friendly fire');
   assert.equal(blue.health, 0);
-  assert(room.ground.some(({ item, count }) => item === 'kits' && count === 1));
+  assert.equal(room.stock.get('equipment:blue').kits, 1);
   assert.equal(send('blue').battle.spectator.id, 'red');
+  Object.assign(red, { x: blue.x - 1, y: blue.y });
+  const equipment = send('red', 'inspect').container;
+  assert.equal(equipment.label, 'Снаряжение выбывшего');
+  send('red', 'loot', { container: equipment.key, item: 'kits', count: 1 });
+  assert.equal(red.kits, 1);
   simulation.tick(now);
   const result = send('red');
   assert.equal(result.battle.phase, 'finished');
   assert.deepEqual(result.battle.winner.ids, ['red', 'partner']);
   assert.match(send('blue', 'heal').self.ack.message, /Матч завершён/);
+});
+
+test('the flight scales with the arena and early canopy trades speed for time aloft', () => {
+  const { flightFor, planePosition, step } = require('../battle-drop.cjs');
+  const small = flightFor({ initial: { x: 600, y: 600, radius: 200 } }, 1000, () => 0.5);
+  const large = flightFor({ initial: { x: 600, y: 600, radius: 400 } }, 1000, () => 0.5);
+  assert(large.height > small.height);
+  assert.deepEqual(planePosition(small, (small.started + small.ends) / 2), { x: 600, y: 600 });
+  const room = { area: { box: { left: 0, right: 1000, top: 0, bottom: 1000 } }, battle: { flight: small } };
+  const member = (stage) => ({ x: 500, y: 500, last: 1000, drop: { stage, height: small.height }, move: { x: 1, y: 0 } });
+  const fall = member('fall'), chute = member('chute');
+  step(room, fall, 1000, 0.1);
+  step(room, chute, 1000, 0.1);
+  assert(fall.x > chute.x && fall.drop.height < chute.drop.height);
 });

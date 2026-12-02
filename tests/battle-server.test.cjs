@@ -78,8 +78,9 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   const guestView = await state(guest);
   assert.equal(guestView.survival.battle.code, code);
   assert.deepEqual(guestView.battle.current, active.battle.current);
-  const a = active.survival.mapFocus, b = guestView.survival.mapFocus;
-  assert(Math.hypot(a.x - b.x, a.y - b.y) >= 32);
+  assert.deepEqual(active.battle.flight, guestView.battle.flight);
+  assert.equal(active.survival.self.airborne, 'plane');
+  assert.equal(guestView.survival.self.airborne, 'plane');
   assert.equal((await state(stranger, command('battle-join', { code }))).battleError, 'started');
 
   const publicLobby = await state(stranger, command('battle-quick', { format: 'duo' }));
@@ -102,7 +103,8 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   const resumed = await state(guest);
   assert.equal(resumed.battle.code, code);
   assert.equal(resumed.survival.self.id, guest.id);
-  assert.deepEqual(resumed.survival.mapFocus, b);
+  assert.equal(resumed.survival.self.airborne, 'plane');
+  assert.notDeepEqual(resumed.survival.mapFocus, guestView.survival.mapFocus);
   assert((await state(host)).battle.participants.some(({ id }) => id === guest.id));
 
   const gone = await state(guest, command('leave'));

@@ -6,6 +6,7 @@ const { coordinates, drySegment } = require('./survival-population.cjs');
 const { items } = require('./survival-inventory.cjs');
 const { locations } = require('./dist/survival-scenarios.js');
 const { district } = require('./world-geography.cjs');
+const drop = require('./battle-drop.cjs');
 
 const reconnectMs = 25_000;
 const maxLobbies = 12;
@@ -141,23 +142,11 @@ class BattleSessions {
     }
     if (practice) this.practiceWave(room, now);
     else {
-      const sidearms = [['pumpShotgun', 'shells'], ['revolver', 'ammo'], ['crossbow', 'bolts'], ['carbine', 'rifleRounds']];
-      let index = 0;
+      battle.flight = drop.flightFor(arena, now);
+      room.battleCaches = drop.caches(arena, seed);
       for (const member of members.values()) {
-        const [weapon, ammo] = sidearms[index++ % sidearms.length];
-        const stock = [['sniper', 1], ['rifleRounds', 12], [weapon, 1], [ammo, 12], ['kits', 1]];
-        let bearing = index;
-        for (const [item, count] of stock) {
-          let point = member;
-          for (let attempt = 0; attempt < 8; attempt++) {
-            const angle = bearing + attempt * Math.PI / 4;
-            const candidate = { x: member.x + Math.cos(angle) * 7, y: member.y + Math.sin(angle) * 7 };
-            if (allowed(candidate) && drySegment(room.area, member, candidate)) { point = candidate; break; }
-          }
-          bearing += Math.PI * 2 / stock.length;
-          const gear = items[item].weapon && { rounds: items[item].weapon.magazine, condition: 100 };
-          room.ground.push({ x: point.x, y: point.y, inside: null, item, count, ...(gear ? { gear } : {}) });
-        }
+        Object.assign(member, battle.flight.from);
+        member.drop = { stage: 'plane', height: battle.flight.height };
       }
     }
     return true;

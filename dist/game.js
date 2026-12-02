@@ -1299,6 +1299,12 @@
   }
 
   function survivalGoal() {
+    const self = survivalWorld.self;
+    if (self.airborne === 'plane') return 'На борту · E — выпрыгнуть';
+    if (self.airborne) return `${Math.round(self.dropHeight)} м · WASD — управление${self.airborne === 'fall' ? ' · E — раскрыть парашют' : ' · парашют раскрыт'}`;
+    if (self.downed) return `Вы сбиты · помощь напарника · ${Math.ceil(self.bleedTime / 1000)} с`;
+    if (self.reviveTime) return `Поднимаете напарника · ${Math.ceil(self.reviveTime / 1000)} с`;
+    if (survivalWorld.battle?.flight) return 'Идёт высадка · ищите снаряжение';
     if (survivalWorld.battle) return battleUI.summary();
     const { phase, population } = survivalWorld;
     if (phase === 'lost') return 'Группа погибла';
@@ -2684,6 +2690,26 @@
   }
 
   function paintPedestrian(person, color) {
+    if (person.airborne) {
+      view.save();
+      view.translate(person.x, person.y);
+      view.rotate(person.angle);
+      view.fillStyle = '#70d5e3';
+      view.beginPath();
+      if (person.airborne === 'chute') {
+        view.arc(0, 0, 2.15, Math.PI / 2, 3 * Math.PI / 2);
+        view.closePath();
+      } else {
+        view.moveTo(2, 0);
+        view.lineTo(-1.1, -1.5);
+        view.lineTo(-0.55, 0);
+        view.lineTo(-1.1, 1.5);
+      }
+      view.fill();
+      view.restore();
+      return;
+    }
+    if (person.downed) color = '#d68f72';
     const streetRole = Object.hasOwn(streetColors, person.role) ? person.role : null;
     const down = streetRole && (person.phase === 'down' || person.health === 0);
     view.save();
@@ -3107,6 +3133,27 @@
       if (full) paintBoundary(ctx, scale);
     }
     window.BattleUI.paintZones(ctx, survivalWorld?.battle, box, scale);
+    const flight = survivalWorld?.battle?.flight;
+    if (full && flight) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(flight.from.x, flight.from.y);
+      ctx.lineTo(flight.to.x, flight.to.y);
+      ctx.setLineDash([8 / scale, 5 / scale]);
+      ctx.strokeStyle = '#82e2ff';
+      ctx.lineWidth = 2 / scale;
+      ctx.stroke();
+      const time = clamp((survivalWorld.simulationTime - flight.started) / (flight.ends - flight.started), 0, 1);
+      if (time < 1) {
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(flight.from.x + (flight.to.x - flight.from.x) * time,
+          flight.from.y + (flight.to.y - flight.from.y) * time, 5 / scale, 0, Math.PI * 2);
+        ctx.fillStyle = '#82e2ff';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     if (full && battleUI.state?.phase === 'lobby') {
       for (const point of battleUI.state.marks || []) {
         ctx.beginPath();

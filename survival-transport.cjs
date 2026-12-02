@@ -364,7 +364,7 @@ function vehicleCabin(room, member) {
 function runOver(room, vehicle, model, from, to, now, onImpact) {
   if (distance(from, to) < 0.008) return;
   const check = (actor, infected) => {
-    if (actor.inside || actor.vehicle || !infected && actor.health <= 0) return;
+    if (actor.inside || actor.vehicle || actor.drop || !infected && actor.health <= 0) return;
     const contact = moveBody(from, to, model, actor, meters, (point) => room.area.dry(point.x, point.y));
     if (!contact) return;
     if (contact.moved) Object.assign(actor, contact.moved);

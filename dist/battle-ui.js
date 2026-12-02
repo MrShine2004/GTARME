@@ -89,7 +89,7 @@
       const areaName = count ? `Точки зоны ${count}/3` : 'Случайная зона';
       const zoneError = inLobby && view.zoneError ? 'Первая зона не помещается вокруг этих точек. Сбросьте зону и отметьте точки ближе или к суше.' : '';
       const line = zoneError || error || (inLobby ? `Код ${view.code} · ${labels[view.format]} · ${areaName} · ${summary()}` : summary()) ||
-        'Матч с друзьями от 2 игроков или двухминутная тренировка против заражённых с пистолетом и аптечкой.';
+        'Матч с друзьями от 2 игроков с воздушной высадкой или одиночная тренировка против заражённых.';
       if (status.textContent !== line) status.textContent = line;
       get('battleEntry').hidden = Boolean(view);
       get('battleMembers').hidden = !inLobby;
@@ -98,6 +98,7 @@
       const readiness = self?.ready ? 'Снять готовность' : 'Готов';
       if (ready.textContent !== readiness) ready.textContent = readiness;
       const leader = view?.host === playerId();
+      spawnButton.hidden = !inLobby || !leader || players.length !== 1;
       zoneButton.hidden = !inLobby || !leader || count >= 3;
       clearZone.hidden = !inLobby || !leader || count === 0;
       start.hidden = !inLobby || !leader || view.publicRoom;
@@ -105,7 +106,7 @@
       practice.hidden = Boolean(view && (!inLobby || !leader || players.length !== 1));
       const instructions = get('battleInstructions');
       if (inLobby) {
-        spawnButton.textContent = view.spawnSelected ? 'Изменить личный старт' : 'Выбрать личный старт';
+        spawnButton.textContent = view.spawnSelected ? 'Изменить старт тренировки' : 'Выбрать старт тренировки';
         const text = players.length < 2 ? 'Пригласите друга по коду. Вдвоём можно начать матч.' : view.publicRoom ?
           'Матч начнётся автоматически, когда все нажмут «Готов».' : 'Все нажимают «Готов», затем ведущий нажимает «Начать матч».';
         if (instructions.textContent !== text) instructions.textContent = text;

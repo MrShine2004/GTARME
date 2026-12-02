@@ -276,8 +276,9 @@ const reduceHealth = (member, damage) => { member.health = Math.max(0, member.he
 
 function advance(state, members, now, { pointOf = asPoint, damage = reduceHealth } = {}) {
   if (state.phase !== 'active') return state;
-  updateZone(state, now);
-  if (now >= state.nextDamageAt) {
+  const deploying = state.flight && !state.flightComplete;
+  if (!deploying) updateZone(state, now);
+  if (!deploying && now >= state.nextDamageAt) {
     const elapsed = Math.min(3, 1 + Math.floor((now - state.nextDamageAt) / 1000));
     state.nextDamageAt = now + 1000;
     for (const member of members.values()) {
@@ -303,6 +304,7 @@ function view(state, members, selfId, now) {
     publicRoom: state.publicRoom,
     region: state.region || null,
     marks: state.marks || [],
+    ...(state.flight && !state.flightComplete ? { flight: state.flight } : {}),
     zoneError: Boolean(state.zoneError),
     spawnSelected: Boolean(members.get(selfId)?.preferredSpawn),
     participants: [...members].map(([id, member]) => ({

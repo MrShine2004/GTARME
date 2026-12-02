@@ -248,4 +248,4 @@ function streamResidents(room, positions) {
   }
 }
 
-module.exports = { seedPopulation, migrations, coordinates, drySegment, streamResidents, supplyCount };
+module.exports = { seedPopulation, migrations, coordinates, drySegment, streamResidents, supplyCount, hash };
