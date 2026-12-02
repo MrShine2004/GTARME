@@ -28,9 +28,10 @@ test('NPC interaction reuses mapped specialty vehicles and checks range, timing 
     players.set('a', who);
     fleet.spawn(site, now);
     const vehicle = [...fleet.vehicles.values()].find((v) => v.siteId === site.id);
-    // Mature the actual fleet's parked vehicle and let the server assign its driver.
+    // A lone player vehicle remains available. An explicitly staffed vehicle is still usable.
     npc.update(players, now + 5000);
-    assert(vehicle.npcDriver, site.type);
+    assert.equal(vehicle.npcDriver, undefined, site.type);
+    npc.attach(vehicle);
     const previousDriver = vehicle.npcDriver;
     attack('b', vehicle, { ...who, x: who.x + 100 }, now + 5001);
     assert.equal(fleet.replies.get('b').status, 'unavailable');

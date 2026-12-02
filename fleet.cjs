@@ -10,13 +10,15 @@ const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ..
 const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
   mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8, motorboat: 6, kayak: 8 };
 const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900,
-  motorboat: 2300, kayak: 1900 };
+  jetski: 2300, motorboat: 2300, kayak: 1900 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';
 const watercraft = (vehicle) => Number.isFinite(vehicle.shoreX) && Number.isFinite(vehicle.shoreY);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const pose = ({ x, y, angle }) => ({ x, y, angle });
+const localReserve = new Set(['car', 'bicycle', 'mountainbike', 'scooter', 'motorcycle', 'van', 'tractor', 'jetski', 'motorboat', 'kayak']);
+const parkedAtSite = (vehicle, site) => site && distance(vehicle, site) <= (watercraft(vehicle) ? 8 : 35);
 
 class Fleet {
   constructor({ sites = allSites, width = defaults.width, height = defaults.height, idleMs = 180000, exitClear = () => true } = {}) {
@@ -53,6 +55,11 @@ class Fleet {
     if (vehicle.driver || Object.keys(vehicle.passengers).length) return;
     this.vehicles.delete(vehicle.id);
     if (vehicle.siteId) this.cooldown.set(vehicle.siteId, now + 2500);
+  }
+
+  availableAtSite(vehicle) {
+    const site = this.siteById.get(vehicle.siteId);
+    return !vehicle.driver && !vehicle.locked && !Object.keys(vehicle.passengers).length && parkedAtSite(vehicle, site);
   }
 
   release(id, now, returnHome = false) {
@@ -226,7 +233,7 @@ class Fleet {
       const near = everyone.some((player) => distance(vehicle, player) <
         (airborne(vehicle.type) ? 16000 : localRanges[vehicle.type] || 8000));
       const site = this.siteById.get(vehicle.siteId);
-      const displaced = !site || distance(vehicle, site) > 35;
+      const displaced = !parkedAtSite(vehicle, site);
       if (!near || displaced) this.retire(vehicle, now);
     }
     const demand = [];
@@ -246,18 +253,21 @@ class Fleet {
     for (const { type, cap, range, region } of demand) {
       const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
       const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
-      const stock = live.filter((vehicle) => !vehicle.driver && !Object.keys(vehicle.passengers).length && nearby(vehicle) <= range).length;
-      const target = Math.min(airborne(type) ? 2 : 4, 1 + Math.floor(region.length / (airborne(type) ? 5 : 2)));
+      const stock = live.filter((vehicle) => this.availableAtSite(vehicle) && nearby(vehicle) <= range).length;
+      const target = Math.min(airborne(type) ? 2 : 4, (localReserve.has(type) ? 2 : 1) +
+        Math.floor(region.length / (airborne(type) ? 5 : 2)));
       let deficit = Math.min(target - stock, cap - live.length, 72 - this.vehicles.size);
       if (deficit <= 0) continue;
       // A vehicle driven away can be replenished once the site itself is clear.
       const candidates = this.sitesByType.get(type).filter((site) => !this.cooldown.has(site.id))
-        .map((site) => ({ site, distance: nearby(site) })).filter((entry) => entry.distance <= range)
-        .sort((a, b) => a.distance - b.distance);
+        .map((site) => ({ site, distance: nearby(site), used: live.some((vehicle) => vehicle.siteId === site.id) }))
+        .filter((entry) => entry.distance <= range)
+        .sort((a, b) => a.distance + Number(a.used) * 150 - b.distance - Number(b.used) * 150);
       for (const { site } of candidates) {
-        if (![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < (airborne(type) ? 75 : 10)) &&
-            !everyone.some((player) => distance(player, site) < 2) &&
-            live.filter((vehicle) => vehicle.siteId === site.id).length < 2) {
+        const clearance = airborne(type) ? 75 : 10;
+        if (![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < clearance) &&
+            ![...this.personal.values()].some((vehicle) => vehicle.materialized && distance(vehicle, site) < clearance) &&
+            !everyone.some((player) => distance(player, site) < 2)) {
           this.spawn(site, now);
           if (!--deficit) break;
         }

@@ -31,6 +31,27 @@ test('restocking follows regional demand and separates aircraft', () => {
   assert(fleet.snapshot().vehicles.some((vehicle) => vehicle.siteId === 'far'));
 });
 
+test('occupied boats and abandoned boats away from berths do not prevent local replenishment', () => {
+  const sites = [1000, 1040, 1080].map((x) => ({ id: String(x), type: 'motorboat', x, y: 1000,
+    angle: 0, shoreX: x, shoreY: 995 }));
+  const fleet = new Fleet({ sites });
+  const players = new Map([['one', { x: 1000, y: 995, angle: 0 }]]);
+  fleet.tick(players, 0);
+  const [npcBoat, playerBoat] = [...fleet.vehicles.values()];
+  assert(npcBoat && playerBoat && npcBoat.siteId !== playerBoat.siteId);
+  Object.assign(npcBoat, { x: 1140, driver: 'npc' });
+  Object.assign(playerBoat, { x: 1210, driver: 'one' });
+  fleet.tick(players, 1000);
+  const free = [...fleet.vehicles.values()].filter((vehicle) => fleet.availableAtSite(vehicle));
+  assert.equal(free.length, 2);
+  assert(free.some(({ siteId }) => siteId === '1080'));
+  assert.equal(npcBoat.driver, 'npc');
+  assert.equal(playerBoat.driver, 'one');
+  free[0].y += 18;
+  fleet.tick(players, 2000);
+  assert.equal([...fleet.vehicles.values()].filter((vehicle) => fleet.availableAtSite(vehicle)).length, 2);
+});
+
 test('an occupied aircraft survives cleanup and is replaced after a disconnect in flight', () => {
   const site = { id: 'airport', type: 'plane', x: 1000, y: 1000, angle: 0 };
   const fleet = new Fleet({ sites: [site], idleMs: 2000 });

@@ -23,6 +23,7 @@ class NpcTransport {
     this.nextSpecialty = 0;
     this.routes = createRoadRoutes(fleet.exitClear);
     this.outings = new Map();
+    this.outingRetry = new WeakMap();
     this.road = RoadTraffic.create(this.routes.segments, this.routes.nearby, (x, y) => fleet.exitClear({ x, y }), {
       cars, spawnMin: 30, spawnMax: 195, onSpawn: (vehicle) => this.addTraffic(vehicle),
       onRemove: (vehicle) => { if (vehicle.npcDriver) fleet.vehicles.delete(vehicle.id); },
@@ -260,13 +261,16 @@ class NpcTransport {
       }
     }
     if (attendants.length >= 12) return;
-    const candidate = [...this.fleet.vehicles.values()].find((vehicle) => !vehicle.driver && !vehicle.drivenAt &&
-      specialty.has(vehicle.type) && now - vehicle.parkedAt > 4500 && !Object.keys(vehicle.passengers).length &&
+    const parked = [...this.fleet.vehicles.values()].filter((vehicle) => this.fleet.availableAtSite(vehicle));
+    const candidate = parked.find((vehicle) => !vehicle.drivenAt &&
+      specialty.has(vehicle.type) && now - vehicle.parkedAt > 4500 && !(this.outingRetry.get(vehicle) > now) &&
       viewers.some((player) => distance(player, vehicle) < 175) &&
+      parked.some((other) => other !== vehicle && other.type === vehicle.type && distance(other, vehicle) < 450) &&
       !attendants.some((npc) => npc.type === vehicle.type && distance(npc, vehicle) < 400));
     if (candidate) {
-      this.attach(candidate);
       this.outing(candidate, now);
+      if (this.outings.has(candidate.id)) this.attach(candidate);
+      else this.outingRetry.set(candidate, now + 30_000);
     }
   }
 
