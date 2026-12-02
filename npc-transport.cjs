@@ -10,12 +10,15 @@ const { advance, trip, reverse } = require('./route-motion.cjs');
 const { nearestActor } = require('./actor-targeting.cjs');
 const { shotBlocked } = require('./building-geometry.cjs');
 
-const specialty = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'tractor', 'van', 'jetski', 'motorboat', 'kayak']);
-const cruise = { bicycle: 4, mountainbike: 4.2, scooter: 6, motorcycle: 7, van: 8, tractor: 4.5, jetski: 6, motorboat: 6, kayak: 2.2 };
+const { flightRoute } = require('./npc-flight.cjs');
+const cruise = { bicycle: 4, mountainbike: 4.2, scooter: 6, motorcycle: 7, van: 8, tractor: 4.5,
+  jetski: 6, motorboat: 6, kayak: 2.2, skis: 3.3, plane: 43, helicopter: 24 };
+const aircraft = (type) => type === 'plane' || type === 'helicopter';
 
 class NpcTransport {
-  constructor(fleet) {
+  constructor(fleet, weatherAt = () => null) {
     this.fleet = fleet;
+    this.weatherAt = weatherAt;
     this.attempts = new Map();
     this.displaced = new Map();
     this.previous = 0;
@@ -56,11 +59,34 @@ class NpcTransport {
     return true;
   }
 
+  reservesSite(site) {
+    return aircraft(site.type) && [...this.outings.values()].some((run) => run.flight &&
+      (distance(site, run.points[0]) < 75 || distance(site, run.points.at(-1)) < 75));
+  }
+
   outing(vehicle, now) {
     const start = { x: vehicle.x, y: vehicle.y };
     const water = Number.isFinite(vehicle.shoreX);
+    const flight = aircraft(vehicle.type);
     let points;
-    if (water) {
+    if (flight) {
+      points = flightRoute(this.fleet, this.fleet.siteById.get(vehicle.siteId));
+    } else if (vehicle.type === 'skis') {
+      const weather = this.weatherAt(start.x, start.y, now);
+      if (!(weather?.snow > 0.12 || weather?.snowDepth > 0.04 || weather?.snowVisual > 0.15)) return;
+      for (const offset of [0, Math.PI, Math.PI / 2, -Math.PI / 2]) {
+        const angle = vehicle.angle + offset;
+        let length = 0;
+        for (; length <= 90; length += 3) {
+          const point = { x: start.x + Math.cos(angle) * length, y: start.y + Math.sin(angle) * length, angle };
+          if (!this.fleet.inWorld(point) || !this.fleet.exitClear(point)) break;
+        }
+        if (length >= 27) {
+          points = [start, { x: start.x + Math.cos(angle) * (length - 3), y: start.y + Math.sin(angle) * (length - 3) }];
+          break;
+        }
+      }
+    } else if (water) {
       const cos = Math.cos(vehicle.angle), sin = Math.sin(vehicle.angle);
       const halfHull = vehicle.type === 'motorboat' ? 2.7 : 2;
       const clearWater = (x, y, dx, dy, margin) => [0, -margin, margin].every((side) => isWater(x - dy * side, y + dx * side));
@@ -113,14 +139,15 @@ class NpcTransport {
       }
     }
     if (!points || points.length < 2) return;
-    this.outings.set(vehicle.id, trip(points, { speed: cruise[vehicle.type], dwell: 10000, waitUntil: now + 10000, water }));
-    vehicle.activity = water ? 'Рейс от причала' : vehicle.type === 'tractor' ? 'Выезд к полям' :
+    this.outings.set(vehicle.id, trip(points, { speed: cruise[vehicle.type], dwell: 10000, waitUntil: now + 10000, water, flight }));
+    vehicle.activity = flight ? 'Рейс между площадками' : vehicle.type === 'skis' ? 'Лыжная прогулка' :
+      water ? 'Рейс от причала' : vehicle.type === 'tractor' ? 'Выезд к полям' :
       vehicle.type === 'van' ? 'Рейс по подъездным дорогам' : 'Поездка по окрестностям';
   }
 
   stage(vehicle, id, commandId, player, now) {
     if ((vehicle.service && vehicle.service.kind !== 'police') || !vehicle.npcDriver || vehicle.driver !== vehicle.npcDriver || this.attempts.has(vehicle.id) ||
-        vehicle.speed > 5 || !this.nearSeat(player, vehicle)) return 'unavailable';
+        vehicle.speed > 5 || vehicle.altitude > 0.15 || !this.nearSeat(player, vehicle)) return 'unavailable';
     const defensive = vehicle.type === 'tractor' || vehicle.type === 'van' || vehicle.type === 'motorboat';
     if (defensive && (vehicle.npcResistance?.id !== id || vehicle.npcResistance.until < now)) {
       vehicle.npcResistance = { id, until: now + 8500 };
@@ -249,7 +276,8 @@ class NpcTransport {
     this.nextSpecialty = now + 1000;
     const attendants = [...this.fleet.vehicles.values()].filter((vehicle) => vehicle.npcDriver && !vehicle.traffic && !vehicle.service);
     for (const vehicle of attendants) {
-      if (!this.attempts.has(vehicle.id) && !viewers.some((player) => distance(player, vehicle) < 480)) {
+      if (!this.attempts.has(vehicle.id) && !(this.outings.get(vehicle.id)?.flight && vehicle.altitude > 0.15) &&
+          !viewers.some((player) => distance(player, vehicle) < (aircraft(vehicle.type) ? 5500 : 480))) {
         vehicle.npcDriver = null;
         delete vehicle.npcHealth;
         delete vehicle.npcResistance;
@@ -263,9 +291,10 @@ class NpcTransport {
     if (attendants.length >= 12) return;
     const parked = [...this.fleet.vehicles.values()].filter((vehicle) => this.fleet.availableAtSite(vehicle));
     const candidate = parked.find((vehicle) => !vehicle.drivenAt &&
-      specialty.has(vehicle.type) && now - vehicle.parkedAt > 4500 && !(this.outingRetry.get(vehicle) > now) &&
+      Object.hasOwn(cruise, vehicle.type) && now - vehicle.parkedAt > 4500 && !(this.outingRetry.get(vehicle) > now) &&
       viewers.some((player) => distance(player, vehicle) < 175) &&
-      parked.some((other) => other !== vehicle && other.type === vehicle.type && distance(other, vehicle) < 450) &&
+      parked.some((other) => other !== vehicle && other.type === vehicle.type &&
+        distance(other, vehicle) < (aircraft(vehicle.type) ? 22000 : 450)) &&
       !attendants.some((npc) => npc.type === vehicle.type && distance(npc, vehicle) < 400));
     if (candidate) {
       this.outing(candidate, now);

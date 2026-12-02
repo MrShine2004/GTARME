@@ -8,6 +8,35 @@ const { isWater } = require('../world-geography.cjs');
 const { shotBlocked } = require('../building-geometry.cjs');
 const { advance } = require('../route-motion.cjs');
 
+test('NPC aircraft use real landing sites and skis require snow', () => {
+  const fleet = new Fleet({ exitClear: ({ x, y }) => !isWater(x, y) && shotBlocked(x, y, 0, 0) === null });
+  let snow = 0;
+  const npc = new NpcTransport(fleet, () => ({ snowVisual: snow }));
+  for (const type of ['plane', 'helicopter']) {
+    const site = fleet.sitesByType.get(type).find((entry) => require('../npc-flight.cjs').flightRoute(fleet, entry));
+    assert(site, type);
+    const vehicle = fleet.spawn(site, 0);
+    npc.outing(vehicle, 0);
+    const run = npc.outings.get(vehicle.id);
+    assert(run?.flight);
+    assert.equal(run.points.at(-1).altitude, 0);
+    for (let now = 10000; now < 50000 && vehicle.altitude < 2; now += 100) advance(vehicle, run, now, 0.1, []);
+    assert(vehicle.altitude >= 2);
+    npc.outings.delete(vehicle.id);
+    fleet.vehicles.delete(vehicle.id);
+  }
+  const ski = fleet.sitesByType.get('skis').some((site) => {
+    const vehicle = fleet.spawn(site, 0);
+    snow = 0;
+    npc.outing(vehicle, 0);
+    assert.equal(npc.outings.has(vehicle.id), false);
+    snow = 0.5;
+    npc.outing(vehicle, 0);
+    return npc.outings.has(vehicle.id);
+  });
+  assert(ski);
+});
+
 test('NPC interaction reuses mapped specialty vehicles and checks range, timing and competing requests', () => {
   const mapped = [...require('../dist/neighborhood-transport.js'), ...require('../dist/utility-transport.js'),
     ...require('../dist/river-transport.js')];

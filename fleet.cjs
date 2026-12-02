@@ -8,7 +8,7 @@ const defaults = require('./fleet-sites.json');
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
   ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js')];
 const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
-  mountainbike: 10, skis: 14, plane: 6, helicopter: 8, jetski: 8, motorboat: 6, kayak: 8 };
+  mountainbike: 12, skis: 14, plane: 10, helicopter: 10, jetski: 12, motorboat: 12, kayak: 12 };
 const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900,
   jetski: 2300, motorboat: 2300, kayak: 1900 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
@@ -253,19 +253,24 @@ class Fleet {
     for (const { type, cap, range, region } of demand) {
       const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
       const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
+      const candidates = this.sitesByType.get(type)
+        .map((site) => ({ site, distance: nearby(site), used: live.some((vehicle) => vehicle.siteId === site.id) }))
+        .filter((entry) => entry.distance <= range);
+      if (!candidates.length) continue;
+      const nearSite = candidates.reduce((a, b) => a.distance <= b.distance ? a : b).site;
+      const cluster = candidates.filter(({ site }) => distance(nearSite, site) <= (airborne(type) ? 2500 : 320)).length;
       const stock = live.filter((vehicle) => this.availableAtSite(vehicle) && nearby(vehicle) <= range).length;
-      const target = Math.min(airborne(type) ? 2 : 4, (localReserve.has(type) ? 2 : 1) +
+      const base = localReserve.has(type) || airborne(type) ? 2 : 1;
+      const target = Math.min(airborne(type) ? 6 : 12, Math.max(base, cluster) +
         Math.floor(region.length / (airborne(type) ? 5 : 2)));
       let deficit = Math.min(target - stock, cap - live.length, 72 - this.vehicles.size);
       if (deficit <= 0) continue;
-      // A vehicle driven away can be replenished once the site itself is clear.
-      const candidates = this.sitesByType.get(type).filter((site) => !this.cooldown.has(site.id))
-        .map((site) => ({ site, distance: nearby(site), used: live.some((vehicle) => vehicle.siteId === site.id) }))
-        .filter((entry) => entry.distance <= range)
+      candidates
         .sort((a, b) => a.distance + Number(a.used) * 150 - b.distance - Number(b.used) * 150);
       for (const { site } of candidates) {
         const clearance = airborne(type) ? 75 : 10;
-        if (![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < clearance) &&
+        if (!this.cooldown.has(site.id) && !this.npc?.reservesSite?.(site) &&
+            ![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < clearance) &&
             ![...this.personal.values()].some((vehicle) => vehicle.materialized && distance(vehicle, site) < clearance) &&
             !everyone.some((player) => distance(player, site) < 2)) {
           this.spawn(site, now);

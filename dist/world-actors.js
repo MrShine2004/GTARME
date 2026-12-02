@@ -434,18 +434,28 @@
     });
 
     function groundMultipliers(vehicle) {
-      const surface = surfaceAt?.(vehicle.x, vehicle.y);
       const conditions = weather?.();
+      const axle = types[vehicle.type].axle || (vehicle.type === 'skis' ? 0 : 0.55);
+      const x = Math.cos(vehicle.angle) * axle;
+      const y = Math.sin(vehicle.angle) * axle;
+      const front = gripAt(vehicle.type, surfaceAt?.(vehicle.x + x, vehicle.y + y), conditions);
+      if (!axle) return front;
+      const rear = gripAt(vehicle.type, surfaceAt?.(vehicle.x - x, vehicle.y - y), conditions);
+      return [(front[0] + rear[0]) / 2, (front[1] + rear[1]) / 2];
+    }
+
+    function gripAt(type, surface, conditions) {
       const name = typeof surface === 'string' ? surface : surface?.name || surface?.paving || surface?.kind;
       const snow = conditions?.snow || conditions?.snowfall || conditions?.snowDepth || name === 'snow';
       const wet = (conditions?.wet || conditions?.wetness || conditions?.rain) > 0.15;
       const paved = /asphalt|pav|concrete|stone/.test(name || '');
-      if (name === 'lakeIce') return vehicle.type === 'skis' ? [1.1, 0.37] : [0.56, 0.30];
-      if (vehicle.type === 'skis') return snow > 0.15 ? [1.25, 0.95] : paved ? [0.29, 0.47] : [0.48, 0.66];
-      if (vehicle.type === 'mountainbike') {
+      if (name === 'lakeIce') return type === 'skis' ? [1.1, 0.37] : [0.56, 0.30];
+      if (type === 'skis') return snow > 0.15 ? [1.25, 0.95] : paved ? [0.29, 0.47] : [0.48, 0.66];
+      if ((conditions?.ice || 0) > 0.35) return [0.62, 0.34];
+      if (type === 'mountainbike') {
         return paved ? [0.94, wet ? 0.76 : 0.96] : [snow > 0.15 ? 0.65 : 0.91, snow > 0.15 ? 0.67 : 0.92];
       }
-      const profile = types[vehicle.type].paving;
+      const profile = types[type].paving;
       if (profile) {
         const [roadSpeed, roadGrip, dirtSpeed, dirtGrip] = profile;
         const [speed, grip] = paved ? [roadSpeed, roadGrip] : [dirtSpeed, dirtGrip];
@@ -537,7 +547,10 @@
         vehicle.angle += turn * drive.turn * clamp(Math.abs(vehicle.speed) / 3, hull.paddle ? 0.72 : 0.35, 1) *
           (vehicle.speed < 0 ? -1 : 1) * response * dt;
         const cos = Math.cos(vehicle.angle), sin = Math.sin(vehicle.angle);
-        const dx = cos * vehicle.speed * dt, dy = sin * vehicle.speed * dt;
+        const wind = weather?.();
+        const drift = (hull.paddle ? 0.14 : hull.length ? 0.035 : 0.065) / (1 + Math.abs(vehicle.speed) * 0.22);
+        const dx = (cos * vehicle.speed + (wind?.windX || 0) * drift) * dt;
+        const dy = (sin * vehicle.speed + (wind?.windY || 0) * drift) * dt;
         const ends = hull.length ? [-hull.length, 0, hull.length] : [0];
         const clearWater = (x, y) => x >= 2 && y >= 2 && x <= district.width - 2 && y <= district.height - 2 &&
           ends.every((end) => {

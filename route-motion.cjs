@@ -10,22 +10,29 @@ function advance(vehicle, trip, now, dt, obstacles) {
     trip.done = true;
     return;
   }
-  const length = distance(vehicle, next);
-  const angle = Math.atan2(next.y - vehicle.y, next.x - vehicle.x);
+  const horizontal = distance(vehicle, next);
+  const rise = (next.altitude || 0) - (vehicle.altitude || 0);
+  const length = trip.flight ? Math.hypot(horizontal, rise) : horizontal;
+  const angle = horizontal > 0.01 ? Math.atan2(next.y - vehicle.y, next.x - vehicle.x) : vehicle.angle;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const barrier = obstacles.some((actor) => {
-    if (actor === vehicle || actor.vehicleId === vehicle.id) return false;
+    if (actor === vehicle || actor.vehicleId === vehicle.id || Math.abs((actor.altitude || 0) - (vehicle.altitude || 0)) > 5 ||
+        trip.flight && horizontal <= 0.01 && next.altitude > 0) return false;
     const x = actor.x - vehicle.x, y = actor.y - vehicle.y;
     const ahead = x * cos + y * sin;
     return ahead > 0 && ahead < Math.max(3.5, vehicle.speed * 1.2) &&
       Math.abs(x * sin - y * cos) < (trip.water ? 2.1 : 1.55);
   });
   const slowing = trip.stops?.[trip.index] || trip.index === trip.points.length - 1;
-  const desired = vehicle.brakingForNpcExit || barrier ? 0 : slowing ? Math.min(trip.speed, Math.sqrt(5 * length)) : trip.speed;
-  vehicle.speed += Math.max(-5 * dt, Math.min(2.2 * dt, desired - vehicle.speed));
+  const limit = trip.flight && horizontal < 0.01 ? 7 : trip.speed;
+  const desired = vehicle.brakingForNpcExit || barrier ? 0 : slowing ? Math.min(limit, Math.sqrt(5 * length)) : limit;
+  vehicle.speed += Math.max(-5 * dt, Math.min((trip.flight ? 4.2 : 2.2) * dt, desired - vehicle.speed));
   if (vehicle.speed <= 0.01) return;
   const step = Math.min(length, vehicle.speed * dt);
-  Object.assign(vehicle, { x: vehicle.x + cos * step, y: vehicle.y + sin * step, angle });
+  const ratio = length ? step / length : 1;
+  Object.assign(vehicle, { x: vehicle.x + (next.x - vehicle.x) * ratio, y: vehicle.y + (next.y - vehicle.y) * ratio,
+    angle: trip.flight ? vehicle.angle + Math.atan2(Math.sin(angle - vehicle.angle), Math.cos(angle - vehicle.angle)) * Math.min(1, 1.8 * dt) : angle });
+  if (trip.flight) vehicle.altitude = (vehicle.altitude || 0) + rise * ratio;
   if (length - step > 0.08) return;
   Object.assign(vehicle, next);
   if (slowing) {

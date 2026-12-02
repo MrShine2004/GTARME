@@ -22,13 +22,22 @@ test('restocking follows regional demand and separates aircraft', () => {
   ] });
   const players = new Map([['a', { x: 1000, y: 1000, angle: 0 }]]);
   fleet.tick(players, 0);
-  assert.deepEqual(fleet.snapshot().vehicles.map((vehicle) => vehicle.siteId), ['too-close']);
+  assert.deepEqual(fleet.snapshot().vehicles.map((vehicle) => vehicle.siteId), ['too-close', 'b']);
   for (let i = 0; i < 4; i++) players.set(`p${i}`, { x: 1000, y: 1000, angle: 0 });
   fleet.tick(players, 1000);
   assert.deepEqual(fleet.snapshot().vehicles.map((vehicle) => vehicle.siteId), ['too-close', 'b']);
   players.set('distant', { x: 45500, y: 1000, angle: 0 });
   fleet.tick(players, 2000);
   assert(fleet.snapshot().vehicles.some((vehicle) => vehicle.siteId === 'far'));
+});
+
+test('a mapped parking cluster stocks more than two cars without overlapping placements', () => {
+  const sites = Array.from({ length: 8 }, (_, index) => ({ id: String(index), type: 'car', x: 1000 + index * 13, y: 1000, angle: 0 }));
+  const fleet = new Fleet({ sites });
+  fleet.tick(new Map([['one', { x: 1000, y: 985, angle: 0 }]]), 0);
+  const vehicles = fleet.snapshot().vehicles;
+  assert.equal(vehicles.length, 8);
+  assert.equal(new Set(vehicles.map(({ siteId }) => siteId)).size, vehicles.length);
 });
 
 test('occupied boats and abandoned boats away from berths do not prevent local replenishment', () => {

@@ -572,7 +572,7 @@ function initGame() {
   fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });
   
   console.log('[BOOT] Инициализация Npc...');
-  npc = new NpcTransport(fleet);
+  npc = new NpcTransport(fleet, (x, y, now) => conditionsAt(x, y, now)?.weather);
   npc.road.setDensity(gameSettings.trafficDensity);
   npc.onAttack = npcAttack;
   fleet.npc = npc;
