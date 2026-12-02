@@ -45,6 +45,32 @@ class RaceRooms {
   membership = new Map();
   replies = new Map();
 
+  constructor(planRoadRoute = () => null) {
+    this.planRoadRoute = planRoadRoute;
+  }
+
+  suggest(points) {
+    const endpoints = routeFrom({ mode: 'free', points });
+    if (!endpoints || distance(...endpoints) > 7000) return null;
+    const path = this.planRoadRoute(...endpoints);
+    if (!path || path.length < 2 || distance(path.at(-1), endpoints[1]) > 35) return null;
+    const legs = path.slice(1).map((point, i) => distance(path[i], point));
+    const length = legs.reduce((sum, leg) => sum + leg, 0);
+    const count = Math.max(1, Math.min(6, Math.floor(length / 340)));
+    const result = [endpoints[0]];
+    let index = 0, passed = 0;
+    for (let n = 1; n <= count; n++) {
+      const target = length * n / (count + 1);
+      while (index < legs.length - 1 && passed + legs[index] < target) passed += legs[index++];
+      if (!legs[index]) continue;
+      const a = path[index], b = path[index + 1];
+      const t = (target - passed) / legs[index];
+      const point = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+      if (distance(result.at(-1), point) >= 55 && distance(point, endpoints[1]) >= 55) result.push(point);
+    }
+    return routeFrom({ mode: 'checkpoints', points: [...result, endpoints[1]] });
+  }
+
   leave(room, id) {
     room.members.get(id).left = true;
     this.membership.delete(id);
@@ -180,7 +206,14 @@ class RaceRooms {
     if (current) current.members.get(id).seen = now;
     if (raceCommand && typeof raceCommand.id === 'string' && /^[a-z0-9-]{1,40}$/.test(raceCommand.id) &&
         this.replies.get(id)?.id !== raceCommand.id) {
-      this.replies.set(id, { id: raceCommand.id, error: this.command(id, raceCommand, players, now), at: now });
+      if (raceCommand.action === 'suggest') {
+        const previous = this.replies.get(id);
+        const canSuggest = !current && actor && (previous?.suggestedAt ?? -Infinity) + 2000 <= now;
+        const points = canSuggest && this.suggest(raceCommand.points);
+        this.replies.set(id, { id: raceCommand.id, points, suggestedAt: canSuggest ? now : previous?.suggestedAt,
+          error: points ? null : 'Не удалось построить маршрут. Проверьте старт, финиш и дорожное расстояние.', at: now });
+      } else this.replies.set(id, { id: raceCommand.id, error: this.command(id, raceCommand, players, now), at: now,
+        suggestedAt: this.replies.get(id)?.suggestedAt });
     }
     const room = this.membership.get(id);
     const own = room?.members.get(id);
@@ -193,7 +226,7 @@ class RaceRooms {
       }
     }
     return {
-      ack: reply ? { id: reply.id, error: reply.error } : null,
+      ack: reply ? { id: reply.id, error: reply.error, ...(reply.points ? { points: reply.points } : {}) } : null,
       invites,
       room: room ? {
         id: room.id, host: room.host, stage: room.stage, mode: room.mode, points: room.points,

@@ -16,6 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pipeline } = require('node:stream');
 const { createGzip } = require('node:zlib');
+const { createHash, timingSafeEqual } = require('node:crypto');
 
 try {
   process.loadEnvFile(path.join(__dirname, '.env'));
@@ -35,11 +36,60 @@ function serverInteger(name, fallback, min, max) {
   return fallback;
 }
 
-const gameSettings = Object.freeze({
+const gameSettings = {
   trafficDensity: serverInteger('GAME_TRAFFIC_DENSITY', 35, 0, 100),
   policeMaxCrews: serverInteger('GAME_POLICE_MAX_CREWS', 8, 1, 12),
   wantedSeconds: serverInteger('GAME_WANTED_SECONDS', 180, 30, 900),
-});
+};
+const adminDigest = (value) => createHash('sha256').update(value).digest();
+const adminPassword = process.env.GAME_ADMIN_PASSWORD;
+const adminKey = adminPassword?.length >= 12 ? adminDigest(adminPassword) : null;
+const adminAttempts = new Map();
+
+function manageGame(request, response) {
+  const reply = (status, body) => response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+  }).end(JSON.stringify(body));
+  if (!adminKey) return reply(404, { error: 'Админ-доступ не настроен.' });
+  if (request.method !== 'POST' || request.headers['content-type'] !== 'application/json' ||
+      request.headers['sec-fetch-site'] === 'cross-site') return reply(405, { error: 'Недопустимый запрос.' });
+  const now = Date.now();
+  for (const [address, attempt] of adminAttempts) if (attempt.until <= now) adminAttempts.delete(address);
+  const address = request.socket.remoteAddress;
+  const attempt = adminAttempts.get(address) || { count: 0, until: now + 30000 };
+  if (attempt.count >= 8 || (!adminAttempts.has(address) && adminAttempts.size >= 256)) {
+    return reply(429, { error: 'Слишком много попыток. Повторите через 30 секунд.' });
+  }
+  attempt.count++;
+  adminAttempts.set(address, attempt);
+  let body = '';
+  request.setEncoding('utf8');
+  request.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > 4096) request.destroy();
+  });
+  request.on('end', () => {
+    let data;
+    try { data = JSON.parse(body); } catch { return reply(400, { error: 'Недопустимый запрос.' }); }
+    if (typeof data?.password !== 'string' || !timingSafeEqual(adminDigest(data.password), adminKey)) {
+      return reply(403, { error: 'Неверный пароль.' });
+    }
+    adminAttempts.delete(address);
+    if (!isReady) return reply(503, { error: 'Сервер запускается.' });
+    if (data.settings !== undefined) {
+      const { trafficDensity, policeMaxCrews, wantedSeconds } = data.settings || {};
+      const valid = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+      if (!valid(trafficDensity, 0, 100) || !valid(policeMaxCrews, 1, 12) || !valid(wantedSeconds, 30, 900)) {
+        return reply(400, { error: 'Проверьте диапазоны настроек.' });
+      }
+      if (trafficDensity !== gameSettings.trafficDensity) npc.road.setDensity(trafficDensity);
+      police.maxCrews = policeMaxCrews;
+      police.wantedTtl = wantedSeconds * 1000;
+      Object.assign(gameSettings, { trafficDensity, policeMaxCrews, wantedSeconds });
+    }
+    reply(200, gameSettings);
+  });
+}
 
 console.log('[BOOT] Загрузка локальных модулей...');
 const RaceRooms = require('./races.cjs');
@@ -314,6 +364,7 @@ const server = http.createServer((request, response) => {
   }
   
   const pathname = request.url.split('?')[0];
+  if (pathname === '/game-admin') return manageGame(request, response);
   
   // МГНОВЕННЫЙ ОТВЕТ ДЛЯ LAYERO
   if (pathname === '/' && !isReady) {
@@ -519,7 +570,7 @@ function initGame() {
   closing = false;
   overworld = () => new Map([...players].filter(([id, player]) => !player.exploring && !survival.membership.has(id)));
   exploration = new Exploration();
-  races = new RaceRooms();
+  races = new RaceRooms((start, finish) => npc.routes.path(start, finish, { type: 'car', goalOnRoad: true, maxDistance: 9000 }));
   
   console.log('[BOOT] Инициализация Fleet...');
   fleet = new Fleet({ exitClear: (point) => !isWater(point.x, point.y) && shotBlocked(point.x, point.y, 0, 0) === null });

@@ -16,6 +16,7 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   env.GAME_TRAFFIC_DENSITY = '45';
   env.GAME_POLICE_MAX_CREWS = '2';
   env.GAME_WANTED_SECONDS = 'invalid';
+  env.GAME_ADMIN_PASSWORD = 'server-test-admin-password';
   delete env.SURVIVAL_SAVE_FILE;
   const root = path.resolve(__dirname, '..');
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });
@@ -367,4 +368,27 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     exploreSpawn: { id: helicopter.exploreAck.id, type: 'helicopter' } });
   assert.equal(reused.exploreAck.vehicleId, air.id);
 
+  const manage = (password, settings) => request('/game-admin', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password, settings }) });
+  assert.equal((await manage('incorrect', { trafficDensity: 0, policeMaxCrews: 12, wantedSeconds: 300 })).status, 403);
+  assert.equal((await request('/multiplayer').then((r) => r.json())).gameSettings.trafficDensity, 45);
+  const admin = await manage(env.GAME_ADMIN_PASSWORD);
+  assert.deepEqual(await admin.json(), { trafficDensity: 45, policeMaxCrews: 2, wantedSeconds: 180 });
+  const applied = await manage(env.GAME_ADMIN_PASSWORD, { trafficDensity: 0, policeMaxCrews: 12, wantedSeconds: 300 });
+  assert.equal(applied.status, 200);
+  const after = await request('/multiplayer').then((r) => r.json());
+  assert.equal(after.gameSettings.trafficDensity, 0);
+  assert(after.vehicles.every(({ traffic, npcDriver }) => !traffic || !npcDriver));
+
+});
+
+test('automatic race checkpoints follow connected road segments between editable endpoints', () => {
+  const RaceRooms = require('../races.cjs');
+  const start = { x: 300, y: 300 }, finish = { x: 900, y: 900 };
+  const races = new RaceRooms(() => [start, { x: 900, y: 300 }, finish]);
+  const points = races.suggest([start, finish]);
+  assert.deepEqual(points[0], start);
+  assert.deepEqual(points.at(-1), finish);
+  assert(points.slice(1, -1).every(({ x, y }) => x === 900 || y === 300));
+  assert.equal(new RaceRooms().suggest([start, finish]), null);
 });

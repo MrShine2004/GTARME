@@ -118,9 +118,9 @@
     }
 
     function update(dt, player, weather, playerModel = null, viewers = [player], actors = [player]) {
-      if (!density) return;
+      if (!density && !vehicles.length) return;
       if (!nodes) connectRoads();
-      const maximum = Math.max(1, Math.round(density * 0.22));
+      const maximum = density ? Math.max(1, Math.round(density * 0.22)) : 0;
       const grip = weather ? Math.max(0.38, 1 - weather.wet * 0.18 - weather.snow * 0.26 - weather.ice * 0.42) : 1;
       const obstacles = [...vehicles, ...actors];
       for (let index = vehicles.length - 1; index >= 0; index--) {
@@ -182,7 +182,7 @@
 
     function setDensity(nextDensity) {
       density = Math.min(100, Math.max(0, Number(nextDensity) || 0));
-      if (!density) vehicles.length = 0;
+      if (!density) for (const vehicle of [...vehicles]) if (!preserve(vehicle)) remove(vehicle);
       spawnDelay = 0;
     }
 

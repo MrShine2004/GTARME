@@ -380,6 +380,20 @@
       </details>
       <button id="survivalLeave" type="button" hidden>Выйти из сессии</button>
     </aside>
+    <dialog id="gameAdmin" class="race-dialog panel" aria-labelledby="gameAdminTitle">
+      <form id="gameAdminForm">
+        <h2 id="gameAdminTitle">Настройки сервера</h2>
+        <label class="race-field">Пароль <input id="gameAdminPassword" type="password" autocomplete="current-password" required></label>
+        <fieldset id="gameAdminSettings" hidden disabled>
+          <label class="race-field">Трафик, % <input id="gameAdminTraffic" type="number" min="0" max="100" required></label>
+          <label class="race-field">Максимум экипажей <input id="gameAdminCrews" type="number" min="1" max="12" required></label>
+          <label class="race-field">Розыск, секунды <input id="gameAdminWanted" type="number" min="30" max="900" required></label>
+        </fieldset>
+        <p id="gameAdminStatus" role="status"></p>
+        <button id="gameAdminApply" type="submit">Открыть настройки</button>
+        <button id="gameAdminClose" type="button">Закрыть</button>
+      </form>
+    </dialog>
     <aside id="battlePanel" class="world-actors-panel world-actors-dialogue seat-menu battle-panel" aria-label="Королевская битва" hidden>
       <div class="battle-panel-heading">
         <h2>Королевская битва</h2>

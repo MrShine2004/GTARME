@@ -4842,6 +4842,53 @@
     configureTraffic();
     storePreference('hm-drive-traffic', densityInput.value);
   });
+
+  const adminDialog = byId('gameAdmin');
+  const adminForm = byId('gameAdminForm');
+  const adminPassword = byId('gameAdminPassword');
+  const adminFields = byId('gameAdminSettings');
+  const adminApply = byId('gameAdminApply');
+  const adminStatus = byId('gameAdminStatus');
+  const adminInputs = { trafficDensity: byId('gameAdminTraffic'), policeMaxCrews: byId('gameAdminCrews'),
+    wantedSeconds: byId('gameAdminWanted') };
+  let adminRequest = null;
+  document.addEventListener('keydown', (event) => {
+    if (event.ctrlKey && event.altKey && event.code === 'KeyG' && !adminDialog.open) {
+      event.preventDefault();
+      adminDialog.showModal();
+    }
+  });
+  byId('gameAdminClose').addEventListener('click', () => adminDialog.close());
+  adminDialog.addEventListener('close', () => {
+    adminRequest?.abort();
+    adminPassword.value = '';
+    adminFields.hidden = adminFields.disabled = true;
+    adminApply.textContent = 'Открыть настройки';
+    adminStatus.textContent = '';
+  });
+  adminForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (adminRequest) return;
+    const updating = !adminFields.disabled;
+    const settings = updating ? Object.fromEntries(Object.entries(adminInputs).map(([key, input]) => [key, input.valueAsNumber])) : undefined;
+    adminApply.disabled = true;
+    adminRequest = new AbortController();
+    try {
+      const response = await fetch('/game-admin', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: adminPassword.value, settings }), signal: adminRequest.signal });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      for (const [key, input] of Object.entries(adminInputs)) input.value = data[key];
+      adminFields.hidden = adminFields.disabled = false;
+      adminApply.textContent = 'Применить';
+      adminStatus.textContent = updating ? 'Настройки применены.' : '';
+    } catch (error) {
+      if (adminDialog.open && !adminRequest.signal.aborted) adminStatus.textContent = error.message;
+    } finally {
+      adminRequest = null;
+      adminApply.disabled = false;
+    }
+  });
   imageryModeInput.addEventListener('change', () => {
     imageryMode = imageryModeInput.value;
     storePreference(googleOnly ? 'hm-drive-google-imagery' : 'hm-drive-imagery', imageryMode);

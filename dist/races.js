@@ -12,6 +12,8 @@
   let mapNotice;
   let mapControls;
   let mapMessage;
+  let movePoint;
+  let movePointCount = -1;
   let picking = false;
   let feedback = '';
   let sequence = 0;
@@ -75,7 +77,18 @@
     const maximum = draft.mode === 'free' ? 2 : 8;
     const last = draft.points.at(-1);
     if (!point) mapMessage = 'Выберите место рядом с дорогой.';
-    else if (draft.points.length >= maximum) mapMessage = 'Все точки отмечены. Можно убрать последнюю и выбрать другую.';
+    else if (movePoint.value !== '') {
+      const index = Number(movePoint.value);
+      const neighbors = [draft.points[index - 1], draft.points[index + 1]].filter(Boolean);
+      if (neighbors.some((other) => Math.hypot(other.x - point.x, other.y - point.y) < 55)) {
+        mapMessage = 'Оставьте не меньше 55 м до соседних точек.';
+      } else {
+        draft.points[index] = { x: point.x, y: point.y };
+        movePoint.value = '';
+        mapMessage = '';
+      }
+    }
+    else if (draft.points.length >= maximum) mapMessage = 'Все точки отмечены. Выберите точку для переноса.';
     else if (last && Math.hypot(last.x - point.x, last.y - point.y) < 55) mapMessage = 'Между соседними точками должно быть не меньше 55 м.';
     else {
       draft.points.push({ x: point.x, y: point.y });
@@ -92,6 +105,19 @@
     mapNotice.hidden = !picking && !locked;
     mapControls.hidden = !picking;
     if (picking) {
+      if (movePointCount !== draft.points.length) {
+        const selected = movePoint.value;
+        const options = [element('option', 'Добавить точку')];
+        options[0].value = '';
+        for (let index = 0; index < draft.points.length; index++) {
+          const option = element('option', `Перенести точку ${index + 1}`);
+          option.value = String(index);
+          options.push(option);
+        }
+        movePoint.replaceChildren(...options);
+        movePoint.value = Number(selected) < draft.points.length ? selected : '';
+        movePointCount = draft.points.length;
+      }
       const description = draft.mode === 'free'
         ? 'Отметьте на дороге старт и финиш.'
         : 'Первая точка — старт, последняя — финиш. Между ними может быть до шести контрольных точек.';
@@ -133,6 +159,9 @@
     const routeReady = draft.points.length >= minimum;
     const routeButton = button(draft.points.length ? 'Изменить точки' : 'Выбрать точки на карте', editRoute);
     section.append(actionRow(routeButton));
+    if (draft.mode === 'checkpoints' && draft.points.length >= 2) {
+      section.append(actionRow(button('Расставить контрольные точки', () => queue('suggest', { points: [draft.points[0], draft.points.at(-1)] }))));
+    }
     if (draft.points.length) section.append(element('p', `Точек на карте: ${draft.points.length}`, 'race-muted'));
     const players = state.players.filter((player) => player.id !== state.clientId);
     if (!players.length) {
@@ -290,6 +319,7 @@
     state.invites = payload?.invites || [];
     if (state.command && payload?.ack?.id === state.command.id) {
       feedback = payload.ack.error || '';
+      if (!feedback && state.command.action === 'suggest' && Array.isArray(payload.ack.points)) draft.points = payload.ack.points;
       if (!feedback && state.command.action === 'create') {
         draft.points = [];
         draft.invited.clear();
@@ -425,7 +455,10 @@
     if (mapActions) {
       mapNotice = element('p', '', 'race-map-notice');
       mapNotice.hidden = true;
+      movePoint = element('select');
+      movePoint.setAttribute('aria-label', 'Редактирование контрольной точки');
       mapControls = actionRow(
+        movePoint,
         button('Убрать последнюю точку', () => { draft.points.pop(); mapMessage = ''; updateMap(); hooks.redraw?.(); }),
         button('Готово', endPicking, true),
       );
