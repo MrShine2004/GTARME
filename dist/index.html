@@ -402,7 +402,6 @@
       <p id="battleStatus" aria-live="polite"></p>
       <div id="battleEntry">
         <label>Формат <select id="battleFormat"><option value="solo">Каждый сам за себя</option><option value="duo">Пары</option><option value="squad">Отряды</option></select></label>
-        <label>Район <select id="battleRegion"><option value="">Случайный</option><option value="kozmo">Козьмодемьянск</option><option value="yoshkar">Йошкар-Ола</option><option value="yelasy">Еласы</option></select></label>
         <div class="battle-panel-actions">
           <button id="battleQuick" type="button">Быстрая игра</button>
           <button id="battleCreate" type="button">Закрытый матч</button>
@@ -410,7 +409,12 @@
         <label>Код матча <input id="battleCode" autocomplete="off" maxlength="8" spellcheck="false"></label>
         <button id="battleJoin" type="button">Войти по коду</button>
       </div>
-      <div id="battleMembers" hidden><p id="battleInstructions"></p><button id="battleSpawnPick" type="button">Выбрать старт на карте</button><ul id="battleRoster" aria-label="Участники"></ul></div>
+      <div id="battleMembers" hidden><p id="battleInstructions"></p>
+        <button id="battleZonePick" type="button" hidden>Добавить точку зоны</button>
+        <button id="battleZoneClear" type="button" hidden>Сбросить зону</button>
+        <button id="battleSpawnPick" type="button">Выбрать личный старт</button>
+        <ul id="battleRoster" aria-label="Участники"></ul>
+      </div>
       <div class="battle-panel-actions">
         <button id="battleReady" type="button" hidden>Готов</button>
         <button id="battleStart" type="button" hidden>Начать матч</button>

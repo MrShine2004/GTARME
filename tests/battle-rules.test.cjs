@@ -50,6 +50,25 @@ function setup(format = 'solo') {
   return { players, state, arena };
 }
 
+test('a custom first circle contains every precise map mark or refuses to start', () => {
+  const { players, state } = setup();
+  const preset = arenaFor(3, () => 0, 'kozmo');
+  const { x, y } = preset.initial;
+  state.marks = [{ x: x - 120, y: y - 20 }, { x: x + 115, y: y + 20 }];
+  for (const id of players.keys()) state.ready.add(id);
+  const arena = startMatch(state, players, 100, () => 0.35);
+  assert(arena);
+  for (const point of state.marks) assert(gap(point, arena.initial) < arena.initial.radius);
+  assert.deepEqual(state.current, arena.initial);
+  assert(arena.spawns.every((point) => arena.area.dry(point.x, point.y)));
+
+  const impossible = setup();
+  impossible.state.marks = [{ x, y }, { x: x + 1000, y }];
+  for (const id of impossible.players.keys()) impossible.state.ready.add(id);
+  assert.equal(startMatch(impossible.state, impossible.players, 100), null);
+  assert.equal(impossible.state.phase, 'lobby');
+});
+
 test('ready check, team assignment and lobby DTO do not disclose player coordinates', () => {
   const { players, state, arena } = setup('duo');
   state.ready.add('a');

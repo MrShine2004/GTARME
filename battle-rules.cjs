@@ -178,6 +178,36 @@ function arenaFor(count, random = Math.random, region = null, preferred = []) {
   return null;
 }
 
+function markedArena(count, random, marks, preferred) {
+  const center = {
+    x: (Math.min(...marks.map(({ x }) => x)) + Math.max(...marks.map(({ x }) => x))) / 2,
+    y: (Math.min(...marks.map(({ y }) => y)) + Math.max(...marks.map(({ y }) => y))) / 2,
+  };
+  const region = locations.map(({ id }) => ({ id, gap: distance(areaFor(id).origin, center) }))
+    .sort((a, b) => a.gap - b.gap)[0].id;
+  const area = onWorld(areaFor(region));
+  for (const [dx, dy] of [[0, 0], [36, 0], [0, 36], [-36, 0], [0, -36], [72, 0], [0, 72], [-72, 0], [0, -72]]) {
+    const point = { x: center.x + dx, y: center.y + dy };
+    const radius = Math.max(194 + (count - 2) * 23, ...marks.map((mark) => distance(mark, point) + 8));
+    if (radius > 480 || !walkable(area, point)) continue;
+    const initial = { ...point, radius };
+    const box = bounding(initial);
+    if (box.left < area.box.left || box.top < area.box.top || box.right > area.box.right || box.bottom > area.box.bottom) continue;
+    const land = connectedLand(area, initial);
+    if (land.length < 45 + count * 6) continue;
+    const candidates = land.filter((cell) => {
+      const gap = distance(cell, initial);
+      return gap >= radius * 0.22 && gap <= radius * 0.86;
+    }).map((cell) => ({ ...cell, angle: Math.atan2(initial.y - cell.y, initial.x - cell.x) }));
+    const spawns = spreadSpawns(initial, candidates, count, random, preferred) ||
+      spreadSpawns(initial, candidates, count, random, []);
+    if (!spawns) continue;
+    const phases = zonePhases(area, initial, land, random);
+    if (phases) return { region, label: 'Зона на карте', area, spawns, initial, phases, land };
+  }
+  return null;
+}
+
 function createState(format, host, now, publicRoom) {
   const name = Object.hasOwn(formats, format) ? format : 'solo';
   return { phase: 'lobby', format: name, ...formats[name], host, createdAt: now, publicRoom: Boolean(publicRoom),
@@ -191,8 +221,10 @@ function startMatch(state, members, now, random = Math.random, chooseArena = are
   const nearestRegion = !state.region && hostSpawn && locations
     .map(({ id }) => ({ id, gap: distance(areaFor(id).origin, hostSpawn) }))
     .sort((a, b) => a.gap - b.gap)[0]?.id;
-  const arena = chooseArena(Math.max(2, members.size), random, state.region || nearestRegion,
-    [...members.values()].map((member) => member.preferredSpawn));
+  const count = Math.max(2, members.size);
+  const preferred = [...members.values()].map((member) => member.preferredSpawn);
+  const arena = state.marks?.length ? markedArena(count, random, state.marks, preferred) :
+    chooseArena(count, random, state.region || nearestRegion, preferred);
   if (!arena) return null;
   const seats = Math.min(state.teamSize, Math.ceil(members.size / 2));
   state.teams = new Map([...members.keys()].map((id, index) => [id, Math.floor(index / seats) + 1]));
@@ -270,6 +302,8 @@ function view(state, members, selfId, now) {
     phase: state.phase, format: state.format, teamSize: state.teamSize, limit: state.limit, host: state.host,
     publicRoom: state.publicRoom,
     region: state.region || null,
+    marks: state.marks || [],
+    zoneError: Boolean(state.zoneError),
     spawnSelected: Boolean(members.get(selfId)?.preferredSpawn),
     participants: [...members].map(([id, member]) => ({
       id, ready: state.ready.has(id), team: state.teams.get(id) || null, alive: member.health > 0,

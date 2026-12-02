@@ -9,7 +9,8 @@ const { district } = require('./world-geography.cjs');
 
 const reconnectMs = 25_000;
 const maxLobbies = 12;
-const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice', 'battle-spawn'].includes(command?.action);
+const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice',
+  'battle-spawn', 'battle-zone'].includes(command?.action);
 const practiceWaves = [0, 34_000, 74_000];
 
 class BattleSessions {
@@ -80,9 +81,23 @@ class BattleSessions {
     const { battle } = room;
     if (battle.phase !== 'lobby' || member.battleCommand === command.id) return;
     member.battleCommand = command.id;
-    if (command.action === 'battle-spawn') {
+    if (command.action === 'battle-spawn' || command.action === 'battle-zone') {
+      if (command.action === 'battle-zone' && battle.host !== id) return deny('invalid');
+      if (command.action === 'battle-zone' && command.spawn === null) {
+        battle.marks = [];
+        battle.zoneError = false;
+        battle.ready.clear();
+        return;
+      }
       const { x, y } = command.spawn || {};
       if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > district.width || y > district.height) return deny('invalid');
+      if (command.action === 'battle-zone') {
+        if ((battle.marks?.length || 0) >= 3) return deny('invalid');
+        battle.marks = [...(battle.marks || []), { x, y }];
+        battle.zoneError = false;
+        battle.ready.clear();
+        return;
+      }
       member.preferredSpawn = { x, y };
       battle.ready.delete(id);
     }
@@ -98,7 +113,13 @@ class BattleSessions {
     const { members, battle, code } = room;
     const seed = randomBytes(2).readUInt16LE();
     const arena = startMatch(battle, members, now, Math.random, undefined, practice);
-    if (!arena) return false;
+    if (!arena) {
+      if (battle.marks?.length) {
+        battle.zoneError = true;
+        battle.ready.clear();
+      }
+      return false;
+    }
     const domain = this.createRoom({ code, publicRoom: false, region: arena.region, level: 'normal', seed,
       started: now, battle }, now);
     Object.assign(room, domain, { members, battle });

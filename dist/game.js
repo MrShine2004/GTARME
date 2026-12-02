@@ -1116,11 +1116,12 @@
   let previousBattleMapHint = '';
   const battleUI = window.BattleUI.create({ get: byId, playerId: () => multiplayerId,
     playerName: (id) => races.playerName(id),
-    pickSpawn: () => {
+    pickSpawn: (kind) => {
       if (survivalCommand || battleUI.state?.phase !== 'lobby') return;
-      choosingBattleSpawn = true;
+      choosingBattleSpawn = kind;
       previousBattleMapHint = spawnStatus.textContent;
-      spawnStatus.textContent = 'Щёлкните по карте. Сервер выберет ближайший свободный старт в районе матча.';
+      spawnStatus.textContent = kind === 'zone' ? 'Отметьте точку, которая должна войти в первую зону.' :
+        'Щёлкните по карте. Сервер выберет ближайший свободный старт в зоне матча.';
       battleUI.setOpen(false);
       setMap(true);
     },
@@ -3106,6 +3107,14 @@
       if (full) paintBoundary(ctx, scale);
     }
     window.BattleUI.paintZones(ctx, survivalWorld?.battle, box, scale);
+    if (full && battleUI.state?.phase === 'lobby') {
+      for (const point of battleUI.state.marks || []) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 6 / scale, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffb286';
+        ctx.fill();
+      }
+    }
     if (survivalWorld && !survivalWorld.openWorld && !survivalWorld.battle) {
       const zone = survivalWorld.bounds;
       ctx.fillStyle = '#d69c4420';
@@ -3463,11 +3472,12 @@
     const place = drawnPlaces.find((mark) => distance(mark.x, mark.y, point.x, point.y) < 7 ||
       (Math.abs(mark.labelY - point.y) < 7 && point.x > mark.labelX && point.x < mark.labelX + mark.labelWidth));
     const radius = clamp(15 / scale, 27, 1250);
-    const clicked = place && scale < 0.022 ? place.place : { x, y };
+    const clicked = choosingBattleSpawn !== 'zone' && place && scale < 0.022 ? place.place : { x, y };
     const valid = clicked.x >= 0 && clicked.y >= 0 && clicked.x <= width && clicked.y <= height;
     if (choosingBattleSpawn) {
       if (valid) {
-        battleUI.chooseSpawn({ x: clicked.x, y: clicked.y });
+        if (choosingBattleSpawn === 'zone') battleUI.chooseZone({ x: clicked.x, y: clicked.y });
+        else battleUI.chooseSpawn({ x: clicked.x, y: clicked.y });
         setMap(false);
       }
       return;
