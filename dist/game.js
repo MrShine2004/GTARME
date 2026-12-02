@@ -1112,8 +1112,18 @@
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
+  let choosingBattleSpawn = false;
+  let previousBattleMapHint = '';
   const battleUI = window.BattleUI.create({ get: byId, playerId: () => multiplayerId,
     playerName: (id) => races.playerName(id),
+    pickSpawn: () => {
+      if (survivalCommand || battleUI.state?.phase !== 'lobby') return;
+      choosingBattleSpawn = true;
+      previousBattleMapHint = spawnStatus.textContent;
+      spawnStatus.textContent = 'Щёлкните по карте. Сервер выберет ближайший свободный старт в районе матча.';
+      battleUI.setOpen(false);
+      setMap(true);
+    },
     request: (action, code, options) => requestSurvival(action, code, null, options),
     admit: (action) => {
       if (!multiplayerId) return 'Подключитесь к игровому серверу.';
@@ -2633,6 +2643,8 @@
       ['#76875a', 0.88, -0.14, 0.32, 0.24], ['#444d46', 1.00, -0.14, 0.05, 0.24]],
     carbine: [['#5f6d5e', 0.30, -0.11, 0.26, 0.19], ['#445557', 0.54, -0.12, 0.49, 0.21],
       ['#859397', 1.00, -0.055, 0.38, 0.085], ['#90995f', 0.69, -0.08, 0.23, 0.07]],
+    sniper: [['#565b4e', 0.26, -0.13, 0.78, 0.22], ['#7e8a91', 1.01, -0.06, 0.59, 0.11],
+      ['#25363b', 0.66, -0.16, 0.38, 0.29]],
     crossbow: [['#6f523e', 0.37, -0.10, 0.61, 0.19], ['#789593', 0.72, -0.44, 0.12, 0.88],
       ['#c4dfbd', 0.83, -0.035, 0.29, 0.065]],
     hammer: [['#272b2a', 0.42, -0.095, 0.44, 0.13], ['#272b2a', 0.76, -0.23, 0.13, 0.37]],
@@ -3453,6 +3465,13 @@
     const radius = clamp(15 / scale, 27, 1250);
     const clicked = place && scale < 0.022 ? place.place : { x, y };
     const valid = clicked.x >= 0 && clicked.y >= 0 && clicked.x <= width && clicked.y <= height;
+    if (choosingBattleSpawn) {
+      if (valid) {
+        battleUI.chooseSpawn({ x: clicked.x, y: clicked.y });
+        setMap(false);
+      }
+      return;
+    }
     if (choosingSurvivalSpawn) {
       survivalSpawnCandidate = valid ? { x: clicked.x, y: clicked.y } : null;
       survivalMapConfirm.disabled = !survivalSpawnCandidate;
@@ -3643,6 +3662,11 @@
       panMap(focus.x, focus.y);
     } else if (nextOpen) redrawOverview();
     else {
+      if (choosingBattleSpawn) {
+        choosingBattleSpawn = false;
+        spawnStatus.textContent = previousBattleMapHint;
+        if (battleUI.state?.phase === 'lobby') battleUI.setOpen(true);
+      }
       if (choosingSurvivalSpawn) {
         choosingSurvivalSpawn = false;
         survivalSpawnCandidate = null;

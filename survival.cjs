@@ -222,7 +222,8 @@ function sees(room, a, b) {
 }
 
 function viewOptics(actor) {
-  return actor.optics && actor.health > 0 && !actor.vehicle ? items[actor.optics]?.optics || 1 : 1;
+  if (actor.health <= 0 || actor.vehicle) return 1;
+  return items[actor.optics]?.optics || (actor.weapon === 'sniper' ? 1.65 : 1);
 }
 
 function viewBeam(actor) {

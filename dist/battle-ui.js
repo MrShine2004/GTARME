@@ -40,10 +40,12 @@
     ctx.restore();
   }
 
-  function create({ get, request, playerId, playerName, admit, show, play }) {
+  function create({ get, request, playerId, playerName, admit, show, play, pickSpawn }) {
     const panel = get('battlePanel');
     const button = get('battleButton');
     const format = get('battleFormat');
+    const region = get('battleRegion');
+    const spawnButton = get('battleSpawnPick');
     const code = get('battleCode');
     const roster = get('battleRoster');
     const ready = get('battleReady');
@@ -82,7 +84,8 @@
       const inLobby = view?.phase === 'lobby';
       const players = inLobby && view.participants || [];
       const self = players.find(({ id }) => id === playerId());
-      const line = error || (inLobby ? `Код ${view.code} · ${labels[view.format]} · ${summary()}` : summary()) ||
+      const areaName = window.SurvivalScenarios.locations.find(({ id }) => id === view?.region)?.label || 'случайный район';
+      const line = error || (inLobby ? `Код ${view.code} · ${labels[view.format]} · ${areaName} · ${summary()}` : summary()) ||
         'Матч с друзьями от 2 игроков или двухминутная тренировка против заражённых с пистолетом и аптечкой.';
       if (status.textContent !== line) status.textContent = line;
       get('battleEntry').hidden = Boolean(view);
@@ -97,6 +100,7 @@
       practice.hidden = Boolean(view && (!inLobby || !leader || players.length !== 1));
       const instructions = get('battleInstructions');
       if (inLobby) {
+        spawnButton.textContent = view.spawnSelected ? 'Изменить старт на карте' : 'Выбрать старт на карте';
         const text = players.length < 2 ? 'Пригласите друга по коду. Вдвоём можно начать матч.' : view.publicRoom ?
           'Матч начнётся автоматически, когда все нажмут «Готов».' : 'Все нажимают «Готов», затем ведущий нажимает «Начать матч».';
         if (instructions.textContent !== text) instructions.textContent = text;
@@ -132,11 +136,11 @@
       refresh();
     }
 
-    function send(action, entryCode = null) {
+    function send(action, entryCode = null, spawn = undefined) {
       const blocked = admit(action);
       if (blocked) { error = blocked; refresh(); return; }
       error = '';
-      request(action, entryCode, { format: format.value || 'solo' });
+      request(action, entryCode, { format: format.value || 'solo', region: region.value || undefined, spawn });
       refresh();
     }
 
@@ -150,11 +154,13 @@
       send('battle-join', entered);
     });
     ready.addEventListener('click', () => send('battle-ready'));
+    spawnButton.addEventListener('click', () => pickSpawn?.());
     start.addEventListener('click', () => send('battle-start'));
     practice.addEventListener('click', () => send('battle-practice'));
     leave.addEventListener('click', () => send('leave'));
     setOpen(false);
-    return { receive, refresh, setOpen, summary, get open() { return !panel.hidden; }, get state() { return view; } };
+    return { receive, refresh, setOpen, summary, chooseSpawn: (point) => send('battle-spawn', null, point),
+      get open() { return !panel.hidden; }, get state() { return view; } };
   }
 
   window.BattleUI = { create, paintZones };

@@ -103,13 +103,16 @@ function buildTerrain(location, count) {
   return { area, initial, candidates, land };
 }
 
-function spreadSpawns(initial, candidates, count, random) {
+function spreadSpawns(initial, candidates, count, random, preferred) {
   const offset = random() * twoPi;
   const targetRadius = initial.radius * 0.65;
   const chosen = [];
-  for (let i = 0; i < count; i++) {
+  const assigned = new Array(count);
+  const order = Array.from({ length: count }, (_, index) => index)
+    .sort((a, b) => Number(Boolean(preferred[b])) - Number(Boolean(preferred[a])));
+  for (const i of order) {
     const angle = offset + i * twoPi / count;
-    const target = { x: initial.x + Math.cos(angle) * targetRadius, y: initial.y + Math.sin(angle) * targetRadius };
+    const target = preferred[i] || { x: initial.x + Math.cos(angle) * targetRadius, y: initial.y + Math.sin(angle) * targetRadius };
     let best = null, nearest = Infinity;
     for (const point of candidates) {
       const gap = distance(point, target);
@@ -118,9 +121,10 @@ function spreadSpawns(initial, candidates, count, random) {
       nearest = gap;
     }
     if (!best) return null;
-    chosen.push({ ...best });
+    assigned[i] = { ...best };
+    chosen.push(best);
   }
-  return chosen;
+  return assigned;
 }
 
 function enoughLand(area, { x, y, radius }) {
@@ -154,15 +158,17 @@ function zonePhases(area, initial, land, random) {
   return selected;
 }
 
-function arenaFor(count, random = Math.random) {
+function arenaFor(count, random = Math.random, region = null, preferred = []) {
   if (!Number.isInteger(count) || count < 2 || count > maxPlayers) return null;
   const offset = Math.floor(random() * locations.length) % locations.length;
   for (let i = 0; i < locations.length; i++) {
     const location = locations[(i + offset) % locations.length];
+    if (region && location.id !== region) continue;
     const preset = terrain(location, count);
     if (!preset) continue;
     const { area, initial, candidates, land } = preset;
-    const spawns = spreadSpawns(initial, candidates, count, random);
+    const spawns = spreadSpawns(initial, candidates, count, random, preferred) ||
+      spreadSpawns(initial, candidates, count, random, []);
     if (!spawns) continue;
     for (let attempt = 0; attempt < 5; attempt++) {
       const phases = zonePhases(area, initial, land, random);
@@ -181,7 +187,12 @@ function createState(format, host, now, publicRoom) {
 function startMatch(state, members, now, random = Math.random, chooseArena = arenaFor, practice = false) {
   if (state.phase !== 'lobby' || members.size > state.limit || (practice ? members.size !== 1 :
     members.size < 2 || [...members.keys()].some((id) => !state.ready.has(id)))) return null;
-  const arena = chooseArena(Math.max(2, members.size), random);
+  const hostSpawn = members.get(state.host)?.preferredSpawn;
+  const nearestRegion = !state.region && hostSpawn && locations
+    .map(({ id }) => ({ id, gap: distance(areaFor(id).origin, hostSpawn) }))
+    .sort((a, b) => a.gap - b.gap)[0]?.id;
+  const arena = chooseArena(Math.max(2, members.size), random, state.region || nearestRegion,
+    [...members.values()].map((member) => member.preferredSpawn));
   if (!arena) return null;
   const seats = Math.min(state.teamSize, Math.ceil(members.size / 2));
   state.teams = new Map([...members.keys()].map((id, index) => [id, Math.floor(index / seats) + 1]));
@@ -258,6 +269,8 @@ function view(state, members, selfId, now) {
   return {
     phase: state.phase, format: state.format, teamSize: state.teamSize, limit: state.limit, host: state.host,
     publicRoom: state.publicRoom,
+    region: state.region || null,
+    spawnSelected: Boolean(members.get(selfId)?.preferredSpawn),
     participants: [...members].map(([id, member]) => ({
       id, ready: state.ready.has(id), team: state.teams.get(id) || null, alive: member.health > 0,
     })),

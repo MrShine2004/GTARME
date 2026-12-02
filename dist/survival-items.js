@@ -44,6 +44,8 @@
       spread: 0.018, damage: 1.32, noise: 8, audible: 14, projectile: 'bolt' } },
   carbine: { label: 'Карабин', kg: 3.12, use: 'Экипировать', purpose: 'Точный выстрел на дальней дистанции. Магазин на десять винтовочных патронов.',
     weapon: { ammo: 'rifleRounds', magazine: 10, reload: 1840, delay: 470, range: 51, spread: 0.014, damage: 1.45, noise: 64 } },
+  sniper: { label: 'Снайперская винтовка', kg: 4.2, use: 'Экипировать', purpose: 'Дальний точный выстрел. Использует винтовочные патроны.',
+    weapon: { ammo: 'rifleRounds', magazine: 5, reload: 2300, delay: 920, range: 78, spread: 0.006, damage: 2.2, noise: 72 } },
   pumpShotgun: { label: 'Помповое ружьё', kg: 3.35, use: 'Экипировать', purpose: 'Пять громких выстрелов дробью вблизи. Заполнение дольше, чем у охотничьего ружья.',
     weapon: { ammo: 'shells', magazine: 5, reload: 2400, reloadSound: 'reload-shell', delay: 940, range: 17,
       spread: 0.19, pellets: 5, damage: 0.42, noise: 64 } },

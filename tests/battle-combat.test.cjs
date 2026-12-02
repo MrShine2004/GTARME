@@ -45,15 +45,22 @@ test('battle uses existing weapons, respects walls and removes eliminated player
     sessionToken: id, survivalMove: { angle: 0 },
     ...(action ? { survivalCommand: { id: String(++serial), action, ...options } } : {}),
   }, now, true);
-  send('red', 'battle-create', { format: 'duo' });
+  send('red', 'battle-create', { format: 'duo', region: 'yoshkar' });
   const room = simulation.membership.get('red');
   for (const id of ['partner', 'blue']) send(id, 'battle-join', { code: room.code });
+  const { initial } = require('../battle-rules.cjs').arenaFor(3, () => 0.5, 'yoshkar');
+  send('red', 'battle-spawn', { spawn: initial });
+  assert.equal(simulation.battleSessions.snapshot(room, 'red', now).spawnSelected, true);
   for (const id of room.members.keys()) send(id, 'battle-ready');
   const match = send('red', 'battle-start');
   assert.equal(match.battle.phase, 'active');
+  assert.equal(match.battle.region, 'yoshkar');
+  assert.equal(match.battle.arena, 'Йошкар-Ола');
   assert.equal(match.zombies.length, 0);
   assert.deepEqual(match.self.inventory, {});
   const [red, partner, blue] = room.members.values();
+  assert(room.ground.filter(({ item }) => item === 'sniper').length === 3);
+  assert(room.ground.some(({ item, gear, x, y }) => item === 'sniper' && gear.rounds === 5 && Math.hypot(x - red.x, y - red.y) <= 7.01));
   let wall = 2;
   room.area = { ...room.area, wall: () => wall };
   Object.assign(red, { pistol: 1, weapon: 'pistol' });

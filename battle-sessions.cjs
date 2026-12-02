@@ -4,10 +4,12 @@ const { randomBytes } = require('node:crypto');
 const { formats, createState, startMatch, view } = require('./battle-rules.cjs');
 const { coordinates, drySegment } = require('./survival-population.cjs');
 const { items } = require('./survival-inventory.cjs');
+const { locations } = require('./dist/survival-scenarios.js');
+const { district } = require('./world-geography.cjs');
 
 const reconnectMs = 25_000;
 const maxLobbies = 12;
-const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice'].includes(command?.action);
+const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice', 'battle-spawn'].includes(command?.action);
 const practiceWaves = [0, 34_000, 74_000];
 
 class BattleSessions {
@@ -25,10 +27,11 @@ class BattleSessions {
     }
     const format = Object.hasOwn(formats, command.format) ? command.format : 'solo';
     const publicRoom = command.action === 'battle-quick';
+    const region = locations.find(({ id }) => id === command.region)?.id || null;
     const matches = [...rooms.values()].filter((room) => room.battle);
     if (publicRoom) {
       const available = matches.find(({ battle, members }) =>
-        battle.publicRoom && battle.phase === 'lobby' && battle.format === format && members.size < battle.limit);
+        battle.publicRoom && battle.phase === 'lobby' && battle.format === format && battle.region === region && members.size < battle.limit);
       if (available) return available;
     }
     if (matches.length >= maxLobbies) {
@@ -39,6 +42,7 @@ class BattleSessions {
     let code;
     do { code = randomBytes(4).toString('hex'); } while (rooms.has(code));
     const battle = createState(format, id, now, publicRoom);
+    battle.region = region;
     const room = { code, battle, phase: 'lobby', members: new Map(), lastActive: now, last: now };
     rooms.set(code, room);
     return room;
@@ -76,6 +80,12 @@ class BattleSessions {
     const { battle } = room;
     if (battle.phase !== 'lobby' || member.battleCommand === command.id) return;
     member.battleCommand = command.id;
+    if (command.action === 'battle-spawn') {
+      const { x, y } = command.spawn || {};
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > district.width || y > district.height) return deny('invalid');
+      member.preferredSpawn = { x, y };
+      battle.ready.delete(id);
+    }
     if (command.action === 'battle-ready') {
       if (battle.ready.has(id)) battle.ready.delete(id);
       else battle.ready.add(id);
@@ -109,6 +119,26 @@ class BattleSessions {
       members.set(id, { ...player, battleToken: member.battleToken });
     }
     if (practice) this.practiceWave(room, now);
+    else {
+      const sidearms = [['pumpShotgun', 'shells'], ['revolver', 'ammo'], ['crossbow', 'bolts'], ['carbine', 'rifleRounds']];
+      let index = 0;
+      for (const member of members.values()) {
+        const [weapon, ammo] = sidearms[index++ % sidearms.length];
+        const stock = [['sniper', 1], ['rifleRounds', 12], [weapon, 1], [ammo, 12], ['kits', 1]];
+        let bearing = index;
+        for (const [item, count] of stock) {
+          let point = member;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const angle = bearing + attempt * Math.PI / 4;
+            const candidate = { x: member.x + Math.cos(angle) * 7, y: member.y + Math.sin(angle) * 7 };
+            if (allowed(candidate) && drySegment(room.area, member, candidate)) { point = candidate; break; }
+          }
+          bearing += Math.PI * 2 / stock.length;
+          const gear = items[item].weapon && { rounds: items[item].weapon.magazine, condition: 100 };
+          room.ground.push({ x: point.x, y: point.y, inside: null, item, count, ...(gear ? { gear } : {}) });
+        }
+      }
+    }
     return true;
   }
 
