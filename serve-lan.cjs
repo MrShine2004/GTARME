@@ -117,22 +117,28 @@ const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
 const isCloud = Boolean(process.env.PORT);
 
 let host, port;
+const lanSubnets = new Map();
 
 if (isCloud) {
   host = '0.0.0.0';
   port = Number(process.env.PORT);
   console.log(`[BOOT] Облачный режим Layero. Слушаем: ${host}:${port}`);
 } else {
-  const adapters = Object.values(os.networkInterfaces()).flat().filter((address) => address.family === 'IPv4' && !address.internal);
-  const privateAddresses = [...new Set(adapters.map(({ address }) => address)
-    .filter((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)))];
-  
-  if (hostArgument === '--lan' && privateAddresses.length !== 1) {
-    console.error('Choose your LAN IPv4 address and pass it explicitly:', privateAddresses.join(', ') || 'no private IPv4 address found');
-    process.exit(1);
+  const adapters = Object.values(os.networkInterfaces()).flat().filter(({ family }) => family === 'IPv4');
+  const addresses = hostArgument === '--lan' ?
+    ['127.0.0.1', ...adapters.filter(({ address, internal }) => !internal &&
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(address)).map(({ address }) => address)] :
+    (hostArgument || '127.0.0.1').split(',').map((address) => address.trim());
+  for (const address of addresses) {
+    const adapter = adapters.find((entry) => entry.address === address);
+    const mask = address === '127.0.0.1' ? 0xffffffff : adapter && ipv4Bits(adapter.netmask);
+    if (!mask || !net.isIPv4(address)) {
+      console.error(`IP-адрес не назначен локальному адаптеру: ${address}`);
+      process.exit(1);
+    }
+    lanSubnets.set(address, { mask, subnet: ipv4Bits(address) & mask });
   }
-  
-  host = hostArgument === '--lan' ? privateAddresses[0] : (hostArgument || '127.0.0.1');
+  host = lanSubnets.size > 1 ? '0.0.0.0' : addresses[0];
   port = Number(portArgument);
   console.log(`[BOOT] Локальный режим. Слушаем: ${host}:${port}`);
 }
@@ -341,23 +347,13 @@ function multiplayerSnapshot(now = Date.now()) {
     gameSettings: { trafficDensity: gameSettings.trafficDensity } };
 }
 
-// --- СЕТЕВЫЕ НАСТРОЙКИ ДЛЯ LAN ---
-const loopback = !isCloud && host === '127.0.0.1';
-let mask = 0;
-let subnet = 0;
-
-if (!isCloud) {
-  const adapter = Object.values(os.networkInterfaces()).flat().find(({ address }) => address === host);
-  mask = loopback ? 0xffffffff : (adapter ? ipv4Bits(adapter.netmask) : 0);
-  subnet = ipv4Bits(host) & mask;
-}
-
 // --- СОЗДАНИЕ HTTP СЕРВЕРА ---
 console.log('[BOOT] Создание HTTP-сервера...');
 const server = http.createServer((request, response) => {
   if (!isCloud) {
     const remote = request.socket.remoteAddress;
-    if (!net.isIPv4(remote) || (ipv4Bits(remote) & mask) !== subnet) {
+    const network = lanSubnets.get(request.socket.localAddress);
+    if (!network || !net.isIPv4(remote) || (ipv4Bits(remote) & network.mask) !== network.subnet) {
       response.writeHead(403).end();
       return;
     }
@@ -658,7 +654,8 @@ if (save) {
 console.log('[BOOT] Попытка запустить сервер...');
 server.listen(port, host, () => {
   const boundPort = server.address().port;
-  const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort}` : `http://${host}:${boundPort}/`;
+  const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort}` :
+    [...lanSubnets.keys()].map((address) => `http://${address}:${boundPort}/`).join('\n');
   console.log(base);
   
   // ХАК: Ждем 5 секунд, чтобы Layero успел получить ответ 200 OK на свой GET /.

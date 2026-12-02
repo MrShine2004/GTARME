@@ -17,7 +17,7 @@ echo Keep this window open while playing. Press Ctrl+C to stop the server.
 node.exe "%~dp0serve-lan.cjs" "%LAN_ADDRESS%" "%LAN_PORT%"
 set "LAN_EXIT=%errorlevel%"
 if not "%LAN_EXIT%"=="0" (
-  echo If there are several adapters, run start-lan.cmd ADDRESS [PORT].
+  echo Use start-lan.cmd --lan [PORT] or start-lan.cmd "IP1,IP2" [PORT].
   pause
 )
 exit /b %LAN_EXIT%
