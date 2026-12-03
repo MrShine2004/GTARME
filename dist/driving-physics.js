@@ -136,6 +136,17 @@
       }
     }
 
+    const grade = input.grade?.(car.x, car.y);
+    if (grade && (throttle || Math.hypot(speed, sideways) >= 0.14) && !contact.includes('lakeIce')) {
+      // Limit the influence of coarse terrain near cuts, embankments and bridges.
+      const along = clamp(grade.x * cos + grade.y * sin, -0.13, 0.13);
+      const across = clamp(-grade.x * sin + grade.y * cos, -0.13, 0.13);
+      const weight = mass * gravity / Math.hypot(1, along, across);
+      const restraint = braking && Math.abs(speed) < 0.35 ? 0 : 1;
+      forceX -= along * weight * restraint;
+      forceY -= across * weight * restraint;
+    }
+
     const nextYaw = arcade ? yaw + (clamp(Math.tan(car.steering) * speed / wheelbase, -2.2, 2.2) - yaw) *
       (1 - Math.exp(-dt * 34)) : clamp((yaw + torque / inertia * dt) * Math.exp(-dt * 0.23), -4, 4);
     const deltaAngle = (yaw + nextYaw) / 2 * dt;

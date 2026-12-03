@@ -7,6 +7,7 @@
   const radians = Math.PI / 180;
   const cap = (value) => Math.max(0, Math.min(1, value));
   const wrap = (value, span) => ((value % span) + span) % span;
+  const smooth = (value) => { const t = cap(value); return t * t * (3 - 2 * t); };
   const regionalTime = new Intl.DateTimeFormat('ru-RU', {
     timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
@@ -28,15 +29,22 @@
     return { now, observe };
   }
 
-  function solarDeclination(time) {
+  function solarInfo(time) {
     const date = new Date(time);
-    const day = (time - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
-    return 23.44 * Math.sin(2 * Math.PI * (day - 80) / 365.2422) * radians;
+    const year = date.getUTCFullYear();
+    const start = Date.UTC(year, 0, 1);
+    const angle = Math.PI * 2 * ((time - start) / 86400000 - 0.5) / ((Date.UTC(year + 1, 0, 1) - start) / 86400000);
+    const cos = Math.cos(angle), sin = Math.sin(angle), cos2 = Math.cos(2 * angle), sin2 = Math.sin(2 * angle);
+    return {
+      declination: 0.006918 - 0.399912 * cos + 0.070257 * sin - 0.006758 * cos2 + 0.000907 * sin2 -
+        0.002697 * Math.cos(3 * angle) + 0.00148 * Math.sin(3 * angle),
+      minutes: 229.18 * (0.000075 + 0.001868 * cos - 0.032077 * sin - 0.014615 * cos2 - 0.040849 * sin2),
+    };
   }
 
   function daylight(time, latitude, longitude) {
-    const declination = solarDeclination(time);
-    const hour = wrap(time / 3600000, 24) + longitude / 15;
+    const { declination, minutes } = solarInfo(time);
+    const hour = wrap(time / 3600000 + longitude / 15 + minutes / 60, 24);
     const hourAngle = (hour - 12) * Math.PI / 12;
     const lat = latitude * radians;
     const altitude = Math.asin(Math.sin(lat) * Math.sin(declination) +
@@ -45,20 +53,37 @@
     const north = Math.cos(lat) * Math.sin(declination) - Math.sin(lat) * Math.cos(declination) * Math.cos(hourAngle);
     const direction = Math.hypot(east, north) || 1;
     return { altitude, descending: Math.sin(hourAngle) > 0, east: east / direction, north: north / direction,
-      night: 1 - cap((altitude + 11) / 23), twilight: 1 - cap(Math.abs(altitude - 2) / 10) };
+      night: 1 - smooth((altitude + 14) / 24), twilight: 1 - smooth(Math.abs(altitude - 1) / 11) };
+  }
+
+  function moonlight(time, latitude, longitude) {
+    const days = (time - Date.UTC(2000, 0, 1, 12)) / 86400000;
+    const longitudeMoon = (218.316 + 13.176396 * days + 6.289 * Math.sin((134.963 + 13.064993 * days) * radians)) * radians;
+    const latitudeMoon = 5.128 * Math.sin((93.272 + 13.229350 * days) * radians) * radians;
+    const longitudeSun = (280.46 + 0.9856474 * days + 1.915 * Math.sin((357.528 + 0.9856003 * days) * radians)) * radians;
+    const tilt = 23.44 * radians;
+    const south = Math.sin(latitudeMoon) * Math.sin(tilt);
+    const ascension = Math.atan2(Math.sin(longitudeMoon) * Math.cos(tilt) - south / Math.cos(latitudeMoon), Math.cos(longitudeMoon));
+    const declination = Math.asin(Math.sin(latitudeMoon) * Math.cos(tilt) + Math.cos(latitudeMoon) * Math.sin(tilt) * Math.sin(longitudeMoon));
+    const hour = wrap(280.46061837 + 360.98564736629 * days + longitude, 360) * radians - ascension;
+    const lat = latitude * radians;
+    const altitude = Math.asin(Math.sin(lat) * Math.sin(declination) + Math.cos(lat) * Math.cos(declination) * Math.cos(hour)) / radians;
+    const fraction = (1 - Math.cos(longitudeMoon - longitudeSun)) / 2;
+    return { altitude, fraction, intensity: smooth(altitude / 48) * fraction ** 2 };
   }
 
   function previewTime(time, phase, latitude, longitude) {
     if (!['dawn', 'day', 'dusk', 'night'].includes(phase)) return time;
-    const noon = 12 - longitude / 15;
+    const localDay = Math.floor((time + 3 * 3600000) / 86400000) * 86400000;
+    const { declination, minutes } = solarInfo(localDay + 12 * 3600000);
+    const noon = 12 - longitude / 15 - minutes / 60;
     let hour = phase === 'night' ? noon + 12 : noon;
     if (phase === 'dawn' || phase === 'dusk') {
-      const lat = latitude * radians, declination = solarDeclination(time);
+      const lat = latitude * radians;
       const ratio = (Math.sin(2 * radians) - Math.sin(lat) * Math.sin(declination)) / (Math.cos(lat) * Math.cos(declination));
       const distance = Math.acos(Math.max(-1, Math.min(1, ratio))) * 12 / Math.PI;
       hour += phase === 'dusk' ? distance : -distance;
     }
-    const localDay = Math.floor((time + 3 * 3600000) / 86400000) * 86400000;
     return localDay + hour * 3600000;
   }
 
@@ -69,7 +94,15 @@
     return month < 8 ? 'green' : 'autumn';
   }
 
-  function lighting(conditions, sun) {
+  function seasonTime(time, season) {
+    const dates = { spring: [2, 20], green: [5, 21], autumn: [8, 23], winter: [11, 21] };
+    if (!Object.hasOwn(dates, season)) return time;
+    const date = dates[season];
+    const offset = 3 * 3600000;
+    return Date.UTC(new Date(time + offset).getUTCFullYear(), ...date) + wrap(time + offset, 86400000) - offset;
+  }
+
+  function lighting(conditions, sun, moon = 0) {
     const cloud = cap(conditions.cloudVisual || 0);
     const low = cap(conditions.lowCloudVisual ?? cloud * 0.85);
     const high = cap(conditions.highCloudVisual ?? cloud * 0.35);
@@ -79,11 +112,18 @@
     const opening = (1 - low * 0.87) * (1 - storm * 0.76);
     const clearing = cap(conditions.stormClearing || 0);
     const glow = sun.twilight * opening * haze;
+    const snow = cap(conditions.snow || 0);
+    const lunar = cap(moon) * opening * haze * sun.night;
+    const twilightDim = cap((12 - (sun.altitude ?? 2)) / 14) * (1 - sun.night) * 0.08;
+    const artificial = Number.isFinite(sun.altitude) ? 1 - smooth((sun.altitude + 9) / 12) : sun.night;
     return {
-      darkness: Math.min(0.68, sun.night * (0.40 - cap(conditions.snow || 0) * 0.07) + low * 0.13 + storm * 0.16),
+      darkness: Math.min(0.91, sun.night * (0.78 - snow * 0.045) - lunar * (0.15 + snow * 0.075) +
+        twilightDim + low * 0.12 + storm * 0.22),
       cloud: cloud * 0.06 + storm * 0.08,
-      warmth: glow * (sun.descending ? 0.24 : 0.16) * (1 + clearing * 0.45),
+      warmth: glow * (sun.descending ? 0.18 : 0.13) * (1 + clearing * 0.45),
       afterglow: (sun.descending ? 1 : 0.38) * glow * (high * 0.19 + clearing * 0.32),
+      direct: smooth(((sun.altitude ?? 15) + 1) / 14) * opening * haze,
+      urbanGlow: artificial * (0.68 + low * 0.24 + fog * 0.18 + snow * 0.16 + cap(conditions.wet || 0) * 0.09),
       east: sun.east || 0, north: sun.north || 0,
     };
   }
@@ -91,11 +131,11 @@
   function create(reducedMotion = false) {
     let current = null;
     let seconds = 0;
-    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1) {
+    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1, moon = 0, paintUrban) {
       const { width, height, ratio, dt } = frame;
       if (!width || !height) return;
       seconds += dt;
-      const target = { ...lighting(conditions, sun), fog: (conditions.fogVisual || 0) * effects,
+      const target = { ...lighting(conditions, sun, moon), fog: (conditions.fogVisual || 0) * effects,
         rain: (conditions.rainVisual || 0) * effects, snow: (conditions.snowVisual || 0) * effects,
         wind: conditions.windX || 0 };
       if (!current) current = target;
@@ -110,7 +150,7 @@
         ctx.fillRect(0, 0, width, height);
       }
       if (current.cloud > 0.002) {
-        ctx.fillStyle = `rgba(92,113,127,${current.cloud})`;
+        ctx.fillStyle = `rgba(52,68,83,${current.cloud})`;
         ctx.fillRect(0, 0, width, height);
       }
       if (current.warmth > 0.01) {
@@ -123,14 +163,16 @@
         ctx.fillRect(0, 0, width, height);
       }
       if (current.afterglow > 0.015) {
-        ctx.fillStyle = `rgba(218,95,132,${current.afterglow * 0.27})`;
+        ctx.fillStyle = `rgba(218,95,132,${current.afterglow * 0.20})`;
         ctx.fillRect(0, 0, width, height);
       }
+      if (current.urbanGlow > 0.01) paintUrban?.(ctx, current.urbanGlow);
       if (current.fog > 0.01) {
         const haze = ctx.createRadialGradient(width / 2, height * 0.52, Math.min(width, height) * 0.08,
           width / 2, height * 0.52, Math.hypot(width, height) / 2);
-        haze.addColorStop(0, `rgba(190,208,220,${current.fog * 0.12})`);
-        haze.addColorStop(1, `rgba(190,208,220,${current.fog * 0.72})`);
+        const fogColor = [190, 208, 220].map((value) => Math.round(value * (1 - current.darkness * 0.83))).join(',');
+        haze.addColorStop(0, `rgba(${fogColor},${current.fog * 0.12})`);
+        haze.addColorStop(1, `rgba(${fogColor},${current.fog * 0.72})`);
         ctx.fillStyle = haze;
         ctx.fillRect(0, 0, width, height);
       }
@@ -165,5 +207,5 @@
     return { paint };
   }
 
-  return { create, daylight, previewTime, seasonAt, lighting, clock, formatTime: (time) => regionalTime.format(time) };
+  return { create, daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, clock, formatTime: (time) => regionalTime.format(time) };
 });

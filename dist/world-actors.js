@@ -218,7 +218,7 @@
     ctx.restore();
   }
 
-  function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, weather, canInteract = () => true,
+  function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, gradeAt, weather, canInteract = () => true,
     onClaim, drawSharedCar, driveAssist = () => 'balanced', manualGear = () => null }) {
     const spawn = district.spawn;
     const fallback = {
@@ -464,6 +464,14 @@
       return paved ? [1, wet ? 0.78 : 1] : [0.74, snow > 0.15 ? 0.55 : 0.82];
     }
 
+    function gradeRate(vehicle, target, rate, angle = vehicle.angle) {
+      const slope = gradeAt?.(vehicle.x, vehicle.y);
+      if (!slope) return rate;
+      const downhill = -(slope.x * Math.cos(angle) + slope.y * Math.sin(angle));
+      const gravity = clamp(downhill * 9.81, -1.18, 1.18) / (district.metersPerUnit || 1);
+      return Math.max(rate * 0.25, rate + gravity * Math.sign(target - vehicle.speed));
+    }
+
     function updateSkis(vehicle, dt, { up, down, turn, brake, shift, response }) {
       const [speedFactor, grip] = groundMultipliers(vehicle);
       const { speed, accel, turn: turnRate } = types.skis;
@@ -473,7 +481,9 @@
         : push < 0 ? -Math.max(0.9, 2 * speedFactor) : 0;
       const changingDirection = push * formerSpeed < 0;
       const rate = brake || changingDirection ? 3.6 * grip : push ? accel : 0.65 + (1 - grip) * 1.5;
-      vehicle.speed = approach(formerSpeed, target, rate * (push || brake ? response : 1) * dt);
+      const propulsion = rate * (push || brake ? response : 1);
+      vehicle.speed = approach(formerSpeed, target, (brake || changingDirection ? propulsion :
+        gradeRate(vehicle, target, propulsion, skiGlideAngle)) * dt);
 
       // At low speed the skier can step around. At speed the skis carve and the glide trails the turn.
       const steering = clamp(1 - Math.abs(vehicle.speed) * 0.09, 0.45, 1);
@@ -599,7 +609,7 @@
         const accelerating = up && (!box || direction && vehicle.speed * direction >= -0.2) || !box && down;
         const rate = stopping ? (drive.braking || 7) * (arcade ? Math.max(0.7, grip) : grip) * response :
           accelerating ? drive.accel * (box?.drive ?? 1) * response : 1.5;
-        vehicle.speed = approach(vehicle.speed, target, rate * dt);
+        vehicle.speed = approach(vehicle.speed, target, (stopping ? rate : gradeRate(vehicle, target, rate)) * dt);
         const steering = drive.paving ? clamp(Math.abs(vehicle.speed) / 1.4, 0, 1) / (1 + vehicle.speed ** 2 / 370) :
           clamp(Math.abs(vehicle.speed) / 1.4, 0, 1);
         vehicle.angle += turn * drive.turn * (arcade ? Math.max(0.85, grip) : grip) * steering * Math.sign(vehicle.speed) * response * dt;

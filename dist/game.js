@@ -470,35 +470,6 @@
     return { image, ...window.DriveGeography.rasterBounds(geoGrid, source) };
   }
 
-  function buildRelief() {
-    const elevation = window.ElevationData;
-    const bounds = district.geoBounds;
-    if (!elevation || !bounds) return null;
-    const { columns, rows, heights } = elevation;
-    const image = document.createElement('canvas');
-    image.width = columns;
-    image.height = rows;
-    const context = image.getContext('2d');
-    const pixels = context.createImageData(columns, rows);
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < columns; col++) {
-        const i = row * columns + col;
-        const east = heights[row * columns + Math.min(col + 1, columns - 1)];
-        const west = heights[row * columns + Math.max(col - 1, 0)];
-        const north = heights[Math.max(row - 1, 0) * columns + col];
-        const south = heights[Math.min(row + 1, rows - 1) * columns + col];
-        const light = clamp((west - east + (north - south) * 0.7) * 2.2 + (heights[i] - 80) * 0.17, -49, 47);
-        pixels.data[i * 4] = light > 0 ? 231 : 13;
-        pixels.data[i * 4 + 1] = light > 0 ? 210 : 36;
-        pixels.data[i * 4 + 2] = light > 0 ? 151 : 37;
-        pixels.data[i * 4 + 3] = Math.abs(light);
-      }
-    }
-    context.putImageData(pixels, 0, 0);
-    return geographicLayer(image, elevation);
-  }
-
-  const relief = buildRelief();
   const terrain = window.AdvancedData;
   const coverageColors = {
     10: [43, 75, 49, 138], 20: [76, 91, 50, 110], 30: [106, 115, 63, 107],
@@ -551,7 +522,6 @@
   }
 
   function paintRelief(ctx, left, top, right, bottom) {
-    paintRaster(ctx, relief, left, top, right, bottom);
   }
 
   function paintLand(ctx, x, y) {
@@ -916,13 +886,15 @@
     groundWeather.invalidate(area);
   }
 
-  const dem = window.ElevationData;
-  const demBounds = dem && window.DriveGeography.rasterBounds(geoGrid, dem);
+  const groundHeight = window.WorldElevation.grid(window.ElevationData, geoGrid).sample;
+  const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
+  const terrainWeather = window.EnvironmentView.create({ grade: gradeAt, metersPerUnit,
+    radiance: window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample });
   const groundWeather = window.SurfaceWeather.create({
     workBudgetMs: 3,
     ground: surfaceAt,
     clear: (x, y) => x >= 0 && y >= 0 && x < width && y < height && dry(x, y) && !hitsBuilding(x, y),
-    elevation: (x, y) => window.SurfaceWeather.elevationAt(dem, demBounds, x, y),
+    elevation: groundHeight,
     sheltered: (x, y) => {
       for (const { bounds } of tileAt(x, y).buildings) {
         if (x >= bounds.left - 5 && x <= bounds.right + 5 && y >= bounds.top - 5 && y <= bounds.bottom + 5) return 1;
@@ -974,10 +946,12 @@
   }
   function viewTime(now, focus) {
     const actual = worldClock.now(now);
-    if (!exploring || explorationTime.value === 'live') return actual;
+    if (!exploring) return actual;
+    const seasonal = window.WeatherView.seasonTime(actual, explorationSeason.value);
+    if (explorationTime.value === 'live') return seasonal;
     const actor = focus || activeActor();
     const { lat, lon } = geoGrid.toGeo(actor.x, actor.y);
-    return window.WeatherView.previewTime(actual, explorationTime.value, lat, lon);
+    return window.WeatherView.previewTime(seasonal, explorationTime.value, lat, lon);
   }
   const weatherStatus = byId('weatherStatus');
   const weather = window.DriveWeather.create(geoGrid, (conditions) => {
@@ -1488,7 +1462,7 @@
   let seatMenuSignature = '';
   const worldActors = window.WorldActors.create({
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y) && frozenWaterAt(x, y) < 2,
-    onNotice: showActivityNotice, surfaceAt,
+    onNotice: showActivityNotice, surfaceAt, gradeAt: groundGrade,
     weather: activeWeather,
     driveAssist: () => exploring ? byId('explorationAssist').value : 'balanced',
     manualGear: () => manualGearboxInput.checked ? requestedGear : null,
@@ -2201,7 +2175,8 @@
     if (moveLength > 0) {
       moveX /= Math.max(1, moveLength);
       moveY /= Math.max(1, moveLength);
-      const speed = action('nitro') ? 7.2 : 4.25;
+      const speed = (action('nitro') ? 7.2 : 4.25) *
+        window.WorldElevation.walkingFactor(groundGrade(pedestrian.x, pedestrian.y), moveX, moveY);
       const stepX = moveX * speed * dt;
       const stepY = moveY * speed * dt;
       if (!pedestrianBlocked(pedestrian.x + stepX, pedestrian.y)) pedestrian.x += stepX;
@@ -2292,6 +2267,7 @@
     for (let step = 0; step < stepCount; step++) {
       const next = anomalous ? anomalyMotion(car, pedal, turn, brake, stepTime) : window.DrivePhysics.step(car, model, stepTime, surfaceAt, activeWeather(), {
         surfaceConditions: groundWeather.at,
+        grade: groundGrade,
         throttle: pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
         assist: exploring ? byId('explorationAssist').value : 'balanced',
         manualGear,
@@ -2456,7 +2432,14 @@
     return clamp(center / 130, 5, 8.15) * cameraSteps[mode] / (1 + altitude / 80);
   }
 
-  function paintScene(dt) {
+  function groundGrade(x, y) {
+    return waterAt(x, y) ? null : gradeAt(x, y);
+  }
+
+  let headlightStrength = 0;
+
+  function paintScene(dt, sun, direct = 0) {
+    headlightStrength = sun ? clamp(sun.night * 0.85 + (1 - direct) * 0.13, 0, 0.95) : 0;
     const center = Math.min(viewportWidth, viewportHeight);
     const focus = activeActor();
     const altitude = focus.altitude || 0;
@@ -2514,6 +2497,7 @@
       paintSceneTiles(bounds, true);
       view.restore();
     }
+    if (sun) terrainWeather.relief(view, bounds, sun, direct);
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     paintTrees(bounds, online || googleOnly || photo.length > 0);
@@ -2528,7 +2512,7 @@
       }, bounds, drawSurvivor, inSight);
       if (limitedSight) worldSight.shade(view, bounds);
       window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
-      return;
+      return bounds;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
     worldActors.draw(view, { left, top, right: endX, bottom: endY }, dt, inSight);
@@ -2626,6 +2610,7 @@
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
     }
     if (limitedSight) worldSight.shade(view, bounds);
+    return bounds;
   }
 
   function paintVehicle(vehicle, options) {
@@ -2634,7 +2619,9 @@
     view.translate(vehicle.x, vehicle.y);
     view.rotate(vehicle.angle);
     view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
-    art.drawCar(view, 0, 0, 0, { ...options, reversing: vehicle.speed < -0.4 || vehicle.reverse });
+    const lightsOn = options.headlights ?? (Math.abs(vehicle.speed || 0) > 0.35);
+    art.drawCar(view, 0, 0, 0, { ...options, headlights: lightsOn ? headlightStrength : 0,
+      reversing: vehicle.speed < -0.4 || vehicle.reverse });
     view.restore();
   }
 
@@ -4230,7 +4217,10 @@
     const surfaceNames = { asphalt: 'асфальт', stone: 'брусчатка', gravel: 'гравий', dirt: 'грунт', grass: 'трава', sand: 'песок',
       mud: 'грязь', lakeIce: 'лёд водоёма' };
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
-    byId('surfaceStatus').textContent = playerMode === 'car' ? surfaces.join(' / ') : utility ? surfaceNames[surfaceAt(actor.x, actor.y)] || '' : '';
+    const elevation = groundHeight(actor.x, actor.y);
+    const currentSurface = playerMode === 'car' ? surfaces.join(' / ') : utility ? surfaceNames[surfaceAt(actor.x, actor.y)] : '';
+    byId('surfaceStatus').textContent = [currentSurface, elevation === null ? '' : `${Math.round(elevation + (actor.altitude || 0))} м над ур. моря`]
+      .filter(Boolean).join(' · ');
     driftStatus.hidden = !driftToggle.checked || playerMode !== 'car';
     if (!driftStatus.hidden) driftStatus.textContent = `Дрифт · ${Math.floor(driftChain)} · рекорд ${driftBest}`;
     nitroFill.style.width = `${nitroCharge}%`;
@@ -4378,9 +4368,13 @@
         }
       }
     }
-    paintScene(dt);
-    updateSound(dt, activeActor());
-    const worldTime = viewTime(now, focus);
+    const sceneFocus = activeActor();
+    const worldTime = viewTime(now, sceneFocus);
+    const { lon, lat } = geoGrid.toGeo(sceneFocus.x, sceneFocus.y);
+    const sun = window.WeatherView.daylight(worldTime, lat, lon);
+    const lighting = window.WeatherView.lighting(conditions, sun);
+    const scene = paintScene(dt, sun, lighting.direct);
+    updateSound(dt, sceneFocus);
     const minute = Math.floor(worldTime / 60000);
     if (displayedMinute !== minute) {
       displayedMinute = minute;
@@ -4388,10 +4382,15 @@
       timeLabel.dateTime = new Date(worldTime).toISOString();
     }
     if (!mapOpen) {
-      const { lon, lat } = geoGrid.toGeo(focus.x, focus.y);
-      const sun = window.WeatherView.daylight(worldTime, lat, lon);
+      const moon = sun.night > 0 ? window.WeatherView.moonlight(worldTime, lat, lon).intensity : 0;
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
-        Number(weatherEffects.value) / 100, graphics.particles);
+        Number(weatherEffects.value) / 100, graphics.particles, moon, (ctx, intensity) => {
+          ctx.save();
+          const scale = canvas.width / (scene.right - scene.left);
+          ctx.setTransform(scale, 0, 0, scale, -scene.left * scale, -scene.top * scale);
+          terrainWeather.lights(ctx, scene, intensity);
+          ctx.restore();
+        });
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
     if (now - lastMap > 78 || !lastMap) {

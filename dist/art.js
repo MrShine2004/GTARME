@@ -261,10 +261,10 @@
       polygon(ctx, [-14, -3.8, -27, -2.5, -22, 0, -27, 2.5, -14, 3.8], flame);
     }
 
-    if (options.headlights) {
+    if (options.headlights > 0.025) {
       const glow = ctx.createLinearGradient(14, 0, 53, 0);
-      glow.addColorStop(0, 'rgba(255, 230, 174, .30)');
-      glow.addColorStop(0.48, 'rgba(255, 225, 151, .13)');
+      glow.addColorStop(0, `rgba(255, 230, 174, ${0.8 * options.headlights})`);
+      glow.addColorStop(0.48, `rgba(255, 225, 151, ${0.3 * options.headlights})`);
       glow.addColorStop(1, 'rgba(255, 225, 151, 0)');
       for (const side of [-1, 1]) {
         polygon(ctx, [14, side * 3.2, 14, side * 5.6, 53, side * 14, 53, side * 2.1], glow);

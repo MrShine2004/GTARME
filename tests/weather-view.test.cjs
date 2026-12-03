@@ -3,7 +3,13 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { decode, stormClearing } = require('../dist/weather.js');
-const { daylight, previewTime, seasonAt, lighting, create, clock, formatTime } = require('../dist/weather-view.js');
+const { daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, create, clock, formatTime } = require('../dist/weather-view.js');
+const elevation = require('../dist/world-elevation.js');
+const environment = require('../dist/environment-view.js');
+const physics = require('../dist/driving-physics.js');
+const { models } = require('../dist/car-models.js');
+const { world } = require('../dist/geography.js');
+const { district } = require('../world-geography.cjs');
 const worldWeather = require('../world-weather.cjs');
 const surface = require('../dist/surface-weather.js');
 const sight = require('../dist/world-sight.js');
@@ -69,6 +75,68 @@ test('exploration dawn and dusk follow the actual solar altitude in winter and s
   }
   assert.equal(seasonAt(Date.UTC(2026, 1, 28, 22)), 'spring');
   assert.equal(seasonAt(Date.UTC(2026, 4, 5)), 'spring');
+});
+
+test('season preview retains local time and changes the solar arc across all four seasons', () => {
+  const time = Date.UTC(2026, 11, 3, 8, 48), lat = 56.63, lon = 47.89;
+  const positions = Object.fromEntries(['winter', 'spring', 'green', 'autumn'].map((season) => {
+    const date = seasonTime(time, season);
+    assert.equal(seasonAt(date), season);
+    assert.equal(formatTime(date), formatTime(time));
+    return [season, daylight(previewTime(date, 'day', lat, lon), lat, lon).altitude];
+  }));
+  assert(positions.winter > 8 && positions.winter < 12);
+  assert(positions.spring > 30 && positions.spring < 37);
+  assert(positions.autumn > 30 && positions.autumn < 37);
+  assert(positions.green > 55 && positions.green < 59);
+});
+
+test('clouds block natural light while strengthening skyglow where there is artificial radiance', () => {
+  const lat = 56.63, lon = 47.89;
+  const full = moonlight(Date.UTC(2026, 0, 3, 20, 45), lat, lon);
+  const newMoon = moonlight(Date.UTC(2026, 0, 18, 20, 45), lat, lon);
+  assert(full.fraction > 0.95 && full.altitude > 35 && full.intensity > 0.7);
+  assert(newMoon.fraction < 0.06 && newMoon.intensity < 0.03);
+  const midnight = daylight(Date.UTC(2026, 0, 3, 20, 45), lat, lon);
+  const noon = daylight(Date.UTC(2026, 0, 3, 8, 45), lat, lon);
+  assert.equal(lighting({}, noon).urbanGlow, 0);
+  assert.equal(lighting({}, midnight).direct, 0);
+  const clear = lighting({}, midnight, full.intensity);
+  const snow = lighting({ snow: 0.9 }, midnight, full.intensity);
+  const opaque = lighting({ lowCloudVisual: 1, fogVisual: 0.8 }, midnight, full.intensity);
+  assert(snow.darkness < clear.darkness && opaque.darkness > clear.darkness);
+  assert(opaque.urbanGlow > clear.urbanGlow);
+  assert.equal(environment.radianceGlow(0) * opaque.urbanGlow, 0);
+  assert(lighting({ stormVisual: 1, lowCloudVisual: 1 }, noon).direct < lighting({}, noon).direct / 6);
+});
+
+test('regional DEM and VIIRS samples are aligned at real geographical control points', () => {
+  const projection = world(district);
+  const dem = elevation.grid(require('../dist/elevation-data.js'), projection).sample;
+  const viirs = elevation.grid(require('../dist/night-radiance-data.js'), projection).sample;
+  const at = (sample, lon, lat) => { const { x, y } = projection.toWorld(lon, lat); return sample(x, y); };
+  const volga = at(dem, 46.58, 56.35);
+  assert(volga > 57 && volga < 78);
+  assert(at(dem, 46.50, 56.22) > volga + 35);
+  assert(at(dem, 47.89, 56.63) > 70);
+  assert(at(dem, 47.25, 56.14) > 65);
+  for (const x of [0, district.width]) for (const y of [0, district.height]) assert(Number.isFinite(dem(x, y)));
+  assert.equal(at(dem, 55, 54), null);
+  assert(at(viirs, 47.89, 56.63) > at(viirs, 48.45, 57.14) + 4);
+  assert(at(viirs, 47.25, 56.14) > at(viirs, 48.45, 57.14) + 4);
+});
+
+test('the same terrain slope opposes climbing and aids descent without inclining frozen water', () => {
+  const slope = elevation.grade((x, _y) => x * 0.07, 1);
+  assert(Math.abs(slope(300, 60).x - 0.07) < 1e-10);
+  const car = { x: 0, y: 0, speed: 12, drift: 0, yawRate: 0, accel: 0, steering: 0 };
+  const move = (angle, grade, surface = 'asphalt') => physics.step({ ...car, angle }, models.vaz2107, 0.016,
+    () => surface, {}, { throttle: 0.5, turn: 0, metersPerUnit: 1, grade }).speed;
+  assert(move(0, slope) < move(0));
+  assert(move(Math.PI, slope) > move(Math.PI));
+  assert.equal(move(0, slope, 'lakeIce'), move(0, null, 'lakeIce'));
+  assert.equal(physics.step({ ...car, speed: 0, angle: 0 }, models.vaz2107, 0.016, () => 'asphalt', {},
+    { throttle: 0, turn: 0, metersPerUnit: 1, grade: slope }).x, 0);
 });
 
 test('a recent thunderstorm followed by openings in the low cloud gives more colorful dusk', () => {

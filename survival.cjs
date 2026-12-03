@@ -4,7 +4,10 @@ const { createHash, randomBytes } = require('node:crypto');
 const { areaFor } = require('./survival-areas.cjs');
 const { onWorld, spawnAt } = require('./survival-world.cjs');
 const { difficulty } = require('./dist/survival-scenarios.js');
-const { daylight } = require('./dist/weather-view.js');
+const { daylight, moonlight, lighting } = require('./dist/weather-view.js');
+const { radianceGlow } = require('./dist/environment-view.js');
+const { gradeAt, radianceAt } = require('./world-environment.cjs');
+const { walkingFactor } = require('./dist/world-elevation.js');
 const { seedPopulation, migrations, coordinates, streamResidents, supplyCount } = require('./survival-population.cjs');
 const { footstep, updateZombies } = require('./survival-ai.cjs');
 const { canSeeAcross } = require('./survival-apertures.cjs');
@@ -877,7 +880,10 @@ class Survival {
         }
         const { lat, lon } = area.latLon(at.x, at.y);
         const sun = daylight(now, lat, lon);
-        member.visibility = Math.max(0.30, (1 - 0.43 * sun.night - (localWeather?.cloudVisual || 0) * 0.10) *
+        const moon = sun.night > 0 && !member.inside ? moonlight(now, lat, lon).intensity : 0;
+        const light = lighting(localWeather || {}, sun, moon);
+        const glow = light.urbanGlow > 0.01 && !member.inside ? light.urbanGlow * radianceGlow(radianceAt(at.x, at.y)) : 0;
+        member.visibility = Math.max(0.30, (1 - 0.68 * light.darkness + 0.21 * glow) *
           (1 - 0.65 * (localWeather?.fogVisual || 0) - 0.21 * (localWeather?.snowVisual || 0)));
         if (now - member.last > 550) {
           member.moving = false;
@@ -887,7 +893,8 @@ class Survival {
         const dodge = member.dodge?.until > now ? member.dodge : null;
         if (!dodge) member.dodge = null;
         const { x, y } = dodge || member.move;
-        const step = dt * sustain(member, dt, localWeather) / Math.max(1, Math.hypot(x, y));
+        const terrainPace = !member.inside && !member.vehicle && !dodge && (x || y) ? walkingFactor(gradeAt(at.x, at.y), x, y) : 1;
+        const step = dt * sustain(member, dt, localWeather) * terrainPace / Math.max(1, Math.hypot(x, y));
         if (!member.vehicle && (member.moving || dodge)) {
           const { x: beforeX, y: beforeY } = coordinates(area, member);
           if (dodge) {

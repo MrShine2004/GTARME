@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const Fleet = require('./fleet.cjs');
 const { emit } = require('./survival-sound.cjs');
 const { district } = require('./world-geography.cjs');
+const { gradeAt } = require('./world-environment.cjs');
 const { models } = require('./dist/car-models.js');
 const physics = require('./dist/driving-physics.js');
 const { moveBody } = require('./dist/vehicle-contacts.js');
@@ -409,7 +410,7 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
     if (!x && !y) driver.seatBrake = false;
     const throttle = !brake && !driver.seatBrake && (v.fuel > 0 && v.condition > 0 || manualGear != null && y > 0) ? -y : 0;
     const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0, turn: x * (v.ramp ? 0.87 : 1),
-      metersPerUnit: meters, manualGear };
+      metersPerUnit: meters, manualGear, grade: gradeAt };
     const count = Math.ceil(dt / 0.02), step = dt / count;
     let pose = current;
     let collision;
