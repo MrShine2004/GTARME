@@ -90,6 +90,7 @@
 
   const segments = [];
   for (const road of roads) {
+    let startAt = 0;
     for (let i = 1; i < road.points.length; i++) {
       const [x, y] = road.points[i - 1];
       const [endX, endY] = road.points[i];
@@ -97,7 +98,8 @@
       const dy = endY - y;
       const length = Math.hypot(dx, dy);
       if (!length) continue;
-      const segment = { x, y, endX, endY, dx, dy, length, road };
+      const segment = { x, y, endX, endY, dx, dy, length, road, startAt };
+      startAt += length;
       segments.push(segment);
       useTiles(Math.min(x, endX) - 62, Math.min(y, endY) - 62, Math.max(x, endX) + 62, Math.max(y, endY) + 62, (tile) => tile.segments.push(segment));
     }
@@ -890,7 +892,7 @@
   const terrainWeather = window.EnvironmentView.create(environment);
   const mapTerrain = window.EnvironmentView.create(environment);
   const mapReliefSun = { altitude: 35, east: -Math.SQRT1_2, north: Math.SQRT1_2 };
-  const nightScene = window.NightScene.create({ layout: nightFixtures, walls: lightWalls });
+  const nightScene = window.NightScene.create({ layout: nightFixtures, walls: lightWalls, ambient: terrainWeather.lights });
   const groundWeather = window.SurfaceWeather.create({
     workBudgetMs: 3,
     ground: surfaceAt,
@@ -2470,7 +2472,7 @@
     if (!lampTiles) {
       lampTiles = new Map();
       for (const [lon, lat] of window.StreetLamps) {
-        const lamp = { ...geoGrid.toWorld(lon, lat), range: 16 / metersPerUnit };
+        const lamp = { ...geoGrid.toWorld(lon, lat), range: 40 / metersPerUnit, dispersion: 0.47 };
         const cell = key(lamp.x, lamp.y);
         if (!lampTiles.has(cell)) lampTiles.set(cell, []);
         lampTiles.get(cell).push(lamp);
@@ -2488,36 +2490,38 @@
   }
 
   function nightFixtures(box) {
-    const { hash, facadeWindows } = window.NightScene;
+    const { hash, facadeWindows, streetLampOffsets } = window.NightScene;
     const nearbyMapped = mappedLamps({ left: box.left - 60, top: box.top - 60, right: box.right + 60, bottom: box.bottom + 60 });
-    const lamps = nearbyMapped.filter(({ x, y }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom && dry(x, y) && !hitsBuilding(x, y));
+    const lamps = nearbyMapped.filter(({ x, y }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom &&
+      dry(x, y) && !hitsBuilding(x, y)).map((lamp) => ({ ...lamp }));
     const houses = [...localBuildings(box)];
-    const spacing = 38 / metersPerUnit;
-    for (let row = Math.floor(box.top / spacing); row <= Math.floor(box.bottom / spacing); row++) {
-      for (let col = Math.floor(box.left / spacing); col <= Math.floor(box.right / spacing); col++) {
-        const x = (col + 0.5) * spacing, y = (row + 0.5) * spacing;
+    for (const segment of lineworkIn(box)) {
+      const { road, length, dx, dy, startAt } = segment;
+      const main = /^(primary|secondary|tertiary)$/.test(road.kind);
+      if (road.bridge || road.lit === 'no' || (!main && !/^(residential|living_street|unclassified)$/.test(road.kind)) ||
+        !['asphalt', 'stone'].includes(road.paving)) continue;
+      for (const { index, offset } of streetLampOffsets(startAt, length, (main ? 28 : 36) / metersPerUnit)) {
+        const t = offset / length;
+        const x = segment.x + dx * t, y = segment.y + dy * t;
+        if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
         const radiance = radianceAt(x, y) || 0;
-        if (radiance < 0.27 || hash(col, row) > 0.29 + window.EnvironmentView.radianceGlow(radiance) * 0.69) continue;
-        const urban = houses.some((building) => Math.abs(building.x - x) < 51 && Math.abs(building.y - y) < 51);
-        if (!urban) continue;
-        let nearest, best = 23;
-        for (const segment of tileAt(x, y).segments) {
-          const { road } = segment;
-          if (road.bridge || road.lit === 'no' || !/^(primary|secondary|tertiary|residential|living_street|unclassified)$/.test(road.kind) ||
-              !['asphalt', 'stone'].includes(road.paving)) continue;
-          const gap = segmentDistance(x, y, segment);
-          if (gap < best) { nearest = segment; best = gap; }
+        if (road.lit !== 'yes') {
+          if (radiance < 0.27 || (radiance < 14 && hash(Math.round(x), Math.round(y)) >
+              (main ? 0.42 : 0.20) + window.EnvironmentView.radianceGlow(radiance) * 0.70)) continue;
+          if (!houses.some((building) => Math.abs(building.x - x) < 58 && Math.abs(building.y - y) < 58)) continue;
         }
-        if (!nearest) continue;
-        const along = segmentPosition(x, y, nearest), side = hash(row, col + 7109) > 0.5 ? 1 : -1;
-        const offset = (nearest.road.width / 2 + 1.45) * side / nearest.length;
-        const px = nearest.x + nearest.dx * along - nearest.dy * offset;
-        const py = nearest.y + nearest.dy * along + nearest.dx * offset;
-        if (Math.floor(px / spacing) !== col || Math.floor(py / spacing) !== row ||
-            nearbyMapped.some((lamp) => distance(lamp.x, lamp.y, px, py) < 58) ||
-            lamps.some((lamp) => distance(lamp.x, lamp.y, px, py) < 19) ||
-            !dry(px, py) || hitsBuilding(px, py) || roadClearance(px, py) < 0.3) continue;
-        lamps.push({ x: px, y: py, range: 13 / metersPerUnit });
+        const side = index % 2 ? 1 : -1;
+        const reach = (road.width / 2 + 1.45 / metersPerUnit) * side / length;
+        for (const direction of [1, -1]) {
+          const px = x - dy * reach * direction, py = y + dx * reach * direction;
+          if (nearbyMapped.some((lamp) => distance(lamp.x, lamp.y, px, py) < 24 / metersPerUnit) ||
+              lamps.some((lamp) => distance(lamp.x, lamp.y, px, py) < 18 / metersPerUnit) ||
+              !dry(px, py) || hitsBuilding(px, py) || roadClearance(px, py) < 0.3) continue;
+          const urban = window.EnvironmentView.radianceGlow(radiance);
+          lamps.push({ x: px, y: py, range: (main ? 25 + urban * 17 : 22 + urban * 12) / metersPerUnit,
+            power: 0.85 * (0.29 + 0.71 * urban ** 1.8), dispersion: 0.47 });
+          break;
+        }
       }
     }
     const revealed = new Set(survivalWorld?.revealed || []);
@@ -2721,7 +2725,7 @@
     if (lightsOn && headlightStrength > 0.08) {
       const length = model.lengthM * 0.47 / metersPerUnit;
       headlamps.push({ x: vehicle.x + Math.cos(vehicle.angle) * length, y: vehicle.y + Math.sin(vehicle.angle) * length,
-        angle: vehicle.angle, power: headlightStrength, range: 41 / metersPerUnit, half: 0.43 });
+        angle: vehicle.angle, power: headlightStrength, range: 85 / metersPerUnit, half: 0.35 });
     }
     const tilt = window.EnvironmentView.vehicleTilt(groundGrade(vehicle.x, vehicle.y), vehicle.angle);
     art.drawCar(view, 0, 0, 0, { ...options, tilt, headlights: lightsOn ? headlightStrength : 0,
@@ -4491,18 +4495,12 @@
     if (!mapOpen) {
       const moon = sun.night > 0 ? window.WeatherView.moonlight(worldTime, lat, lon).intensity : 0;
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
-        Number(weatherEffects.value) / 100, graphics.particles, moon, (ctx, intensity) => {
-          ctx.save();
-          const scale = canvas.width / (scene.right - scene.left);
-          ctx.setTransform(scale, 0, 0, scale, -scene.left * scale, -scene.top * scale);
-          terrainWeather.lights(ctx, scene, intensity);
-          ctx.restore();
-        }, (ctx, darkness, fixtures) => {
+        Number(weatherEffects.value) / 100, graphics.particles, moon, (ctx, darkness, fixtures, urbanGlow) => {
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = (new Date(worldTime).getUTCHours() + 3) % 24;
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}` },
-          darkness, fixtures, conditions, headlamps, localHour < 5);
+          darkness, fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);

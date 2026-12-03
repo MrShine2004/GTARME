@@ -132,7 +132,7 @@
   function create(reducedMotion = false) {
     let current = null;
     let seconds = 0;
-    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1, moon = 0, paintUrban, paintNight) {
+    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1, moon = 0, paintNight) {
       const { width, height, ratio, dt } = frame;
       if (!width || !height) return;
       seconds += dt;
@@ -147,7 +147,7 @@
       ctx.save();
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       if (current.darkness > 0.002) {
-        if (paintNight) paintNight(ctx, current.darkness, current.fixtures);
+        if (paintNight) paintNight(ctx, current.darkness, current.fixtures, current.urbanGlow);
         else {
           ctx.fillStyle = `rgba(5,9,19,${current.darkness})`;
           ctx.fillRect(0, 0, width, height);
@@ -170,7 +170,6 @@
         ctx.fillStyle = `rgba(218,95,132,${current.afterglow * 0.20})`;
         ctx.fillRect(0, 0, width, height);
       }
-      if (current.urbanGlow > 0.01) paintUrban?.(ctx, current.urbanGlow);
       if (current.fog > 0.01) {
         const haze = ctx.createRadialGradient(width / 2, height * 0.52, Math.min(width, height) * 0.08,
           width / 2, height * 0.52, Math.hypot(width, height) / 2);

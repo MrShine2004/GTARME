@@ -169,6 +169,24 @@ test('headlights reveal the road up to a wall and building windows spill outward
   assert(require('../dist/street-lamps.js').length > 3000);
 });
 
+test('urban sky brightens the ground between fixtures while a dark grid cell stays dark', () => {
+  assert.equal(environment.urbanAmbient(0), 0);
+  assert.equal(environment.urbanAmbient(0.12), 0);
+  assert(environment.urbanAmbient(80) > 0.56);
+  assert(environment.urbanAmbient(7) < environment.urbanAmbient(80) / 2);
+});
+
+test('simulated lamps keep their street spacing and the light fades gradually at long range', () => {
+  const first = [...night.streetLampOffsets(0, 40, 28)].map(({ offset }) => offset);
+  const rest = [...night.streetLampOffsets(40, 48, 28)].map(({ offset }) => offset + 40);
+  assert.deepEqual([...first, ...rest], [14, 42, 70]);
+  assert(night.lightFalloff(15 / 40, 0.47) > 0.45);
+  assert(night.lightFalloff(50 / 85, 0.58) > 0.35);
+  assert(night.lightFalloff(0.6, 0.58) > night.lightFalloff(0.95, 0.58));
+  assert(night.lightFalloff(0.99, 0.58) < 0.005);
+  assert.equal(night.lightFalloff(1, 0.58), 0);
+});
+
 test('a recent thunderstorm followed by openings in the low cloud gives more colorful dusk', () => {
   const sample = { time: [0, 3600, 7200, 10800, 14400], weather_code: [3, 95, 80, 2, 1], cloud_cover: [100, 98, 72, 36, 15] };
   const decodeSky = (code, total, low, high) => decode({ temperature_2m: 12, weather_code: code, wind_speed_10m: 2,

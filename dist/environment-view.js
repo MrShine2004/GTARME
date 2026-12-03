@@ -6,6 +6,7 @@
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const radianceGlow = (radiance) => Math.min(1, Math.log1p(Math.max(0, radiance || 0)) / Math.log(71));
+  const urbanAmbient = (radiance) => 0.63 * radianceGlow(Math.max(0, (radiance || 0) - 0.18)) ** 2.3;
 
   function vehicleTilt(slope, angle) {
     if (!slope) return { pitch: 0, roll: 0 };
@@ -88,9 +89,13 @@
       const alpha = Math.min(120, Math.abs(shade) * 560);
       return shade > 0 ? [238, 215, 164, alpha] : [15, 27, 44, alpha];
     });
-    const lights = patch(canvas, 600 / metersPerUnit, (x, y) => {
-      const glow = radianceGlow(radiance(x, y));
-      return glow ? [164, 127, 94, 35 * glow] : null;
+    const sky = patch(canvas, 600 / metersPerUnit, (x, y) => {
+      const spread = 850 / metersPerUnit;
+      const local = urbanAmbient(radiance(x, y));
+      const surrounding = (urbanAmbient(radiance(x - spread, y)) + urbanAmbient(radiance(x + spread, y)) +
+        urbanAmbient(radiance(x, y - spread)) + urbanAmbient(radiance(x, y + spread))) / 4;
+      const glow = local * 0.72 + surrounding * 0.28;
+      return glow > 0.002 ? [0, 0, 0, glow * 255] : null;
     });
 
     return {
@@ -124,9 +129,9 @@
         ctx.stroke(contourPatch.paths[1]);
         ctx.restore();
       },
-      lights(ctx, box, opacity) { lights(ctx, box, opacity, 0); },
+      lights(ctx, box, opacity) { sky(ctx, box, opacity, 0); },
     };
   }
 
-  return { create, radianceGlow, contours, vehicleTilt };
+  return { create, radianceGlow, urbanAmbient, contours, vehicleTilt };
 });
