@@ -23,6 +23,9 @@
   const windVolume = byId('windVolume');
   const weatherCover = byId('weatherCover');
   const weatherEffects = byId('weatherEffects');
+  const terrainContours = byId('terrainContours');
+  terrainContours.checked = readPreference('hm-drive-terrain-contours') !== 'off';
+  terrainContours.addEventListener('change', () => storePreference('hm-drive-terrain-contours', terrainContours.checked ? 'on' : 'off'));
   const graphicsQualityInput = byId('graphicsQuality');
   const manualGearboxInput = byId('manualGearbox');
   const gearControls = byId('gearControls');
@@ -521,16 +524,10 @@
       spanX * factorX, spanY * factorY, x, y, spanX, spanY);
   }
 
-  function paintRelief(ctx, left, top, right, bottom) {
-  }
-
   function paintLand(ctx, x, y) {
     const features = [...landIn(x, y, x + tileSize, y + tileSize)];
     for (const layer of landLayers) {
       if (layer === 'boundary') continue;
-      if (layer === 'streams') {
-        paintRelief(ctx, x, y, x + tileSize, y + tileSize);
-      }
       ctx.fillStyle = terrainPatterns[layer] || worldColors[layer];
       for (const feature of features) {
         if (feature.layer !== layer) continue;
@@ -888,8 +885,12 @@
 
   const groundHeight = window.WorldElevation.grid(window.ElevationData, geoGrid).sample;
   const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
-  const terrainWeather = window.EnvironmentView.create({ grade: gradeAt, metersPerUnit,
-    radiance: window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample });
+  const radianceAt = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
+  const environment = { grade: gradeAt, metersPerUnit, height: groundHeight, radiance: radianceAt };
+  const terrainWeather = window.EnvironmentView.create(environment);
+  const mapTerrain = window.EnvironmentView.create(environment);
+  const mapReliefSun = { altitude: 35, east: -Math.SQRT1_2, north: Math.SQRT1_2 };
+  const nightScene = window.NightScene.create({ layout: nightFixtures, walls: lightWalls });
   const groundWeather = window.SurfaceWeather.create({
     workBudgetMs: 3,
     ground: surfaceAt,
@@ -2436,10 +2437,106 @@
     return waterAt(x, y) ? null : gradeAt(x, y);
   }
 
+  const headlamps = [];
   let headlightStrength = 0;
+  let lampTiles;
+
+  function localBuildings(box) {
+    const buildings = new Set();
+    useTiles(box.left, box.top, box.right, box.bottom, (tile) => {
+      for (const building of tile.buildings) {
+        const b = building.bounds;
+        if (b.left <= box.right && b.right >= box.left && b.top <= box.bottom && b.bottom >= box.top) buildings.add(building);
+      }
+    }, false);
+    return buildings;
+  }
+
+  function lightRings(building) {
+    return building.rings || [window.WorldSight.rectangle(building.x, building.y,
+      building.width / 2, building.height / 2, building.angle)];
+  }
+
+  function lightWalls(x, y, range) {
+    const box = { left: x - range, right: x + range, top: y - range, bottom: y + range };
+    const edges = [];
+    for (const building of localBuildings(box)) edges.push(...window.WorldSight.walls(lightRings(building)));
+    return edges;
+  }
+
+  function mappedLamps(box) {
+    const size = 100;
+    const key = (x, y) => Math.floor(x / size) + ':' + Math.floor(y / size);
+    if (!lampTiles) {
+      lampTiles = new Map();
+      for (const [lon, lat] of window.StreetLamps) {
+        const lamp = { ...geoGrid.toWorld(lon, lat), range: 16 / metersPerUnit };
+        const cell = key(lamp.x, lamp.y);
+        if (!lampTiles.has(cell)) lampTiles.set(cell, []);
+        lampTiles.get(cell).push(lamp);
+      }
+    }
+    const lamps = [];
+    for (let y = Math.floor(box.top / size); y <= Math.floor(box.bottom / size); y++) {
+      for (let x = Math.floor(box.left / size); x <= Math.floor(box.right / size); x++) {
+        for (const lamp of lampTiles.get(`${x}:${y}`) || []) {
+          if (lamp.x >= box.left && lamp.x <= box.right && lamp.y >= box.top && lamp.y <= box.bottom) lamps.push(lamp);
+        }
+      }
+    }
+    return lamps;
+  }
+
+  function nightFixtures(box) {
+    const { hash, facadeWindows } = window.NightScene;
+    const nearbyMapped = mappedLamps({ left: box.left - 60, top: box.top - 60, right: box.right + 60, bottom: box.bottom + 60 });
+    const lamps = nearbyMapped.filter(({ x, y }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom && dry(x, y) && !hitsBuilding(x, y));
+    const houses = [...localBuildings(box)];
+    const spacing = 38 / metersPerUnit;
+    for (let row = Math.floor(box.top / spacing); row <= Math.floor(box.bottom / spacing); row++) {
+      for (let col = Math.floor(box.left / spacing); col <= Math.floor(box.right / spacing); col++) {
+        const x = (col + 0.5) * spacing, y = (row + 0.5) * spacing;
+        const radiance = radianceAt(x, y) || 0;
+        if (radiance < 0.27 || hash(col, row) > 0.29 + window.EnvironmentView.radianceGlow(radiance) * 0.69) continue;
+        const urban = houses.some((building) => Math.abs(building.x - x) < 51 && Math.abs(building.y - y) < 51);
+        if (!urban) continue;
+        let nearest, best = 23;
+        for (const segment of tileAt(x, y).segments) {
+          const { road } = segment;
+          if (road.bridge || road.lit === 'no' || !/^(primary|secondary|tertiary|residential|living_street|unclassified)$/.test(road.kind) ||
+              !['asphalt', 'stone'].includes(road.paving)) continue;
+          const gap = segmentDistance(x, y, segment);
+          if (gap < best) { nearest = segment; best = gap; }
+        }
+        if (!nearest) continue;
+        const along = segmentPosition(x, y, nearest), side = hash(row, col + 7109) > 0.5 ? 1 : -1;
+        const offset = (nearest.road.width / 2 + 1.45) * side / nearest.length;
+        const px = nearest.x + nearest.dx * along - nearest.dy * offset;
+        const py = nearest.y + nearest.dy * along + nearest.dx * offset;
+        if (Math.floor(px / spacing) !== col || Math.floor(py / spacing) !== row ||
+            nearbyMapped.some((lamp) => distance(lamp.x, lamp.y, px, py) < 58) ||
+            lamps.some((lamp) => distance(lamp.x, lamp.y, px, py) < 19) ||
+            !dry(px, py) || hitsBuilding(px, py) || roadClearance(px, py) < 0.3) continue;
+        lamps.push({ x: px, y: py, range: 13 / metersPerUnit });
+      }
+    }
+    const revealed = new Set(survivalWorld?.revealed || []);
+    const rooms = (survivalWorld?.buildings || []).filter(({ id }) => revealed.has(id));
+    const windows = houses.flatMap((building) => {
+      const rings = lightRings(building);
+      if (rooms.some(({ door }) => window.DriveGeography.containsBuilding(rings,
+        door.wallX - door.nx * 0.35, door.wallY - door.ny * 0.35))) return [];
+      const glow = window.EnvironmentView.radianceGlow(radianceAt(building.x, building.y));
+      const occupation = /apartments|house|residential|detached/.test(building.kind) ? 0.16 : 0.07;
+      return facadeWindows(building, rings, window.DriveGeography.containsBuilding)
+        .map((entry) => ({ ...entry, occupancy: occupation + glow * 0.46 }));
+    });
+    return { lamps, windows };
+  }
 
   function paintScene(dt, sun, direct = 0) {
-    headlightStrength = sun ? clamp(sun.night * 0.85 + (1 - direct) * 0.13, 0, 0.95) : 0;
+    headlamps.length = 0;
+    headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
     const center = Math.min(viewportWidth, viewportHeight);
     const focus = activeActor();
     const altitude = focus.altitude || 0;
@@ -2498,6 +2595,7 @@
       view.restore();
     }
     if (sun) terrainWeather.relief(view, bounds, sun, direct);
+    if (sun && terrainContours.checked) terrainWeather.contours(view, bounds);
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     paintTrees(bounds, online || googleOnly || photo.length > 0);
@@ -2619,8 +2717,14 @@
     view.translate(vehicle.x, vehicle.y);
     view.rotate(vehicle.angle);
     view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
-    const lightsOn = options.headlights ?? (Math.abs(vehicle.speed || 0) > 0.35);
-    art.drawCar(view, 0, 0, 0, { ...options, headlights: lightsOn ? headlightStrength : 0,
+    const lightsOn = options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35);
+    if (lightsOn && headlightStrength > 0.08) {
+      const length = model.lengthM * 0.47 / metersPerUnit;
+      headlamps.push({ x: vehicle.x + Math.cos(vehicle.angle) * length, y: vehicle.y + Math.sin(vehicle.angle) * length,
+        angle: vehicle.angle, power: headlightStrength, range: 41 / metersPerUnit, half: 0.43 });
+    }
+    const tilt = window.EnvironmentView.vehicleTilt(groundGrade(vehicle.x, vehicle.y), vehicle.angle);
+    art.drawCar(view, 0, 0, 0, { ...options, tilt, headlights: lightsOn ? headlightStrength : 0,
       reversing: vehicle.speed < -0.4 || vehicle.reverse });
     view.restore();
   }
@@ -2917,7 +3021,6 @@
   function paintMapGround(ctx, box, scale, districtView) {
     ctx.fillStyle = '#273733';
     ctx.fillRect(0, 0, width, height);
-    paintRelief(ctx, box.left, box.top, box.right, box.bottom);
     paintRaster(ctx, landCover, box.left, box.top, box.right, box.bottom);
     const features = districtView ? null : [...landIn(box.left, box.top, box.right, box.bottom)];
     const styles = { fields: '#4c4f35', forests: '#304839', parks: '#36523d', water: '#285361' };
@@ -3114,6 +3217,10 @@
     ctx.scale(scale, scale);
     if (!online && (!full || !googleOnly)) paintMapGround(ctx, box, scale, districtView);
     for (const layer of photo) paintRaster(ctx, layer, box.left, box.top, box.right, box.bottom);
+    if (full && terrainContours.checked) {
+      mapTerrain.relief(ctx, box, mapReliefSun, 0.9);
+      if (scale > 0.15) mapTerrain.contours(ctx, box, scale);
+    }
     if (!full || !google && !googleOnly) {
       if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView);
       paintFerryRoutes(ctx, scale);
@@ -4390,6 +4497,12 @@
           ctx.setTransform(scale, 0, 0, scale, -scene.left * scale, -scene.top * scale);
           terrainWeather.lights(ctx, scene, intensity);
           ctx.restore();
+        }, (ctx, darkness, fixtures) => {
+          headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
+          const localHour = (new Date(worldTime).getUTCHours() + 3) % 24;
+          nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
+            revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}` },
+          darkness, fixtures, conditions, headlamps, localHour < 5);
         });
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);

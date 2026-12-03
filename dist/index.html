@@ -23,6 +23,8 @@
   <script src="night-radiance-data.js" defer></script>
   <script src="world-elevation.js" defer></script>
   <script src="environment-view.js" defer></script>
+  <script src="street-lamps.js" defer></script>
+  <script src="night-scene.js" defer></script>
   <script src="advanced-data.js" defer></script>
   <script src="car-models.js" defer></script>
   <script src="vehicle-seats.js" defer></script>
@@ -333,9 +335,10 @@
           <a class="map-attribution" href="map-sources.html" target="_blank" rel="noopener">Источники карты и освещения</a>
         </section>
         <fieldset class="satellite-overlay-settings">
-          <legend>Игровые объекты поверх снимков</legend>
+          <legend>Слои карты</legend>
           <label><input id="overlayRoads" type="checkbox" checked> Дороги</label>
           <label><input id="overlayBuildings" type="checkbox" checked> Заливка контуров зданий</label>
+          <label><input id="terrainContours" type="checkbox" checked> Горизонтали рельефа через 10 м</label>
           <label><input id="overlayTrees" type="checkbox" checked> Деревья</label>
         </fieldset>
         <label class="setting-row">Снег и влажность на поверхности

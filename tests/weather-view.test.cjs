@@ -6,6 +6,7 @@ const { decode, stormClearing } = require('../dist/weather.js');
 const { daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, create, clock, formatTime } = require('../dist/weather-view.js');
 const elevation = require('../dist/world-elevation.js');
 const environment = require('../dist/environment-view.js');
+const night = require('../dist/night-scene.js');
 const physics = require('../dist/driving-physics.js');
 const { models } = require('../dist/car-models.js');
 const { world } = require('../dist/geography.js');
@@ -137,6 +138,35 @@ test('the same terrain slope opposes climbing and aids descent without inclining
   assert.equal(move(0, slope, 'lakeIce'), move(0, null, 'lakeIce'));
   assert.equal(physics.step({ ...car, speed: 0, angle: 0 }, models.vaz2107, 0.016, () => 'asphalt', {},
     { throttle: 0, turn: 0, metersPerUnit: 1, grade: slope }).x, 0);
+});
+
+test('terrain contours follow altitude, and the car pitch and roll follow the facing direction', () => {
+  const lines = environment.contours((x) => 90 + x / 2, { left: 0, top: 0, right: 60, bottom: 60 }, 15);
+  assert.deepEqual([...new Set(lines.map(({ level }) => level))], [100, 110, 120]);
+  assert(lines.every(({ level, from, to }) => from[0] === 2 * (level - 90) && to[0] === from[0]));
+  const east = environment.vehicleTilt({ x: 0.1, y: 0 }, 0);
+  const west = environment.vehicleTilt({ x: 0.1, y: 0 }, Math.PI);
+  const south = environment.vehicleTilt({ x: 0.1, y: 0 }, Math.PI / 2);
+  assert(east.pitch > 0.09 && west.pitch < -0.09);
+  assert(Math.abs(south.pitch) < 1e-8 && south.roll < -0.09);
+});
+
+test('headlights reveal the road up to a wall and building windows spill outward', () => {
+  const beam = { x: 0, y: 0, angle: 0, half: 0.4, range: 40 };
+  const wall = [[12, -12, 0, 24]];
+  const free = night.beamPath(beam, []);
+  const blocked = night.beamPath(beam, wall);
+  assert(free[12][0] > 39);
+  assert(blocked.every(([x]) => x <= 12 + 1e-9));
+  const room = [[[-5, -4], [5, -4], [5, 4], [-5, 4]]];
+  const inside = (_, x, y) => Math.abs(x) < 5 && Math.abs(y) < 4;
+  const windows = night.facadeWindows({ width: 10, height: 8 }, room, inside);
+  assert(windows.length >= 4);
+  for (const window of windows) {
+    assert(!inside(room, window.x, window.y));
+    assert(inside(room, window.x - Math.cos(window.angle), window.y - Math.sin(window.angle)));
+  }
+  assert(require('../dist/street-lamps.js').length > 3000);
 });
 
 test('a recent thunderstorm followed by openings in the low cloud gives more colorful dusk', () => {

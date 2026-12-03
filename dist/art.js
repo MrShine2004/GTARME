@@ -261,22 +261,16 @@
       polygon(ctx, [-14, -3.8, -27, -2.5, -22, 0, -27, 2.5, -14, 3.8], flame);
     }
 
-    if (options.headlights > 0.025) {
-      const glow = ctx.createLinearGradient(14, 0, 53, 0);
-      glow.addColorStop(0, `rgba(255, 230, 174, ${0.8 * options.headlights})`);
-      glow.addColorStop(0.48, `rgba(255, 225, 151, ${0.3 * options.headlights})`);
-      glow.addColorStop(1, 'rgba(255, 225, 151, 0)');
-      for (const side of [-1, 1]) {
-        polygon(ctx, [14, side * 3.2, 14, side * 5.6, 53, side * 14, 53, side * 2.1], glow);
-      }
-    }
-
+    const pitch = Math.max(-0.28, Math.min(0.28, (options.tilt?.pitch || 0) * 2.6));
+    const roll = Math.max(-0.28, Math.min(0.28, (options.tilt?.roll || 0) * 2.6));
     ctx.fillStyle = '#171c23';
     const tireLength = offroad ? 6.1 : 5.4;
     for (const wheel of [-axle, axle]) {
       ctx.fillRect(wheel - tireLength / 2, -8, tireLength, 2.65);
       ctx.fillRect(wheel - tireLength / 2, 5.35, tireLength, 2.65);
     }
+    ctx.transform(1 - Math.abs(pitch) * 0.33, pitch * 0.20, roll * 0.25, 1 - Math.abs(roll) * 0.22,
+      -pitch * 11, -roll * 9);
 
     const paint = ctx.createLinearGradient(0, -7, 0, 7);
     const colors = carPalette(options.color);
@@ -293,6 +287,17 @@
     ctx.lineWidth = 0.8;
     ctx.strokeStyle = colors.seam;
     ctx.stroke();
+    if (Math.abs(pitch) + Math.abs(roll) > 0.025) {
+      ctx.save();
+      ctx.clip();
+      const shade = ctx.createLinearGradient(-pitch * 45, -roll * 33, pitch * 45, roll * 33);
+      const depth = Math.min(0.29, Math.hypot(pitch, roll) * 1.25);
+      shade.addColorStop(0, `rgba(242,225,197,${depth * 0.76})`);
+      shade.addColorStop(1, `rgba(10,20,32,${depth})`);
+      ctx.fillStyle = shade;
+      ctx.fillRect(-16, -8, 32, 16);
+      ctx.restore();
+    }
 
     polygon(ctx, [-15.1, -4.3, -13.6, -5.3, -13.8, 5.3, -15.1, 4.3], '#25242b');
     polygon(ctx, [13.55, -5.1, 15.1, -4.15, 15.35, 4.05, 13.6, 5.1], '#272630');

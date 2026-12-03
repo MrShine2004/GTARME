@@ -7,6 +7,42 @@
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const radianceGlow = (radiance) => Math.min(1, Math.log1p(Math.max(0, radiance || 0)) / Math.log(71));
 
+  function vehicleTilt(slope, angle) {
+    if (!slope) return { pitch: 0, roll: 0 };
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    return { pitch: Math.atan(slope.x * cos + slope.y * sin), roll: Math.atan(-slope.x * sin + slope.y * cos) };
+  }
+
+  function contours(height, bounds, step) {
+    const lines = [];
+    const columns = Math.ceil((bounds.right - bounds.left) / step), rows = Math.ceil((bounds.bottom - bounds.top) / step);
+    const coords = Array.from({ length: rows + 1 }, (_, y) => Array.from({ length: columns + 1 }, (_, x) => {
+      const px = bounds.left + x * step, py = bounds.top + y * step;
+      return [px, py, height(px, py)];
+    }));
+    for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) {
+      const nodes = [coords[y][x], coords[y][x + 1], coords[y + 1][x + 1], coords[y + 1][x]];
+      const heights = nodes.map((node) => node[2]);
+      if (heights.some((z) => z === null)) continue;
+      const first = Math.floor(Math.min(...heights) / 10) * 10 + 10;
+      const last = Math.max(...heights);
+      for (let level = first; level <= last; level += 10) {
+        const crossings = [];
+        for (let i = 0; i < 4; i++) {
+          const a = nodes[i], b = nodes[(i + 1) % 4];
+          if ((a[2] < level) === (b[2] < level)) continue;
+          const t = (level - a[2]) / (b[2] - a[2]);
+          crossings.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+        if (crossings.length === 4 && (heights.reduce((sum, z) => sum + z, 0) / 4 < level) === (heights[0] < level)) {
+          crossings.unshift(crossings.pop());
+        }
+        for (let i = 0; i + 1 < crossings.length; i += 2) lines.push({ level, from: crossings[i], to: crossings[i + 1] });
+      }
+    }
+    return lines;
+  }
+
   // Raster patches are tied to world coordinates and rebuilt only after crossing their padded bounds.
   function patch(makeCanvas, spacing, colorAt) {
     let previous;
@@ -42,18 +78,19 @@
     };
   }
 
-  function create({ grade, radiance, metersPerUnit = 1, canvas = () => document.createElement('canvas') }) {
+  function create({ grade, height, radiance, metersPerUnit = 1, canvas = () => document.createElement('canvas') }) {
     let sunDirection;
+    let contourPatch;
     const relief = patch(canvas, 150 / metersPerUnit, (x, y) => {
       const slope = grade(x, y);
       const shade = -(slope.x * sunDirection.x + slope.y * sunDirection.y);
       if (Math.abs(shade) < 0.001) return null;
-      const alpha = Math.min(95, Math.abs(shade) * 275);
+      const alpha = Math.min(120, Math.abs(shade) * 560);
       return shade > 0 ? [238, 215, 164, alpha] : [15, 27, 44, alpha];
     });
     const lights = patch(canvas, 600 / metersPerUnit, (x, y) => {
       const glow = radianceGlow(radiance(x, y));
-      return glow ? [174, 135, 99, 68 * glow] : null;
+      return glow ? [164, 127, 94, 35 * glow] : null;
     });
 
     return {
@@ -63,9 +100,33 @@
         sunDirection = { x: x / 24, y: y / 24 };
         relief(ctx, box, opacity, `${x}:${y}`);
       },
+      contours(ctx, box, mapScale) {
+        const span = Math.max(box.right - box.left, box.bottom - box.top);
+        const step = 56 / metersPerUnit * Math.max(1, Math.ceil(span * metersPerUnit / (40 * 56)));
+        if (!contourPatch || contourPatch.step !== step || box.left < contourPatch.left || box.top < contourPatch.top ||
+            box.right > contourPatch.right || box.bottom > contourPatch.bottom) {
+          const bounds = { left: Math.floor(box.left / step - 2) * step, top: Math.floor(box.top / step - 2) * step,
+            right: Math.ceil(box.right / step + 2) * step, bottom: Math.ceil(box.bottom / step + 2) * step };
+          const paths = [new Path2D(), new Path2D()];
+          for (const { level, from, to } of contours(height, bounds, step)) {
+            const path = paths[Number(level % 50 === 0)];
+            path.moveTo(...from);
+            path.lineTo(...to);
+          }
+          contourPatch = { ...bounds, step, paths };
+        }
+        ctx.save();
+        ctx.lineWidth = mapScale ? 0.6 / mapScale : 0.33 / metersPerUnit;
+        ctx.strokeStyle = 'rgba(232,209,165,0.29)';
+        ctx.stroke(contourPatch.paths[0]);
+        ctx.lineWidth = mapScale ? 1.15 / mapScale : 0.64 / metersPerUnit;
+        ctx.strokeStyle = 'rgba(230,199,147,0.40)';
+        ctx.stroke(contourPatch.paths[1]);
+        ctx.restore();
+      },
       lights(ctx, box, opacity) { lights(ctx, box, opacity, 0); },
     };
   }
 
-  return { create, radianceGlow };
+  return { create, radianceGlow, contours, vehicleTilt };
 });

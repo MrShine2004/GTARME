@@ -114,16 +114,17 @@
     const glow = sun.twilight * opening * haze;
     const snow = cap(conditions.snow || 0);
     const lunar = cap(moon) * opening * haze * sun.night;
-    const twilightDim = cap((12 - (sun.altitude ?? 2)) / 14) * (1 - sun.night) * 0.08;
+    const twilightDim = (1 - smooth(((sun.altitude ?? 2) + 1) / 12)) * (1 - sun.night) * 0.4;
     const artificial = Number.isFinite(sun.altitude) ? 1 - smooth((sun.altitude + 9) / 12) : sun.night;
     return {
-      darkness: Math.min(0.91, sun.night * (0.78 - snow * 0.045) - lunar * (0.15 + snow * 0.075) +
+      darkness: Math.min(0.97, sun.night * (0.91 - snow * 0.027) - lunar * (0.13 + snow * 0.063) +
         twilightDim + low * 0.12 + storm * 0.22),
       cloud: cloud * 0.06 + storm * 0.08,
       warmth: glow * (sun.descending ? 0.18 : 0.13) * (1 + clearing * 0.45),
       afterglow: (sun.descending ? 1 : 0.38) * glow * (high * 0.19 + clearing * 0.32),
       direct: smooth(((sun.altitude ?? 15) + 1) / 14) * opening * haze,
       urbanGlow: artificial * (0.68 + low * 0.24 + fog * 0.18 + snow * 0.16 + cap(conditions.wet || 0) * 0.09),
+      fixtures: cap(artificial + storm * 0.25),
       east: sun.east || 0, north: sun.north || 0,
     };
   }
@@ -131,7 +132,7 @@
   function create(reducedMotion = false) {
     let current = null;
     let seconds = 0;
-    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1, moon = 0, paintUrban) {
+    function paint(ctx, frame, conditions, sun, effects = 1, particleDensity = 1, moon = 0, paintUrban, paintNight) {
       const { width, height, ratio, dt } = frame;
       if (!width || !height) return;
       seconds += dt;
@@ -146,8 +147,11 @@
       ctx.save();
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       if (current.darkness > 0.002) {
-        ctx.fillStyle = `rgba(18,30,59,${current.darkness})`;
-        ctx.fillRect(0, 0, width, height);
+        if (paintNight) paintNight(ctx, current.darkness, current.fixtures);
+        else {
+          ctx.fillStyle = `rgba(5,9,19,${current.darkness})`;
+          ctx.fillRect(0, 0, width, height);
+        }
       }
       if (current.cloud > 0.002) {
         ctx.fillStyle = `rgba(52,68,83,${current.cloud})`;
