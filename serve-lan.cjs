@@ -15,7 +15,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { pipeline } = require('node:stream');
-const { createGzip } = require('node:zlib');
+const { createGzip, gzip: gzipBody } = require('node:zlib');
 const { createHash, timingSafeEqual } = require('node:crypto');
 
 try {
@@ -114,15 +114,16 @@ const conditionsAt = require('./world-weather.cjs').create(district);
 console.log('[BOOT] Модули успешно загружены.');
 
 const [hostArgument, portArgument = '8080'] = process.argv.slice(2);
-const isCloud = Boolean(process.env.PORT);
+const environmentHost = process.env.HOST?.trim();
+const isCloud = Boolean(process.env.PORT || environmentHost);
 
 let host, port;
 const lanSubnets = new Map();
 
 if (isCloud) {
-  host = '0.0.0.0';
-  port = Number(process.env.PORT);
-  console.log(`[BOOT] Облачный режим Layero. Слушаем: ${host}:${port}`);
+  host = environmentHost || '0.0.0.0';
+  port = Number(process.env.PORT || portArgument);
+  console.log(`[BOOT] Серверный режим. Слушаем: ${host}:${port}`);
 } else {
   const adapters = Object.values(os.networkInterfaces()).flat().filter(({ family }) => family === 'IPv4');
   const addresses = hostArgument === '--lan' ?
@@ -347,6 +348,32 @@ function multiplayerSnapshot(now = Date.now()) {
     gameSettings: { trafficDensity: gameSettings.trafficDensity } };
 }
 
+function acceptsGzip(request) {
+  return (request.headers['accept-encoding'] || '').split(',').some((item) => {
+    const [encoding, ...parameters] = item.trim().toLowerCase().split(';');
+    return encoding === 'gzip' && !parameters.some((parameter) => /^\s*q=0(?:\.0*)?\s*$/.test(parameter));
+  });
+}
+
+let snapshotCompressing = 0;
+function sendGameSnapshot(request, response, snapshot) {
+  const body = JSON.stringify(snapshot);
+  response.setHeader('Vary', 'Accept-Encoding');
+  function finish(payload, compressed) {
+    if (response.destroyed) return;
+    if (compressed) response.setHeader('Content-Encoding', 'gzip');
+    response.setHeader('Content-Length', Buffer.byteLength(payload));
+    response.end(payload);
+  }
+  if (body.length < 8192 || snapshotCompressing >= 2 || !acceptsGzip(request)) return finish(body, false);
+  snapshotCompressing++;
+  gzipBody(body, { level: 1 }, (error, compressed) => {
+    snapshotCompressing--;
+    if (error || compressed.length >= Buffer.byteLength(body)) finish(body, false);
+    else finish(compressed, true);
+  });
+}
+
 // --- СОЗДАНИЕ HTTP СЕРВЕРА ---
 console.log('[BOOT] Создание HTTP-сервера...');
 const server = http.createServer((request, response) => {
@@ -394,7 +421,7 @@ const server = http.createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     if (request.method === 'GET') {
-      response.end(JSON.stringify({ ...multiplayerSnapshot(), ...fleet.snapshot() }));
+      sendGameSnapshot(request, response, { ...multiplayerSnapshot(), ...fleet.snapshot() });
       return;
     }
     if (request.method === 'POST') {
@@ -449,8 +476,8 @@ const server = http.createServer((request, response) => {
             players.set(data.id, player);
             if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
             const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
-            response.end(JSON.stringify({ ...snapshot, players: activePlayers(now, true), vehicleCorrection: player.vehicleCorrection, worldTime: now,
-              weather: conditionsAt(player.x, player.y, now) }));
+            sendGameSnapshot(request, response, { ...snapshot, players: activePlayers(now, true), vehicleCorrection: player.vehicleCorrection, worldTime: now,
+              weather: conditionsAt(player.x, player.y, now) });
             return;
           }
           if (previous?.exploring) exploration.disconnect(data.id, now);
@@ -465,8 +492,8 @@ const server = http.createServer((request, response) => {
             }
             players.set(data.id, player);
             const battle = joinedSession.battle ? survival.battleSessions.snapshot(joinedSession, data.id, now) : undefined;
-            response.end(JSON.stringify({ ...(coop ? { survival: coop, weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) } : {}),
-              battle, battleError, worldTime: now }));
+            sendGameSnapshot(request, response, { ...(coop ? { survival: coop, weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) } : {}),
+              battle, battleError, worldTime: now });
             return;
           }
           if (mode === 'foot' && previous?.bodyCorrection && previous.bodyCorrection !== data.bodyAck) {
@@ -494,7 +521,7 @@ const server = http.createServer((request, response) => {
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
           }
-          response.end(JSON.stringify(snapshot));
+          sendGameSnapshot(request, response, snapshot);
         } catch { response.writeHead(400).end(); }
       });
       return;
@@ -522,11 +549,7 @@ const server = http.createServer((request, response) => {
     }
 
     const text = type.startsWith('text/') || type.startsWith('application/json');
-    const acceptsGzip = (request.headers['accept-encoding'] || '').split(',').some((item) => {
-      const [encoding, ...parameters] = item.trim().split(';');
-      return encoding === 'gzip' && !parameters.some((parameter) => /^\s*q=0(?:\.0*)?\s*$/.test(parameter));
-    });
-    const gzip = text && stat.size > 16384 && acceptsGzip;
+    const gzip = text && stat.size > 16384 && acceptsGzip(request);
     const etag = `"${stat.size}-${stat.mtimeMs}-${gzip ? 'gzip' : 'plain'}"`;
     const headers = {
       'Content-Type': type,
@@ -654,11 +677,12 @@ if (save) {
 console.log('[BOOT] Попытка запустить сервер...');
 server.listen(port, host, () => {
   const boundPort = server.address().port;
-  const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort}` :
+  const base = isCloud ? `[SUCCESS] Слушаем порт ${boundPort} — http://${net.isIPv6(host) ? `[${host}]` : host}:${boundPort}/` :
     [...lanSubnets.keys()].map((address) => `http://${address}:${boundPort}/`).join('\n');
   console.log(base);
   
   // ХАК: Ждем 5 секунд, чтобы Layero успел получить ответ 200 OK на свой GET /.
   // Только потом запускаем тяжелую инициализацию, которая заморозит сервер на 10-15 секунд.
-  setTimeout(initGame, 5000); 
+  if (isCloud && !environmentHost) setTimeout(initGame, 5000);
+  else setImmediate(initGame);
 });

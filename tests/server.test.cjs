@@ -10,7 +10,8 @@ const { sites } = require('../fleet-sites.json');
 
 test('Node routes, shared vehicles, and cooperative survival for multiple clients', { timeout: 100000 }, async (t) => {
   const env = { ...process.env };
-  delete env.PORT;
+  env.PORT = '0';
+  env.HOST = '127.0.0.1';
   env.GOOGLE_MAPS_PERMITTED = 'false';
   env.MAP_PROFILE = 'standard';
   env.GAME_TRAFFIC_DENSITY = '45';
@@ -19,7 +20,7 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   env.GAME_ADMIN_PASSWORD = 'server-test-admin-password';
   delete env.SURVIVAL_SAVE_FILE;
   const root = path.resolve(__dirname, '..');
-  const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], { cwd: root, env });
+  const server = spawn(process.execPath, ['serve-lan.cjs'], { cwd: root, env });
   t.after(() => server.kill());
   let errorOutput = '';
   server.stderr.on('data', (chunk) => { errorOutput += chunk; });
@@ -379,6 +380,18 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   const after = await request('/multiplayer').then((r) => r.json());
   assert.equal(after.gameSettings.trafficDensity, 0);
   assert(after.vehicles.every(({ traffic, npcDriver }) => !traffic || !npcDriver));
+
+  const state = { ...player(57825), y: 114225, mode: 'foot' };
+  const withEncoding = (encoding) => request('/multiplayer', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept-Encoding': encoding }, body: JSON.stringify(state) });
+  const compressed = await withEncoding('gzip');
+  assert.equal(compressed.headers.get('content-encoding'), 'gzip');
+  assert.equal(compressed.headers.get('vary'), 'Accept-Encoding');
+  const compressedSupplies = (await compressed.json()).combatSupplies;
+  assert(compressedSupplies.points.length);
+  const identity = await withEncoding('gzip;q=0');
+  assert.equal(identity.headers.get('content-encoding'), null);
+  assert.deepEqual((await identity.json()).combatSupplies, compressedSupplies);
 
 });
 
