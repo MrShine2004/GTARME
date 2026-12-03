@@ -1,47 +1,12 @@
 'use strict';
 
-const RoadTraffic = require('./dist/traffic.js');
-const { district } = require('./world-geography.cjs');
+const { roadIndex } = require('./world-road-index.cjs');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const size = 300;
 
 function createRoadRoutes(safe) {
-  const segments = [];
-  const cells = new Map();
-  const nodes = new Map();
-  function node(x, y) {
-    const key = `${x}:${y}`;
-    if (!nodes.has(key)) nodes.set(key, { x, y, links: [] });
-    return nodes.get(key);
-  }
-  for (const source of district.roads) {
-    const road = { ...source, width: source.width || (source.name ? 7 : 4.5), paving: RoadTraffic.pavement(source) };
-    for (let i = 1; i < road.points.length; i++) {
-      const [x, y] = road.points[i - 1], [endX, endY] = road.points[i];
-      const dx = endX - x, dy = endY - y, length = Math.hypot(dx, dy);
-      if (length < 0.02) continue;
-      const a = node(x, y), b = node(endX, endY);
-      const segment = { x, y, endX, endY, dx, dy, length, road, a, b };
-      a.links.push({ to: b, segment });
-      b.links.push({ to: a, segment });
-      segments.push(segment);
-      for (let cx = Math.floor(Math.min(x, endX) / size); cx <= Math.floor(Math.max(x, endX) / size); cx++) {
-        for (let cy = Math.floor(Math.min(y, endY) / size); cy <= Math.floor(Math.max(y, endY) / size); cy++) {
-          const key = `${cx}:${cy}`;
-          if (!cells.has(key)) cells.set(key, []);
-          cells.get(key).push(segment);
-        }
-      }
-    }
-  }
+  const index = roadIndex();
   function nearby({ left, top, right, bottom }) {
-    const result = new Set();
-    for (let x = Math.floor(left / size); x <= Math.floor(right / size); x++) {
-      for (let y = Math.floor(top / size); y <= Math.floor(bottom / size); y++) {
-        for (const segment of cells.get(`${x}:${y}`) || []) result.add(segment);
-      }
-    }
-    return result;
+    return index.nearby({ left, top, right, bottom });
   }
   function clear(a, b) {
     const n = Math.max(1, Math.ceil(distance(a, b) / 3));
@@ -52,7 +17,7 @@ function createRoadRoutes(safe) {
   }
   function allowed(segment, type) {
     const { kind, oneway } = segment.road;
-    return segment.road.width >= (type === 'police' ? 4.1 : type === 'van' ? 3.3 : 2.6) &&
+    return segment.length >= 0.02 && segment.road.width >= (type === 'police' ? 4.1 : type === 'van' ? 3.3 : 2.6) &&
       (kind !== 'track' || !['van', 'police'].includes(type)) && !oneway && !kind.includes('_link');
   }
   function snaps(point, range, type, link) {
@@ -65,10 +30,10 @@ function createRoadRoutes(safe) {
       }).filter((item) => item.gap <= range).sort((a, b) => a.gap - b.gap).slice(0, 12)
       .filter(({ snap }) => link ? clear(point, snap) : safe(snap)).slice(0, 3);
   }
-  const checked = new WeakMap();
+  const checked = new Uint8Array(index.edgeCount);
   function usable(segment) {
-    if (!checked.has(segment)) checked.set(segment, clear(segment.a, segment.b));
-    return checked.get(segment);
+    if (!checked[segment.id]) checked[segment.id] = clear(index.coordinate(segment.a), index.coordinate(segment.b)) ? 1 : 2;
+    return checked[segment.id] === 1;
   }
   function path(from, to, { type, goalOnRoad = false, maxDistance = 10000 } = {}) {
     const starts = snaps(from, 18, type, true);
@@ -80,23 +45,26 @@ function createRoadRoutes(safe) {
       if (cost >= (g.get(toNode) ?? maxDistance)) return;
       g.set(toNode, cost);
       back.set(toNode, previous);
-      queue.push({ node: toNode, cost, score: cost + (toNode === finish ? 0 : Math.max(0, distance(toNode, to) - (goalOnRoad ? 120 : 0))) });
+      queue.push({ node: toNode, cost, score: cost + (toNode === finish ? 0 : Math.max(0,
+        distance(index.coordinate(toNode), to) - (goalOnRoad ? 120 : 0))) });
     }
     const goals = new Map();
     for (const entry of ends) {
       for (const node of [entry.segment.a, entry.segment.b]) {
-        if (!clear(node, entry.snap)) continue;
-        const cost = distance(node, entry.snap) + (goalOnRoad ? 0 : entry.gap);
+        const point = index.coordinate(node);
+        if (!clear(point, entry.snap)) continue;
+        const cost = distance(point, entry.snap) + (goalOnRoad ? 0 : entry.gap);
         if (cost < (goals.get(node)?.cost ?? Infinity)) goals.set(node, { ...entry, cost });
       }
     }
     for (const start of starts) {
-      for (const end of ends) if (end.segment === start.segment && clear(start.snap, end.snap)) {
+      for (const end of ends) if (end.segment.id === start.segment.id && clear(start.snap, end.snap)) {
         add(finish, start.gap + distance(start.snap, end.snap) + (goalOnRoad ? 0 : end.gap),
           { nodes: [from, start.snap, end.snap, ...(goalOnRoad ? [] : [to])] });
       }
       for (const node of [start.segment.a, start.segment.b]) {
-        if (clear(start.snap, node)) add(node, start.gap + distance(start.snap, node), { nodes: [from, start.snap] });
+        const point = index.coordinate(node);
+        if (clear(start.snap, point)) add(node, start.gap + distance(start.snap, point), { nodes: [from, start.snap] });
       }
     }
     for (let inspected = 0; queue.items.length && inspected < 9500; inspected++) {
@@ -105,13 +73,14 @@ function createRoadRoutes(safe) {
       if (node === finish) {
         const remaining = back.get(finish);
         const result = remaining.nodes.slice();
-        for (let cursor = remaining.previous; cursor; cursor = back.get(cursor).previous) result.unshift(...back.get(cursor).nodes);
+        for (let cursor = remaining.previous; cursor !== undefined; cursor = back.get(cursor).previous) result.unshift(...back.get(cursor).nodes);
         return result.map(({ x, y }) => ({ x, y })).filter((point, index, all) => !index || distance(point, all[index - 1]) > 0.2);
       }
       const goal = goals.get(node);
-      if (goal) add(finish, cost + goal.cost, { previous: node, nodes: [node, goal.snap, ...(goalOnRoad ? [] : [to])] });
-      for (const { to, segment } of node.links) {
-        if (allowed(segment, type) && usable(segment)) add(to, cost + segment.length, { previous: node, nodes: [node] });
+      const point = index.coordinate(node);
+      if (goal) add(finish, cost + goal.cost, { previous: node, nodes: [point, goal.snap, ...(goalOnRoad ? [] : [to])] });
+      for (const { to, segment } of index.links(node)) {
+        if (allowed(segment, type) && usable(segment)) add(to, cost + segment.length, { previous: node, nodes: [point] });
       }
     }
     return null;
@@ -119,7 +88,7 @@ function createRoadRoutes(safe) {
   function roadPoint(point, type) {
     return snaps(point, 60, type, false)[0]?.snap;
   }
-  return { segments, nearby, path, roadPoint };
+  return { nearby, path, roadPoint, connections: (segment, forward) => index.links(forward ? segment.b : segment.a) };
 }
 
 class MinQueue {

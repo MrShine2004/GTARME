@@ -8,7 +8,6 @@ const manifest = require('./dist/geography-regions.js');
 const size = 128;
 const empty = [];
 const chunks = new Map();
-const localCells = new Map();
 const collisionRegions = manifest.regions.filter((region) => !region.decorationOnly).map((region) => ({
   ...region,
   tiles: region.buildingTiles ? Object.fromEntries(region.buildingTiles.map((key) => [key, region.tiles[key]])) : region.tiles,
@@ -32,11 +31,19 @@ const within = (bounds, box) => bounds.left <= box.right && bounds.right >= box.
 
 function readBuildings(filename, regionId) {
   const cacheKey = `${regionId}:${filename}`;
-  let result = chunks.get(cacheKey);
-  if (result) chunks.delete(cacheKey);
-  else {
+  const cached = chunks.get(cacheKey);
+  const now = Date.now();
+  if (cached) {
+    if (now - cached.touched >= 1000) {
+      cached.touched = now;
+      chunks.delete(cacheKey);
+      chunks.set(cacheKey, cached);
+    }
+    return cached.cells;
+  }
+  const result = new Map();
+  {
     const records = JSON.parse(fs.readFileSync(path.join(__dirname, 'dist', filename), 'utf8'));
-    result = new Map();
     for (const { id, layer, geometry } of records) {
       if (layer !== 'buildings') continue;
       const building = { id, key: `${regionId}:${id}`, rings: geo.ringsOf(geometry),
@@ -51,21 +58,9 @@ function readBuildings(filename, regionId) {
       }
     }
   }
-  chunks.set(cacheKey, result);
+  chunks.set(cacheKey, { cells: result, touched: now });
   if (chunks.size > 24) chunks.delete(chunks.keys().next().value);
   return result;
-}
-
-function localCell(filename, region, x, y) {
-  const position = `${x}:${y}`;
-  const key = `${region}:${filename}:${position}`;
-  let cell = localCells.get(key);
-  if (!cell) {
-    cell = readBuildings(filename, region).get(position) || empty;
-    localCells.set(key, cell);
-    if (localCells.size > 8192) localCells.delete(localCells.keys().next().value);
-  }
-  return cell;
 }
 
 function* buildingsIn(box) {
@@ -78,9 +73,10 @@ function* buildingsIn(box) {
       if (!files) return;
       const seen = new Set();
       for (const { filename, region } of files) {
+        const cells = readBuildings(filename, region);
         for (let x = minX; x <= maxX; x++) {
           for (let y = minY; y <= maxY; y++) {
-            for (const building of localCell(filename, region, x, y)) {
+            for (const building of cells.get(`${x}:${y}`) || empty) {
               if (!within(building.bounds, box) || seen.has(building.key)) continue;
               seen.add(building.key);
               yield building;

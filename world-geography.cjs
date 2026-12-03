@@ -2,14 +2,96 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const geo = require('./dist/geography.js');
 const waterIce = require('./dist/water-ice.js');
-const context = { window: {} };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'dist/district-data.js'), 'utf8'), context);
-const { DistrictData: district } = context.window;
-const regional = require('./dist/neighbor-geography.js');
-for (const layer of ['roads', 'water', 'settlements']) district[layer].push(...regional[layer]);
+const source = (name) => fs.readFileSync(path.join(__dirname, 'dist', name), 'utf8');
+
+function valueEnd(text, start) {
+  let nesting = 0;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      while (++i < text.length && text[i] !== '"') if (text[i] === '\\') i++;
+    } else if (char === '[' || char === '{') nesting++;
+    else if (char === ']' || char === '}') {
+      if (--nesting === 0) return i + 1;
+    } else if (!nesting && char === ',') return i;
+  }
+  throw new Error('Incomplete geographic data');
+}
+
+function districtStart(text, field) {
+  const marker = new RegExp(`^  ${field}:\\s*`, 'm').exec(text);
+  if (!marker) throw new Error(`Missing district field: ${field}`);
+  return marker.index + marker[0].length;
+}
+
+function districtField(text, field) {
+  const start = districtStart(text, field);
+  return JSON.parse(text.slice(start, valueEnd(text, start)));
+}
+
+function neighborFields(text, fields) {
+  const data = text.indexOf('const data = {') + 'const data = {'.length;
+  if (data < 'const data = {'.length) throw new Error('Missing neighboring geography');
+  const result = {};
+  let index = data;
+  while (text[index] !== '}' && index < text.length) {
+    const field = /^\s*"([a-zA-Z]+)"\s*:\s*/.exec(text.slice(index, index + 80));
+    if (!field) throw new Error('Invalid neighboring geography field');
+    const start = index + field[0].length;
+    const end = valueEnd(text, start);
+    if (fields.includes(field[1])) result[field[1]] = JSON.parse(text.slice(start, end));
+    index = end;
+    if (text[index] === ',') index++;
+  }
+  return result;
+}
+
+function loadDistrict() {
+  let primary = source('district-data.js');
+  const district = Object.fromEntries(['width', 'height', 'metersPerUnit', 'geoBounds', 'spawn', 'water', 'settlements']
+    .map((field) => [field, districtField(primary, field)]));
+  primary = null;
+  const regional = neighborFields(source('neighbor-geography.js'), ['water', 'settlements']);
+  for (const layer of ['water', 'settlements']) for (const value of regional[layer]) district[layer].push(value);
+  return district;
+}
+
+function* roadSources() {
+  const primary = source('district-data.js');
+  yield { text: primary, start: districtStart(primary, 'roads') };
+  const text = source('neighbor-geography.js');
+  const marker = 'const data = {"roads":';
+  const index = text.indexOf(marker);
+  if (index < 0) throw new Error('Missing neighboring roads');
+  yield { text, start: index + marker.length };
+}
+
+function roadCapacity() {
+  let points = 0;
+  for (const { text, start } of roadSources()) {
+    const end = valueEnd(text, start);
+    for (let i = start; i < end; i++) {
+      if (text[i] === '[' && (text[i + 1] === '-' || (text[i + 1] >= '0' && text[i + 1] <= '9'))) points++;
+    }
+  }
+  return points;
+}
+
+function* readRoads() {
+  for (const { text, start } of roadSources()) {
+    for (let i = start + 1; i < text.length;) {
+      if (/\s|,/.test(text[i])) { i++; continue; }
+      if (text[i] === ']') break;
+      const end = valueEnd(text, i);
+      yield JSON.parse(text.slice(i, end));
+      i = end;
+    }
+  }
+}
+
+const district = loadDistrict();
 
 const rowSize = 128;
 function indexWaterRing(ring) {
@@ -68,4 +150,4 @@ function waterAt(x, y) {
 const isWater = (x, y) => Boolean(waterAt(x, y));
 const frozenAt = (x, y, weather) => weather?.waterFreeze >= 0.2 ? waterIce.stage(waterAt(x, y), weather) : 0;
 
-module.exports = { district, water, waterAt, frozenAt, isWater };
+module.exports = { district, readRoads, roadCapacity, water, waterAt, frozenAt, isWater };

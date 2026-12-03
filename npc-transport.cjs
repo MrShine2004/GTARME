@@ -27,8 +27,8 @@ class NpcTransport {
     this.routes = createRoadRoutes(fleet.exitClear);
     this.outings = new Map();
     this.outingRetry = new WeakMap();
-    this.road = RoadTraffic.create(this.routes.segments, this.routes.nearby, (x, y) => fleet.exitClear({ x, y }), {
-      cars, spawnMin: 30, spawnMax: 195, onSpawn: (vehicle) => this.addTraffic(vehicle),
+    this.road = RoadTraffic.create([], this.routes.nearby, (x, y) => fleet.exitClear({ x, y }), {
+      cars, connections: this.routes.connections, spawnMin: 30, spawnMax: 195, onSpawn: (vehicle) => this.addTraffic(vehicle),
       onRemove: (vehicle) => { if (vehicle.npcDriver) fleet.vehicles.delete(vehicle.id); },
       preserve: (vehicle) => this.attempts.has(vehicle.id) || Object.keys(vehicle.passengers).length > 0,
     });

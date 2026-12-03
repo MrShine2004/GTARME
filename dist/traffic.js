@@ -18,7 +18,7 @@
 
   function createTraffic(segments, nearby, safe, {
     cars = root.DriveCars, spawnMin = 70, spawnMax = 360, onSpawn = () => true, onRemove = () => {},
-    preserve = () => false,
+    preserve = () => false, connections,
   } = {}) {
     const vehicles = [];
     let nodes = null;
@@ -78,11 +78,13 @@
     }
 
     function continuation(vehicle) {
-      const candidates = nodes.get(nodeKey(vehicle.segment, vehicle.forward)) || [];
+      const candidates = connections ? connections(vehicle.segment, vehicle.forward) :
+        nodes.get(nodeKey(vehicle.segment, vehicle.forward)) || [];
       const straight = [];
       const turns = [];
       for (const candidate of candidates) {
-        if (candidate.segment === vehicle.segment) continue;
+        if (candidate.segment === vehicle.segment || connections &&
+            (candidate.segment.id === vehicle.segment.id || !allowed(candidate.segment))) continue;
         const direction = candidate.forward ? 1 : -1;
         const angle = Math.atan2(candidate.segment.dy * direction, candidate.segment.dx * direction);
         const delta = Math.acos(Math.cos(angle - vehicle.angle));
@@ -119,7 +121,7 @@
 
     function update(dt, player, weather, playerModel = null, viewers = [player], actors = [player]) {
       if (!density && !vehicles.length) return;
-      if (!nodes) connectRoads();
+      if (!nodes && !connections) connectRoads();
       const maximum = density ? Math.max(1, Math.round(density * 0.22)) : 0;
       const grip = weather ? Math.max(0.38, 1 - weather.wet * 0.18 - weather.snow * 0.26 - weather.ice * 0.42) : 1;
       const obstacles = [...vehicles, ...actors];

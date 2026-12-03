@@ -5,7 +5,7 @@ const { buildingsIn } = require('./building-geometry.cjs');
 const geo = require('./dist/geography.js');
 const { toWorld } = require('./dist/room-geometry.js');
 const { locations } = require('./dist/survival-scenarios.js');
-const { pavement } = require('./dist/traffic.js');
+const { roadIndex } = require('./world-road-index.cjs');
 const { addWindows } = require('./survival-apertures.cjs');
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -173,34 +173,30 @@ function classifyRoads(routes) {
 function corridors(box, dry) {
   const routes = [];
   const { left, right, top, bottom } = box;
-  for (const road of district.roads) {
-    if (road.kind.endsWith('_link') || road.kind === 'motorway') continue;
-    let route = [];
-    function finish() {
-      if (route.length >= 9) {
-        route.material = pavement(road);
-        route.width = road.width || 4;
-        routes.push(route);
-      }
-      route = [];
+  let route = [], previous;
+  function finish() {
+    if (route.length >= 9) {
+      route.material = previous.road.paving;
+      route.width = previous.road.surfaceWidth * 2;
+      routes.push(route);
     }
-    for (let i = 1; i < road.points.length; i++) {
-      const [ax, ay] = road.points[i - 1], [bx, by] = road.points[i];
-      if (Math.min(ax, bx) > right || Math.max(ax, bx) < left || Math.min(ay, by) > bottom || Math.max(ay, by) < top) {
-        finish();
-        continue;
-      }
-      const length = Math.hypot(bx - ax, by - ay);
-      const count = Math.max(1, Math.ceil(length / 6));
-      for (let n = 0; n <= count; n++) {
-        const point = { x: ax + (bx - ax) * n / count, y: ay + (by - ay) * n / count };
-        if (dry(point.x, point.y)) {
-          if (!route.length || distance(route.at(-1), point) > 1) route.push(point);
-        } else finish();
-      }
-    }
-    finish();
+    route = [];
   }
+  for (const segment of roadIndex().nearby(box)) {
+    const { x, y, endX, endY, road, length, dx, dy } = segment;
+    if (road.kind.endsWith('_link') || road.kind === 'motorway' ||
+        Math.min(x, endX) > right || Math.max(x, endX) < left || Math.min(y, endY) > bottom || Math.max(y, endY) < top) continue;
+    if (previous && (previous.road !== road || previous.id + 1 !== segment.id)) finish();
+    previous = segment;
+    const count = Math.max(1, Math.ceil(length / 6));
+    for (let n = 0; n <= count; n++) {
+      const point = { x: x + dx * n / count, y: y + dy * n / count };
+      if (dry(point.x, point.y)) {
+        if (!route.length || distance(route.at(-1), point) > 1) route.push(point);
+      } else finish();
+    }
+  }
+  finish();
   function entrance(point) {
     return Math.min(point.x - left, right - point.x, point.y - top, bottom - point.y);
   }
@@ -210,22 +206,15 @@ function corridors(box, dry) {
 
 function roadside(center, dry) {
   let best, nearest = 130;
-  for (const road of district.roads) {
+  for (const { road, x: ax, y: ay, dx, dy } of roadIndex().nearby(around(center.x, center.y, nearest))) {
     if (!['residential', 'service', 'tertiary', 'living_street', 'unclassified'].includes(road.kind)) continue;
-    for (let i = 1; i < road.points.length; i++) {
-      const [ax, ay] = road.points[i - 1], [bx, by] = road.points[i];
-      if (Math.min(ax, bx) > center.x + nearest || Math.max(ax, bx) < center.x - nearest ||
-          Math.min(ay, by) > center.y + nearest || Math.max(ay, by) < center.y - nearest) continue;
-      const dx = bx - ax, dy = by - ay;
-      const span = dx * dx + dy * dy;
-      if (!span) continue;
-      const t = Math.max(0, Math.min(1, ((center.x - ax) * dx + (center.y - ay) * dy) / span));
-      const candidate = { x: ax + dx * t, y: ay + dy * t };
-      const offset = distance(candidate, center);
-      if (offset >= nearest || !dry(candidate.x, candidate.y)) continue;
-      nearest = offset;
-      best = { ...candidate, angle: Math.atan2(dy, dx) };
-    }
+    const span = dx * dx + dy * dy;
+    const t = Math.max(0, Math.min(1, ((center.x - ax) * dx + (center.y - ay) * dy) / span));
+    const candidate = { x: ax + dx * t, y: ay + dy * t };
+    const offset = distance(candidate, center);
+    if (offset >= nearest || !dry(candidate.x, candidate.y)) continue;
+    nearest = offset;
+    best = { ...candidate, angle: Math.atan2(dy, dx) };
   }
   return best;
 }

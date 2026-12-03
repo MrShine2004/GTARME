@@ -4,7 +4,7 @@ const { district, isWater, frozenAt } = require('./world-geography.cjs');
 const { buildingsIn, shotBlocked, buildingAt } = require('./building-geometry.cjs');
 const { containsBuilding, world } = require('./dist/geography.js');
 const { toWorld, toLocal } = require('./dist/room-geometry.js');
-const { pavement } = require('./dist/traffic.js');
+const { roadIndex } = require('./world-road-index.cjs');
 const { addWindows } = require('./survival-apertures.cjs');
 const { buildings: mappedEntrances } = require('./building-entrances.json');
 
@@ -70,50 +70,22 @@ function addWeaponLoot(stores, profile, houseSeed) {
 }
 
 function roads() {
-  const cells = new Map();
-  const segments = [];
-  for (const road of district.roads) {
-    const width = Math.max(1, road.width || 4) / 2;
-    for (let i = 1; i < road.points.length; i++) {
-      const [x, y] = road.points[i - 1], [tx, ty] = road.points[i];
-      const dx = tx - x, dy = ty - y, length = dx * dx + dy * dy;
-      if (!length) continue;
-      const segment = { id: segments.length, x, y, dx, dy, length, width, bridge: road.bridge,
-        material: pavement(road), kind: road.kind, name: road.name };
-      segments.push(segment);
-      for (let col = Math.floor((Math.min(x, tx) - width) / 128); col <= Math.floor((Math.max(x, tx) + width) / 128); col++) {
-        for (let row = Math.floor((Math.min(y, ty) - width) / 128); row <= Math.floor((Math.max(y, ty) + width) / 128); row++) {
-          const key = `${col}:${row}`;
-          if (!cells.has(key)) cells.set(key, []);
-          cells.get(key).push(segment);
-        }
-      }
-    }
+  const index = roadIndex();
+  function surfaceSegment(segment) {
+    if (!segment) return undefined;
+    const { id, x, y, dx, dy, road } = segment;
+    return { id, x, y, dx, dy, length: dx * dx + dy * dy, width: road.surfaceWidth,
+      bridge: road.bridge, material: road.paving, kind: road.kind, name: road.name };
   }
-  function at(x, y, bridgeOnly = false) {
-    let nearest = Infinity, material;
-    for (const road of cells.get(`${Math.floor(x / 128)}:${Math.floor(y / 128)}`) || []) {
-      if (bridgeOnly && !road.bridge) continue;
-      const rx = x - road.x, ry = y - road.y;
-      const t = Math.max(0, Math.min(1, (rx * road.dx + ry * road.dy) / road.length));
-      const offset = Math.hypot(rx - t * road.dx, ry - t * road.dy);
-      if (offset <= road.width && offset < nearest) {
-        nearest = offset;
-        material = road.material;
-      }
-    }
-    return material;
-  }
+  const at = index.surfaceAt;
   at.nearby = ({ x, y }, radius) => {
-    const result = new Set();
-    for (let col = Math.floor((x - radius) / 128); col <= Math.floor((x + radius) / 128); col++) {
-      for (let row = Math.floor((y - radius) / 128); row <= Math.floor((y + radius) / 128); row++) {
-        for (const road of cells.get(`${col}:${row}`) || []) result.add(road);
-      }
-    }
-    return [...result];
+    const left = Math.floor((x - radius) / 128) * 128, right = (Math.floor((x + radius) / 128) + 1) * 128;
+    const top = Math.floor((y - radius) / 128) * 128, bottom = (Math.floor((y + radius) / 128) + 1) * 128;
+    return index.nearby({ left, top, right, bottom }).filter(({ x, y, endX, endY, road }) =>
+      Math.min(x, endX) - road.surfaceWidth < right && Math.max(x, endX) + road.surfaceWidth >= left &&
+      Math.min(y, endY) - road.surfaceWidth < bottom && Math.max(y, endY) + road.surfaceWidth >= top).map(surfaceSegment);
   };
-  at.byId = (id) => segments[id];
+  at.byId = (id) => surfaceSegment(index.segment(id));
   return at;
 }
 
