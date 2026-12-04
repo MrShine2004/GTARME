@@ -4,13 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111d20">
-  <meta name="description" content="Свободная поездка по Марий Эл за рулём знакомых автомобилей.">
-  <title>Марий Эл · Свободная поездка</title>
+  <meta name="description" content="Свободная поездка по Марий Эл, Чувашии и Татарстану.">
+  <title>Поволжье · Свободная поездка</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="world-actors.css">
   <link rel="stylesheet" href="races.css">
   <script src="district-data.js" defer></script>
   <script src="neighbor-geography.js" defer></script>
+  <script src="volga-geography.js" defer></script>
+  <script src="volga-regions.js" defer></script>
   <script src="geography.js" defer></script>
   <script src="geography-regions.js" defer></script>
   <script src="geo-chunks.js" defer></script>
@@ -54,7 +56,7 @@
   <script src="game.js" defer></script>
 </head>
 <body>
-  <main class="game" aria-label="Марий Эл — свободная поездка">
+  <main class="game" aria-label="Поволжье — свободная поездка">
     <div id="satelliteWorld" class="satellite-world" aria-hidden="true"></div>
     <div id="googleWorld" class="satellite-world google-satellite"></div>
     <canvas id="gameCanvas" class="game-canvas" tabindex="-1" aria-label="Игровой вид сверху">
@@ -67,7 +69,7 @@
         <span class="mode-rule" aria-hidden="true"></span>
         <span id="gameModeLabel">Свободная поездка</span>
       </p>
-      <h1>Марий Эл</h1>
+      <h1>Поволжье</h1>
       <p class="game-region">Горномарийский район и республика <span></span> Россия</p>
     </header>
 
@@ -88,7 +90,7 @@
       </div>
       <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
         <span class="map-icon" aria-hidden="true"></span>
-        Карта Марий Эл
+        Карта Поволжья
         <kbd>M</kbd>
       </button>
       <details id="gameMenu" class="game-menu">
@@ -128,7 +130,7 @@
       <button id="survivalWindow" class="tool-button panel" type="button" aria-keyshortcuts="G" hidden>Открыть ставни</button>
       <span id="survivalPace" class="survival-pace" hidden><span id="survivalPaceName"></span><span class="survival-pace-keys"> · Shift бег · X тише · C присесть</span></span>
       <div class="navigation-footer">
-        <time id="worldTime" title="Местное время Марий Эл"></time>
+        <time id="worldTime" title="Местное время"></time>
         <a id="weatherStatus" class="map-attribution" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" title="Погода от Open-Meteo">Погода: загрузка</a>
         <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
       </div>
@@ -207,7 +209,7 @@
       <div class="map-dialog panel">
         <header class="map-dialog-header">
           <div>
-            <h2 id="mapHeading">Карта Марий Эл</h2>
+            <h2 id="mapHeading">Карта Поволжья</h2>
             <p>Населённые пункты, дороги и районы республики</p>
           </div>
           <button id="closeMapButton" class="tool-button panel" type="button" aria-label="Закрыть карту" title="Закрыть карту (Esc)" aria-keyshortcuts="Escape">×</button>

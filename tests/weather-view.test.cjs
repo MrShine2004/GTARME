@@ -121,7 +121,9 @@ test('regional DEM and VIIRS samples are aligned at real geographical control po
   assert(at(dem, 46.50, 56.22) > volga + 35);
   assert(at(dem, 47.89, 56.63) > 70);
   assert(at(dem, 47.25, 56.14) > 65);
-  for (const x of [0, district.width]) for (const y of [0, district.height]) assert(Number.isFinite(dem(x, y)));
+  for (const lon of [45.60421018709827, 50.22252422206878]) for (const lat of [55.81867705719446, 57.35364119379083]) {
+    assert(Number.isFinite(at(dem, lon, lat)));
+  }
   assert.equal(at(dem, 55, 54), null);
   assert(at(viirs, 47.89, 56.63) > at(viirs, 48.45, 57.14) + 4);
   assert(at(viirs, 47.25, 56.14) > at(viirs, 48.45, 57.14) + 4);

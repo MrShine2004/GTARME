@@ -5,6 +5,10 @@
   if (window.NeighborGeography) {
     for (const layer of ['roads', 'water', 'settlements']) district[layer].push(...window.NeighborGeography[layer]);
   }
+  if (window.VolgaGeography && window.VolgaRegions) {
+    Object.assign(district, window.VolgaRegions.extent);
+    for (const layer of ['roads', 'water', 'settlements']) district[layer] = district[layer].concat(window.VolgaGeography[layer]);
+  }
   const art = window.CityArt;
   const geoGrid = window.DriveGeography.world(district);
   const byId = (id) => document.getElementById(id);
@@ -829,6 +833,7 @@
       }
     }
     invalidateDetails(changes);
+    if (mapOpen) redrawOverview();
   }
 
   function detachDetails(records, region) {
@@ -1301,7 +1306,7 @@
         walkingStance = 'walk';
         gameRoot.classList.remove('is-survival');
         byId('gameModeLabel').textContent = 'Свободная поездка';
-        document.title = 'Марий Эл · Свободная поездка';
+        document.title = 'Поволжье · Свободная поездка';
         playerHealth = 3;
         reset();
         if (!endedBattle && pending?.action !== 'leave' && validProfile(survivalProfile)) {
@@ -1328,7 +1333,7 @@
       gameRoot.classList.add('is-survival');
       const modeLabel = state.battle?.practice ? 'Тренировка' : state.battle ? 'Королевская битва' : 'Зомби-выживание';
       byId('gameModeLabel').textContent = modeLabel;
-      document.title = `Марий Эл · ${modeLabel}`;
+      document.title = `Поволжье · ${modeLabel}`;
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
       setMap(false);
@@ -3136,7 +3141,7 @@
     }
   }
 
-  function paintMiniLabels(ctx, box, transform, mapWidth, mapHeight) {
+  function paintMiniLabels(ctx, box, transform, mapWidth, mapHeight, full = false) {
     const { left, top, scale } = transform;
     const occupied = [{ x: mapWidth / 2 - 10, y: mapHeight / 2 - 9, width: 20, height: 18 }];
     const label = (text, x, y, size, color) => {
@@ -3172,12 +3177,13 @@
       const px = left + x * scale, py = top + y * scale;
       if (px >= 0 && px <= mapWidth && py >= 0 && py <= mapHeight) label(name, px, py, 9, '#a7def3');
     }
-    if (!wideMiniMap && scale >= 0.31) {
+    if (full || (!wideMiniMap && scale >= 0.31)) {
       let shown = 0;
       useTiles(box.left, box.top, box.right, box.bottom, (tile) => {
-        for (const { label: number, point: [x, y] } of tile.addresses) {
-          if (shown >= 18) break;
-          if (label(number, left + x * scale, top + y * scale, 9, '#d5ddd1')) shown++;
+        for (const { label: name, point: [x, y], landmark } of tile.addresses) {
+          if (shown >= (full ? 45 : 18)) break;
+          if (!landmark && scale < 0.31) continue;
+          if (label(name, left + x * scale, top + y * scale, landmark ? 10 : 9, landmark ? '#a7def3' : '#d5ddd1')) shown++;
         }
       }, false);
     }
@@ -3271,7 +3277,7 @@
 
     ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
-    if (!full) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight);
+    if (!full || scale >= 0.12 && !google) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight, full);
     if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
     if (!exploring && !survivalWorld && !battleUI.state) for (const point of ammoSupplyMap?.points || []) {
       const x = left + point.x * scale, y = top + point.y * scale;
@@ -3646,7 +3652,8 @@
     selectedSpawn = valid ? travelPosition(clicked, [radius]) || (dry(clicked.x, clicked.y) ? { ...clicked, angle: car.angle, ground: true } : null) : null;
     spawnButton.disabled = !selectedSpawn;
     if (selectedSpawn) {
-      const label = closestStreet(selectedSpawn.x, selectedSpawn.y)?.name || closestPlace(selectedSpawn.x, selectedSpawn.y)?.name;
+      const label = buildingAt(clicked.x, clicked.y)?.name || closestStreet(selectedSpawn.x, selectedSpawn.y)?.name ||
+        closestPlace(selectedSpawn.x, selectedSpawn.y)?.name;
       spawnStatus.textContent = label ? `Точка старта: ${label}` : selectedSpawn.ground ? 'Точка старта на суше.' : 'Точка старта на дороге.';
     } else spawnStatus.textContent = 'Выберите точку на суше или у дороги.';
     redrawOverview();
@@ -4398,7 +4405,7 @@
     updateSeatMenu();
     updateServices();
     const road = roadUnder(actor.x, actor.y);
-    const street = crossing ? 'Паром · Волга' : closestStreet(actor.x, actor.y)?.name || road?.ref || closestPlace(actor.x, actor.y)?.name || 'Марий Эл';
+    const street = crossing ? 'Паром · Волга' : closestStreet(actor.x, actor.y)?.name || road?.ref || closestPlace(actor.x, actor.y)?.name || 'Поволжье';
     if (street !== lastStreet) {
       lastStreet = street;
       locationValue.textContent = street;
@@ -4459,7 +4466,10 @@
     const conditions = activeWeather();
     groundWeather.update(dt, focus.x, focus.y, conditions);
     const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
-    const loading = !pendingDeparture && !detailAround(focus, Math.max(30, speed * 0.75), 1100 + speed * 3);
+    const reach = Math.max(30, speed * 0.75);
+    const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
+    const mapDetails = mapOpen && overviewImageryView?.metersPerPixel <= 8 ? overviewImageryView.box : null;
+    const loading = !pendingDeparture && !(mapDetails ? detailChunks.ensure(localBox, mapDetails) : detailAround(focus, reach, 1100 + speed * 3));
     if (loading !== detailsLoading) {
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');
@@ -4867,7 +4877,7 @@
     byId('explorationOptions').hidden = !exploring;
     byId('explorationToggle').textContent = exploring ? 'Вернуться к свободной поездке' : 'Войти в исследование';
     byId('gameModeLabel').textContent = exploring ? 'Свободное исследование' : 'Свободная поездка';
-    document.title = exploring ? 'Марий Эл · Свободное исследование' : 'Марий Эл · Свободная поездка';
+    document.title = exploring ? 'Поволжье · Свободное исследование' : 'Поволжье · Свободная поездка';
     refreshExplorationClimate();
   }
 

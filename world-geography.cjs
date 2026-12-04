@@ -55,17 +55,22 @@ function loadDistrict() {
   primary = null;
   const regional = neighborFields(source('neighbor-geography.js'), ['water', 'settlements']);
   for (const layer of ['water', 'settlements']) for (const value of regional[layer]) district[layer].push(value);
+  Object.assign(district, require('./dist/volga-regions.js').extent);
+  const volga = neighborFields(source('volga-geography.js'), ['water', 'settlements']);
+  for (const layer of ['water', 'settlements']) for (const value of volga[layer]) district[layer].push(value);
   return district;
 }
 
 function* roadSources() {
   const primary = source('district-data.js');
   yield { text: primary, start: districtStart(primary, 'roads') };
-  const text = source('neighbor-geography.js');
-  const marker = 'const data = {"roads":';
-  const index = text.indexOf(marker);
-  if (index < 0) throw new Error('Missing neighboring roads');
-  yield { text, start: index + marker.length };
+  for (const name of ['neighbor-geography.js', 'volga-geography.js']) {
+    const text = source(name);
+    const marker = 'const data = {"roads":';
+    const index = text.indexOf(marker);
+    if (index < 0) throw new Error(`Missing roads in ${name}`);
+    yield { text, start: index + marker.length };
+  }
 }
 
 function roadCapacity() {

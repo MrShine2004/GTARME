@@ -430,3 +430,28 @@ test('the visible neighboring regions have real streets and dry spawns', () => {
     assert.notEqual(area.roadSurface(road.x + road.dx * 0.5, road.y + road.dy * 0.5), 'grass');
   }
 });
+
+test('the expanded Volga map preserves the original projection and streams named cities and real building outlines', () => {
+  const { district } = require('../world-geography.cjs');
+  const { buildingsIn } = require('../building-geometry.cjs');
+  const expanded = geo.world(district);
+  const oldPoint = grid.toWorld(46.55, 56.33);
+  const newPoint = expanded.toWorld(46.55, 56.33);
+  close(oldPoint.x, newPoint.x); close(oldPoint.y, newPoint.y);
+  const expansion = require('../dist/volga-geography.js');
+  for (const [name, lon, lat, region] of [
+    ['Чебоксары', 47.25, 56.14, 'chuvash'], ['Алатырь', 46.59, 54.84, 'chuvash'],
+    ['Казань', 49.12, 55.79, 'tatarstan'], ['Набережные Челны', 52.40, 55.74, 'tatarstan'],
+  ]) {
+    const { x, y } = expanded.toWorld(lon, lat);
+    assert(x >= 0 && y >= 0 && x < district.width && y < district.height, name);
+    assert(new (require('../fleet.cjs'))().inWorld({ x, y, angle: 0 }), name);
+    const box = { left: x - 1450, top: y - 1450, right: x + 1450, bottom: y + 1450 };
+    const files = geo.filesIn(regions, box).filter((file) => file.region === region);
+    assert(files.length > 0, name);
+    assert([...buildingsIn(box)].filter(({ key }) => key.startsWith(`${region}:`)).length > 40, name);
+    assert(district.settlements.some((place) => place.name === name), name);
+    if (name !== 'Чебоксары') assert(expansion.roads.some((road) => road.name && road.points.some(([px, py]) =>
+      px > box.left && px < box.right && py > box.top && py < box.bottom)), name);
+  }
+});
