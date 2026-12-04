@@ -67,21 +67,27 @@
     ctx.stroke();
   }
 
-  function drawTransport(ctx, state, ridden) {
+  function drawTransport(ctx, state, ridden, atHeight) {
     const type = state.type || state.transport;
     if (!types[type] || isNpc(type)) return;
-    const color = types[type].color;
     const altitude = Math.max(0, state.altitude || 0);
-    const angle = state.angle || 0;
-    ctx.save();
-    ctx.translate(state.x, state.y);
     const shadow = 0.18 + Math.min(altitude / 8, 15);
     const utility = Boolean(types[type].axle);
     const hull = types[type].water;
-    oval(ctx, shadow * 0.7, shadow, airborne(type) ? 3.7 : utility ? 2.85 : hull?.length ? hull.length + 0.75 : 1.05,
+    ctx.save();
+    oval(ctx, state.x + shadow * 0.7, state.y + shadow, airborne(type) ? 3.7 : utility ? 2.85 : hull?.length ? hull.length + 0.75 : 1.05,
       airborne(type) ? 1.5 : utility ? 1.18 : hull?.length ? hull.width : 0.36, '#18272878');
-    ctx.translate(0, -Math.min(altitude / 23, 6));
-    ctx.rotate(angle);
+    ctx.restore();
+    if (atHeight && altitude > 0) atHeight(altitude, () => drawTransportBody(ctx, state, type, altitude, ridden));
+    else drawTransportBody(ctx, state, type, altitude, ridden);
+  }
+
+  function drawTransportBody(ctx, state, type, altitude, ridden) {
+    const color = types[type].color;
+    const utility = Boolean(types[type].axle);
+    ctx.save();
+    ctx.translate(state.x, state.y - Math.min(altitude / 23, 6));
+    ctx.rotate(state.angle || 0);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#183035';
@@ -733,7 +739,7 @@
       ctx.restore();
     }
 
-    function draw(ctx, view, dt = 0, inSight = () => true) {
+    function draw(ctx, view, dt = 0, inSight = () => true, atHeight) {
       for (const site of runways) drawRunway(ctx, site, view);
       for (const site of interactiveSites()) {
         if (active?.id === site.id || !within(site, view, 45)) continue;
@@ -752,10 +758,10 @@
         if ((isNpc(site.type) || site.npcDriver) && !inSight(item)) continue;
         if (isNpc(site.type)) { if (!site.shared) drawNpc(ctx, item); }
         else if (site.type === 'car') drawSharedCar?.(item);
-        else drawTransport(ctx, item, Boolean(site.npcDriver));
+        else drawTransport(ctx, item, Boolean(site.npcDriver), atHeight);
         if (!site.traffic || site.npcDriver && nearby?.id === site.id) drawSiteLabel(ctx, item);
       }
-      if (active && within(active, view, 18)) drawTransport(ctx, active, true);
+      if (active && within(active, view, 18)) drawTransport(ctx, active, true, atHeight);
     }
 
     function drawMap(ctx, transform, size, full) {
@@ -798,8 +804,8 @@
     };
   }
 
-  function drawRemote(ctx, state) {
-    drawTransport(ctx, { ...state, type: state.transport }, true);
+  function drawRemote(ctx, state, atHeight) {
+    drawTransport(ctx, { ...state, type: state.transport }, true, atHeight);
   }
 
   window.WorldActors = Object.freeze({ create, types, drawRemote });

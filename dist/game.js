@@ -752,22 +752,42 @@
     return scene;
   }
 
-  function paintTrees(bounds, satellite) {
-    if (satellite && !satelliteOverlays.trees) return;
+  function visibleTrees(bounds, satellite) {
     const nearby = [];
+    if (satellite && !satelliteOverlays.trees) return nearby;
     const { left, top, right, bottom } = bounds;
-    for (let row = rowAt(top - 18); row <= rowAt(bottom + 18); row++) {
-      for (let column = columnAt(left - 18); column <= columnAt(right + 18); column++) {
+    for (let row = rowAt(top - 8); row <= rowAt(bottom + 8); row++) {
+      for (let column = columnAt(left - 8); column <= columnAt(right + 8); column++) {
         for (const tree of treesForTile(column, row)) {
-          if (tree.x + tree.size >= left && tree.x - tree.size <= right &&
-              tree.y + tree.size >= top && tree.y - tree.size <= bottom) nearby.push(tree);
+          const reach = tree.size * 1.35;
+          if (tree.x + reach >= left && tree.x - reach <= right &&
+              tree.y + reach >= top && tree.y - reach <= bottom) nearby.push(tree);
         }
       }
     }
+    return nearby;
+  }
+
+  const crownHeight = (tree) => 1.7 + tree.size * metersPerUnit * 2.6;
+
+  function paintOverhead(trees, airborne, focus, focusAltitude) {
+    if (!trees.length && !airborne.length) return;
     const season = exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
       window.WeatherView.seasonAt(viewTime(lastFrame || performance.now()));
     const snow = activeWeather().snow || 0;
-    for (const tree of nearby.sort((a, b) => a.y - b.y)) art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail);
+    const clearance = playerMode === 'foot' && !survivalWorld?.self.vehicle ? 0.65 : 2.1;
+    airborne.sort((a, b) => a.height - b.height);
+    trees.sort((a, b) => a.size - b.size || a.y - b.y);
+    let next = 0;
+    for (const tree of trees) {
+      const height = crownHeight(tree);
+      while (next < airborne.length && airborne[next].height < height) airborne[next++].paint();
+      const gap = distance(focus.x, focus.y, tree.x, tree.y);
+      const cover = focusAltitude < height ? clamp((tree.size + clearance - gap) / (clearance + 0.5), 0, 1) : 0;
+      const opacity = 1 - 0.78 * cover * cover * (3 - 2 * cover);
+      art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity);
+    }
+    while (next < airborne.length) airborne[next++].paint();
   }
 
   function sceneTile(column, row, satelliteOverlay = false) {
@@ -2619,22 +2639,32 @@
     if (sun && terrainContours.checked) terrainWeather.contours(view, bounds);
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
-    paintTrees(bounds, online || googleOnly || photo.length > 0);
+    const trees = visibleTrees(bounds, online || googleOnly || photo.length > 0);
+    view.save();
+    for (const { x, y, size } of trees) art.drawTreeShadow(view, x, y, size);
+    view.restore();
+    const elevated = [];
+    const atHeight = (height, paint) => elevated.push({ height, paint });
     const limitedSight = updateVisibility(focus);
     const inSight = limitedSight ? worldSight.contains : allVisible;
     if (survivalWorld) {
-      window.SurvivalView.exterior(view, survivalWorld, paintPedestrian, (vehicle) => {
+      const personHeight = (person) => person.altitude ?? (person.airborne ? Infinity : 0);
+      window.SurvivalView.exterior(view, survivalWorld, (person, color) => {
+        if (person.airborne) atHeight(personHeight(person), () => paintPedestrian(person, color));
+        else paintPedestrian(person, color);
+      }, (vehicle) => {
         const pose = { ...vehicle, ...survivalPoses.get(vehicle.id) };
         if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' });
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor, inSight);
+      paintOverhead(trees, elevated, focus, Math.max(personHeight(survivalWorld.self), altitude));
       if (limitedSight) worldSight.shade(view, bounds);
       window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
       return bounds;
     }
     races.drawWorld(view, { left, top, right: endX, bottom: endY });
-    worldActors.draw(view, { left, top, right: endX, bottom: endY }, dt, inSight);
+    worldActors.draw(view, bounds, dt, inSight, atHeight);
     for (const npc of npcReactions) {
       if (npc.x < left - 7 || npc.x > endX + 7 || npc.y < top - 7 || npc.y > endY + 7 || !inSight(npc)) continue;
       paintPedestrian(npc, '#bd9c7f');
@@ -2708,7 +2738,7 @@
       if (player.mode === 'passenger' || player.drawX < left - 18 || player.drawX > endX + 18 ||
           player.drawY < top - 18 || player.drawY > endY + 18 || !inSight({ x: player.drawX, y: player.drawY })) continue;
       if (player.mode === 'transport') {
-        worldActors.drawRemote(view, { ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle });
+        worldActors.drawRemote(view, { ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, atHeight);
       } else if (player.mode === 'foot') {
         paintPedestrian({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, player.color);
       }
@@ -2728,6 +2758,7 @@
       }
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
     }
+    paintOverhead(trees, elevated, focus, altitude);
     if (limitedSight) worldSight.shade(view, bounds);
     return bounds;
   }

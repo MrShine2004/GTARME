@@ -60,6 +60,7 @@ test('battle uses existing weapons, respects walls and removes eliminated player
   assert.deepEqual(match.self.inventory, {});
   const [red, partner, blue] = room.members.values();
   assert.equal(match.self.airborne, 'plane');
+  assert.equal(match.self.altitude, room.battle.flight.height);
   assert.equal(send('red', 'inspect').self.airborne, 'fall');
   assert.equal(send('red', 'inspect').self.airborne, 'chute');
   assert(room.battleCaches.length > 3);
@@ -68,6 +69,7 @@ test('battle uses existing weapons, respects walls and removes eliminated player
   red.drop.height = 0.1;
   require('../battle-drop.cjs').step(room, red, now, 0.1);
   assert.equal(red.drop, undefined);
+  assert.equal(send('red').self.altitude, undefined);
   assert(room.area.dry(red.x, red.y));
   for (const [index, member] of [...room.members.values()].entries()) {
     delete member.drop;

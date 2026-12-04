@@ -1037,7 +1037,7 @@ class Survival {
       const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
       const handItem = optics || weapon || null;
       return { id, x, y, angle, inside, health, gait, vehicle, seat, handItem, windup: Boolean(actor.swing),
-        ...(actor.drop ? { airborne: actor.drop.stage } : {}), ...(actor.downedUntil ? { downed: true } : {}),
+        ...(actor.drop ? { airborne: actor.drop.stage, altitude: actor.drop.height } : {}), ...(actor.downedUntil ? { downed: true } : {}),
         held: using?.until > room.last ? using.item : handItem, coat, baseLayer,
         outerwear: outerwear(actor), pack: Boolean(actor.pack) };
     };

@@ -158,7 +158,11 @@
   const springBlossom = ['#3c6149', '#66844c', '#e0bdc3'];
   const autumnLeaves = ['#4d3a29', '#845635', '#c89545'];
 
-  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1) {
+  function drawTreeShadow(ctx, x, y, size) {
+    oval(ctx, x + size * 0.31, y + size * 0.4, size * 1.04, size * 0.91, 'rgba(12, 28, 35, .32)');
+  }
+
+  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1, opacity = 1) {
     const style = Math.abs(Math.trunc(variant));
     const evergreen = style % 3 === 0;
     const bare = !evergreen && (season === 'winter' || snow > 0.38);
@@ -169,7 +173,7 @@
     const offset = style % 2 === 0 ? 1 : -1;
 
     ctx.save();
-    oval(ctx, x + size * 0.31, y + size * 0.4, size * 1.04, size * 0.91, 'rgba(12, 28, 35, .32)');
+    ctx.globalAlpha *= opacity;
     if (bare) {
       ctx.strokeStyle = '#453c35';
       ctx.lineCap = 'round';
@@ -195,9 +199,10 @@
     oval(ctx, x + size * 0.36 * offset, y + size * 0.10, size * 0.51, size * 0.53, middle);
     oval(ctx, x - size * 0.23, y - size * 0.30, size * 0.50, size * 0.44, light);
     if (snow > 0.12) {
-      ctx.globalAlpha = Math.min(0.8, snow);
+      ctx.save();
+      ctx.globalAlpha *= Math.min(0.8, snow);
       oval(ctx, x - size * 0.18, y - size * 0.27, size * 0.59, size * 0.43, '#d4e2dd');
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
     if (detail) {
       for (const [index, [dx, dy, radius]] of foliage.entries()) {
@@ -390,5 +395,5 @@
     ctx.restore();
   }
 
-  window.CityArt = { drawBuilding, drawTree, drawCar };
+  window.CityArt = { drawBuilding, drawTreeShadow, drawTree, drawCar };
 })();

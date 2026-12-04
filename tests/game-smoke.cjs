@@ -8,7 +8,10 @@ const imageDraws = new Set();
 class MockPath { moveTo(...a) { valid(a); } lineTo(...a) { valid(a); } quadraticCurveTo(...a) { valid(a); } rect(...a) { valid(a); } closePath() {} }
 const gradient = { addColorStop() {} };
 function valid(args) { assert(!args.some((v) => typeof v === 'number' && !Number.isFinite(v)), 'Invalid canvas coordinate'); }
-const ctx = new Proxy({}, { get(target, key) {
+const alphaStack = [];
+const ctx = new Proxy({ globalAlpha: 1 }, { get(target, key) {
+  if (key === 'save') return () => alphaStack.push(target.globalAlpha);
+  if (key === 'restore') return () => { target.globalAlpha = alphaStack.pop() ?? 1; };
   if (key === 'measureText') return (text) => ({width: text.length * 6});
   if (key === 'createImageData') return (width,height) => ({data:new Uint8ClampedArray(width*height*4)});
   if (typeof key === 'string' && key.startsWith('create')) return () => gradient;
@@ -85,7 +88,8 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
-    car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height,
+    car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
+    placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
     survivalPace, updateSurvivalPace, receiveSurvival, anomalyMotion,
@@ -137,6 +141,37 @@ elements.imageryMode.value = 'archive';
 elements.imageryMode.dispatch('change');
 assert.equal(storage.get('hm-drive-imagery'), 'archive');
 game.reset();
+
+elements.explorationToggle.dispatch('click');
+const treeArt = window.CityArt;
+const drawTree = treeArt.drawTree, drawTreeShadow = treeArt.drawTreeShadow, drawCar = treeArt.drawCar;
+const tree = { x: car.x + 3.9, y: car.y, size: 4.5, variant: 0 };
+game.placeTestTree(tree);
+const mark = (key, detail) => paintCalls.push({ key, detail });
+treeArt.drawTree = (...args) => {
+  if (args[1] === tree.x && args[2] === tree.y) mark('crown', args.at(-1));
+  drawTree(...args);
+};
+treeArt.drawTreeShadow = (...args) => {
+  if (args[1] === tree.x && args[2] === tree.y) mark('tree-shadow');
+  drawTreeShadow(...args);
+};
+treeArt.drawCar = (...args) => { mark('car'); drawCar(...args); };
+for (const [transport, altitude] of [['helicopter', 3], ['plane', 32]]) {
+  game.multiplayerPlayers.set(transport, { x: car.x, y: car.y, mode: 'transport', angle: 0, transport, altitude });
+}
+paintCalls = [];
+game.paintScene(0.016);
+const painted = (key, fill) => paintCalls.findIndex((call) => call.key === key && (fill === undefined || call.fill === fill));
+const crown = painted('crown');
+assert(crown > painted('car') && painted('car') > painted('tree-shadow') && painted('tree-shadow') >= 0);
+assert(painted('fill', '#e6ead8') >= 0 && painted('fill', '#e6ead8') < crown, 'a low helicopter is below the canopy');
+assert(painted('fill', '#eaf0e4') > crown, 'a high plane is above the canopy');
+assert(paintCalls[crown].detail > 0 && paintCalls[crown].detail < 0.75, 'the nearby crown still reveals the local car');
+paintCalls = null;
+Object.assign(treeArt, { drawTree, drawTreeShadow, drawCar });
+game.multiplayerPlayers.clear();
+elements.explorationToggle.dispatch('click');
 
 let readyTiles = 4;
 const positions = [];
