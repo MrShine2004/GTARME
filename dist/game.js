@@ -3070,7 +3070,7 @@
     }
   }
 
-  function paintMapRoads(ctx, box, scale, districtView) {
+  function paintMapRoads(ctx, box, scale, districtView, coarseOverview) {
     const routes = districtView ? districtRoads : overviewRoadColors.map(() => new Path2D());
     if (!districtView) {
       for (const segment of lineworkIn(box)) {
@@ -3081,7 +3081,7 @@
     }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    if (!districtView && scale < 0.025) {
+    if (!districtView && coarseOverview) {
       ctx.strokeStyle = overviewRoadColors[2];
       ctx.lineWidth = 1 / scale;
       ctx.stroke(districtRoads[2]);
@@ -3254,7 +3254,7 @@
       if (scale > 0.15) mapTerrain.contours(ctx, box, scale);
     }
     if (!full || !google && !googleOnly) {
-      if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView);
+      if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView, full && metersPerPixel > 8);
       paintFerryRoutes(ctx, scale);
       if (full) paintBoundary(ctx, scale);
     }
@@ -3665,7 +3665,7 @@
     }
     if (races.isPicking()) {
       if (valid && !detailAround(clicked, radius)) {
-        pendingMapPoint = { clicked, radius, race: true };
+        pendingMapPoint = { clicked, radius, kind: 'race' };
         return;
       }
       pendingMapPoint = null;
@@ -3678,7 +3678,7 @@
     if (place) choosePlace(place.place);
     pendingMapPoint = null;
     if (valid && !detailAround(clicked, radius)) {
-      pendingMapPoint = { clicked, radius, race: false };
+      pendingMapPoint = { clicked, radius, kind: 'spawn' };
       selectedSpawn = null;
       spawnButton.disabled = true;
       spawnStatus.textContent = 'Загружаем геометрию выбранного места…';
@@ -3828,9 +3828,23 @@
     mapZoomIn.disabled = overviewView.zoom >= 128;
     panMap(site.x, site.y);
     const approach = Number.isFinite(site.shoreX) && Number.isFinite(site.shoreY) ? { x: site.shoreX, y: site.shoreY } : site;
-    if (!teleportLocked()) selectedSpawn = travelPosition(approach, [60, 150, 350]);
+    if (!teleportLocked()) {
+      if (detailAround(approach, 350)) {
+        selectTransportStart(approach);
+        return;
+      }
+      pendingMapPoint = { clicked: approach, radius: 350, kind: 'transport' };
+    }
     spawnButton.disabled = !selectedSpawn;
     updateTransportStatus();
+  }
+
+  function selectTransportStart(approach) {
+    if (teleportLocked()) return;
+    selectedSpawn = travelPosition(approach, [60, 150, 350]);
+    spawnButton.disabled = !selectedSpawn;
+    updateTransportStatus();
+    redrawOverview();
   }
 
   function updateTransportStatus() {
@@ -4548,12 +4562,13 @@
     const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
     const mapDetails = mapOpen && overviewImageryView?.metersPerPixel <= 8 ? overviewImageryView.box : null;
     if (pendingMapPoint && !pendingDeparture && detailAround(pendingMapPoint.clicked, pendingMapPoint.radius)) {
-      const { clicked, radius, race } = pendingMapPoint;
+      const { clicked, radius, kind } = pendingMapPoint;
       pendingMapPoint = null;
-      if (race && races.isPicking()) {
+      if (kind === 'race' && races.isPicking()) {
         races.pickPoint(travelPosition(clicked, [radius]));
         redrawOverview();
-      } else if (!race) selectMapStart(clicked, radius, true);
+      } else if (kind === 'spawn') selectMapStart(clicked, radius, true);
+      else if (kind === 'transport') selectTransportStart(clicked);
     }
     const loading = !pendingDeparture && !pendingMapPoint &&
       !(mapDetails ? ensureGeography(localBox, mapDetails) : detailAround(focus, reach, 1100 + speed * 3));
