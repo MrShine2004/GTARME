@@ -431,6 +431,45 @@ test('the visible neighboring regions have real streets and dry spawns', () => {
   }
 });
 
+test('spatial water checks preserve shorelines and islands in the largest Volga polygon', () => {
+  const { sharedWater } = require('../dist/volga-client.js');
+  const water = sharedWater.reduce((largest, entry) => (entry.holes?.length || 0) > (largest.holes?.length || 0) ? entry : largest);
+  const rings = geo.ringsOf(water);
+  assert(rings.length > 100);
+  const indexed = geo.indexPolygon(rings);
+  const samples = rings.slice(1, 31).flatMap((ring) => {
+    const { left, top, right, bottom } = geo.boundsOf(ring);
+    return [[(left + right) / 2, (top + bottom) / 2], [left - 0.1, top], [right + 6, bottom + 1]];
+  });
+  for (const [x, y] of samples) {
+    const expected = rings.reduce((inside, ring) => geo.containsRing(ring, x, y) ? !inside : inside, false);
+    assert.equal(indexed(x, y), expected, `${x}, ${y}`);
+  }
+});
+
+test('Volga network chunks retain their source geometry and cover the city around a tile boundary', () => {
+  const manifest = require('../dist/volga-client.js');
+  const source = require('../dist/volga-geography.js');
+  const place = manifest.settlements.find(({ name, kind }) => name === 'Казань' && kind === 'city');
+  const size = manifest.regions[0].cellSize;
+  const x = Math.round(place.x / size) * size;
+  const box = { left: x - 62, top: place.y - 180, right: x + 62, bottom: place.y + 180 };
+  const files = geo.filesIn(manifest, box);
+  assert(files.length >= 2);
+  const seen = new Set();
+  let duplicate = false;
+  for (const { filename } of files) {
+    const records = JSON.parse(fs.readFileSync(path.join(__dirname, '../dist', filename), 'utf8'));
+    assert(records.some(({ layer, geometry }) => layer === 'roads' && geometry.name));
+    for (const { id, layer, geometry } of records) {
+      assert.deepEqual(geometry, source[layer][Number(id.slice(1))]);
+      duplicate ||= seen.has(id);
+      seen.add(id);
+    }
+  }
+  assert(duplicate, 'a boundary feature uses one id in neighboring files');
+});
+
 test('the expanded Volga map preserves the original projection and streams named cities and real building outlines', () => {
   const { district } = require('../world-geography.cjs');
   const { buildingsIn } = require('../building-geometry.cjs');

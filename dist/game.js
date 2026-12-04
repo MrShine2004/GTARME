@@ -5,9 +5,11 @@
   if (window.NeighborGeography) {
     for (const layer of ['roads', 'water', 'settlements']) district[layer].push(...window.NeighborGeography[layer]);
   }
-  if (window.VolgaGeography && window.VolgaRegions) {
+  const volga = window.VolgaClient;
+  if (volga && window.VolgaRegions) {
     Object.assign(district, window.VolgaRegions.extent);
-    for (const layer of ['roads', 'water', 'settlements']) district[layer] = district[layer].concat(window.VolgaGeography[layer]);
+    district.settlements.push(...volga.settlements);
+    district.water.push(...volga.sharedWater);
   }
   const art = window.CityArt;
   const geoGrid = window.DriveGeography.world(district);
@@ -57,11 +59,12 @@
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const distance = (x, y, otherX, otherY) => Math.hypot(x - otherX, y - otherY);
   const isNamed = (road) => typeof road.name === 'string' && road.name.trim();
-  const roads = district.roads.map((road) => ({
+  const prepareRoad = (road) => ({
     ...road,
     width: road.width || (isNamed(road) ? 7 : 4.5),
     paving: window.RoadTraffic.pavement(road),
-  }));
+  });
+  const roads = district.roads.map(prepareRoad);
 
 
   const tileSize = 128;
@@ -74,7 +77,7 @@
   const rowAt = (y) => clamp(Math.floor(y / tileSize), 0, tileRows - 1);
   const tileAt = (x, y) => tiles.get(tileKey(columnAt(x), rowAt(y))) || emptyTile;
 
-  function useTiles(x, y, endX, endY, visit, create = true) {
+  function useTiles(x, y, endX, endY, visit, create = true, prune = false) {
     const minY = rowAt(y);
     const maxY = rowAt(endY);
     const minX = columnAt(x);
@@ -87,13 +90,19 @@
           tile = { segments: [], buildings: [], props: [], addresses: [] };
           tiles.set(key, tile);
         }
-        if (tile) visit(tile);
+        if (tile) {
+          visit(tile);
+          if (prune && !tile.segments.length && !tile.buildings.length && !tile.props.length && !tile.addresses.length) tiles.delete(key);
+        }
       }
     }
   }
 
-  const segments = [];
-  for (const road of roads) {
+  function visitRoadTiles({ x, y, endX, endY }, visit, create = true) {
+    useTiles(Math.min(x, endX) - 62, Math.min(y, endY) - 62, Math.max(x, endX) + 62, Math.max(y, endY) + 62, visit, create, !create);
+  }
+
+  function indexRoad(road, visit) {
     let startAt = 0;
     for (let i = 1; i < road.points.length; i++) {
       const [x, y] = road.points[i - 1];
@@ -104,10 +113,12 @@
       if (!length) continue;
       const segment = { x, y, endX, endY, dx, dy, length, road, startAt };
       startAt += length;
-      segments.push(segment);
-      useTiles(Math.min(x, endX) - 62, Math.min(y, endY) - 62, Math.max(x, endX) + 62, Math.max(y, endY) + 62, (tile) => tile.segments.push(segment));
+      visitRoadTiles(segment, (tile) => tile.segments.push(segment));
+      visit(segment);
     }
   }
+  const segments = [];
+  for (const road of roads) indexRoad(road, (segment) => segments.push(segment));
 
   function pointInPolygon(x, y, coordinates) {
     let inside = false;
@@ -220,41 +231,21 @@
     }
   }
 
-  function riverEdges(ring) {
-    if (ring.length < 110) return null;
-    const rows = new Map();
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      let [ax, ay] = ring[i];
-      let [bx, by] = ring[j];
-      if (ay === by) continue;
-      if (ay > by) {
-        [ax, bx] = [bx, ax];
-        [ay, by] = [by, ay];
-      }
-      const edge = { ax, ay, by, slope: (bx - ax) / (by - ay) };
-      for (let row = Math.floor(ay / tileSize); row <= Math.floor(by / tileSize); row++) {
-        if (!rows.has(row)) rows.set(row, []);
-        rows.get(row).push(edge);
-      }
-    }
-    return rows;
-  }
-
   function geometryRings(geometry) {
     if (Array.isArray(geometry)) return typeof geometry[0]?.[0] === 'number' ? [geometry] : geometry;
     return geometry.rings || (geometry.points ? [geometry.points, ...(geometry.holes || [])] : []);
   }
 
-  function indexLand(layer, geometry, overviewOnly = false) {
+  function indexLand(layer, geometry, overviewOnly = false, streamed = false) {
       const rings = geometryRings(geometry).filter((ring) => ring.length >= (layer === 'streams' ? 2 : 3));
       if (!rings.length) return null;
       const bounds = boundsOf(rings[0]);
       const feature = { rings, bounds, layer, kind: geometry.kind, width: Number(geometry.width) || 1.1 };
-      if (layer === 'water') {
-        feature.edges = rings.map(riverEdges);
+      if (layer === 'water' && !overviewOnly) {
+        feature.contains = window.DriveGeography.indexPolygon(rings);
         feature.canFreeze = window.WaterIce.suitable(rings[0], bounds, geometry.kind);
       }
-      if (overviewOnly || layer === 'water' || layer === 'boundary' || layer === 'districtBoundary') land[layer].push(feature);
+      if (!streamed && (overviewOnly || layer === 'water' || layer === 'boundary' || layer === 'districtBoundary')) land[layer].push(feature);
       if (overviewOnly || layer === 'boundary' || layer === 'districtBoundary') return null;
       useLandCells(bounds.left - 5, bounds.top - 5, bounds.right + 5, bounds.bottom + 5, (key) => {
         if (!landIndex.has(key)) landIndex.set(key, []);
@@ -264,6 +255,7 @@
   }
   for (const layer of landLayers) for (const geometry of district[layer] || []) indexLand(layer, geometry);
   for (const geometry of district.overviewForests || []) indexLand('forests', geometry, true);
+  for (const geometry of volga?.overviewWater || []) indexLand('water', geometry, true);
 
   function drawPath(feature) {
     if (feature.path) return feature.path;
@@ -287,17 +279,9 @@
   function containsLand(feature, x, y) {
     const { left, top, right, bottom } = feature.bounds;
     if (x < left || x > right || y < top || y > bottom) return false;
+    if (feature.contains) return feature.contains(x, y);
     let inside = false;
-    for (let i = 0; i < feature.rings.length; i++) {
-      const rows = feature.edges?.[i];
-      if (!rows) {
-        if (pointInPolygon(x, y, feature.rings[i])) inside = !inside;
-        continue;
-      }
-      for (const edge of rows.get(Math.floor(y / tileSize)) || []) {
-        if (y >= edge.ay && y < edge.by && x < edge.ax + (y - edge.ay) * edge.slope) inside = !inside;
-      }
-    }
+    for (const ring of feature.rings) if (pointInPolygon(x, y, ring)) inside = !inside;
     return inside;
   }
 
@@ -814,7 +798,10 @@
         continue;
       }
       let feature;
-      if (layer === 'buildings') {
+      if (layer === 'roads') {
+        feature = { bounds: boundsOf(geometry.points), segments: [] };
+        indexRoad(prepareRoad(geometry), (segment) => feature.segments.push(segment));
+      } else if (layer === 'buildings') {
         const style = [...id].reduce((hash, char) => Math.imul(hash, 31) + char.charCodeAt(0), 0) >>> 0;
         feature = addBuilding(geometry, style % 8);
       } else if (layer === 'addresses') {
@@ -826,7 +813,7 @@
         const { x, y } = geometry;
         feature = geometry;
         useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => tile.props.push(feature));
-      } else feature = indexLand(layer, geometry);
+      } else feature = indexLand(layer, geometry, false, true);
       if (feature) {
         installedDetails.set(key, { feature, references: 1 });
         changes.push(layer === 'props' ? propBounds(feature) : feature.bounds);
@@ -846,16 +833,23 @@
       installedDetails.delete(key);
       if (layer === 'addresses') {
         const [x, y] = feature.point;
-        useTiles(x, y, x, y, (tile) => { tile.addresses = tile.addresses.filter((item) => item !== feature); }, false);
+        useTiles(x, y, x, y, (tile) => { tile.addresses = tile.addresses.filter((item) => item !== feature); }, false, true);
         continue;
       }
       changes.push(layer === 'props' ? propBounds(feature) : feature.bounds);
-      if (layer === 'buildings') {
+      if (layer === 'roads') {
+        for (const segment of feature.segments) {
+          visitRoadTiles(segment, (tile) => {
+            const index = tile.segments.indexOf(segment);
+            if (index >= 0) tile.segments.splice(index, 1);
+          }, false);
+        }
+      } else if (layer === 'buildings') {
         const { left, top, right, bottom } = feature.bounds;
-        useTiles(left - 5, top - 5, right + 5, bottom + 5, (tile) => { tile.buildings = tile.buildings.filter((item) => item !== feature); }, false);
+        useTiles(left - 5, top - 5, right + 5, bottom + 5, (tile) => { tile.buildings = tile.buildings.filter((item) => item !== feature); }, false, true);
       } else if (layer === 'props') {
         const { x, y } = feature;
-        useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => { tile.props = tile.props.filter((item) => item !== feature); }, false);
+        useTiles(x - 3, y - 3, x + 3, y + 3, (tile) => { tile.props = tile.props.filter((item) => item !== feature); }, false, true);
       } else {
         const { left, top, right, bottom } = feature.bounds;
         useLandCells(left - 5, top - 5, right + 5, bottom + 5, (cell) => {
@@ -910,23 +904,30 @@
       return worldCoverClassAt(x, y) === 10 ? 0.65 : 0.18;
     },
   });
-  const detailChunks = window.DriveGeoChunks.create({
-    manifest: window.GeographyRegions,
-    attach: attachDetails,
-    detach: detachDetails,
-    async fetchChunk(filename) {
-      const response = await fetch(filename, { signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error(`Geography HTTP ${response.status}`);
-      return response.json();
-    },
-  });
+  function createChunks(manifest) {
+    return window.DriveGeoChunks.create({
+      manifest, attach: attachDetails, detach: detachDetails,
+      async fetchChunk(filename) {
+        const response = await fetch(filename, { signal: AbortSignal.timeout(10000) });
+        if (!response.ok) throw new Error(`Geography HTTP ${response.status}`);
+        return response.json();
+      },
+    });
+  }
+  const detailChunks = createChunks(window.GeographyRegions);
+  const networkChunks = createChunks(volga || { regions: [] });
   let pendingDeparture = null;
   let detailsLoading = false;
 
   function detailAround({ x, y }, margin = 460, preload = margin) {
     const box = (reach) => ({ left: x - reach, right: x + reach, top: y - reach, bottom: y + reach });
     const local = box(margin);
-    return detailChunks.ensure(local, preload === margin ? local : box(preload));
+    return ensureGeography(local, preload === margin ? local : box(preload));
+  }
+
+  function ensureGeography(local, preload) {
+    const networkReady = networkChunks.ensure(local, preload);
+    return detailChunks.ensure(local, preload) && networkReady;
   }
 
   const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
@@ -1050,7 +1051,18 @@
   let selectedStart = district.spawn;
   let crossing = null;
   const ferryRoutes = [];
-  const traffic = window.RoadTraffic.create(segments, lineworkIn, (x, y) => dry(x, y) && !hitsBuilding(x, y));
+  const traffic = window.RoadTraffic.create(segments, lineworkIn, (x, y) => dry(x, y) && !hitsBuilding(x, y), {
+    connections(segment, forward) {
+      const x = forward ? segment.endX : segment.x;
+      const y = forward ? segment.endY : segment.y;
+      const connections = [];
+      for (const other of tileAt(x, y).segments) {
+        if (other.x === x && other.y === y) connections.push({ segment: other, forward: true });
+        if (other.endX === x && other.endY === y) connections.push({ segment: other, forward: false });
+      }
+      return connections;
+    },
+  });
   const settingsButton = byId('settingsButton');
   const settingsPanel = byId('settingsPanel');
   const closeSettingsButton = byId('closeSettingsButton');
@@ -2925,6 +2937,7 @@
   let queuedMapDraw = false;
   let mapDrag = null;
   let selectedSpawn = null;
+  let pendingMapPoint = null;
   let checkingTransport = false;
 
   function placePriority(place) {
@@ -2942,6 +2955,7 @@
   for (const road of roads) {
     if (road.points.length >= 2) path(districtRoads[roadPriority(road)], road.points);
   }
+  for (const road of volga?.overviewRoads || []) path(districtRoads[roadPriority(road)], road.points);
 
   function addDestinationOption(parent, place, index) {
     const option = document.createElement('option');
@@ -3064,6 +3078,11 @@
     }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
+    if (!districtView && scale < 0.025) {
+      ctx.strokeStyle = overviewRoadColors[2];
+      ctx.lineWidth = 1 / scale;
+      ctx.stroke(districtRoads[2]);
+    }
     routes.forEach((lines, index) => {
       if (districtView && index === 0 && scale < 0.022) return;
       ctx.strokeStyle = overviewRoadColors[index];
@@ -3642,6 +3661,11 @@
       return;
     }
     if (races.isPicking()) {
+      if (valid && !detailAround(clicked, radius)) {
+        pendingMapPoint = { clicked, radius, race: true };
+        return;
+      }
+      pendingMapPoint = null;
       races.pickPoint(valid ? travelPosition(clicked, [radius]) : null);
       redrawOverview();
       return;
@@ -3649,6 +3673,19 @@
     if (teleportLocked()) return;
     checkingTransport = false;
     if (place) choosePlace(place.place);
+    pendingMapPoint = null;
+    if (valid && !detailAround(clicked, radius)) {
+      pendingMapPoint = { clicked, radius, race: false };
+      selectedSpawn = null;
+      spawnButton.disabled = true;
+      spawnStatus.textContent = 'Загружаем геометрию выбранного места…';
+      redrawOverview();
+      return;
+    }
+    selectMapStart(clicked, radius, valid);
+  }
+
+  function selectMapStart(clicked, radius, valid) {
     selectedSpawn = valid ? travelPosition(clicked, [radius]) || (dry(clicked.x, clicked.y) ? { ...clicked, angle: car.angle, ground: true } : null) : null;
     spawnButton.disabled = !selectedSpawn;
     if (selectedSpawn) {
@@ -3699,7 +3736,9 @@
 
   function nearestRoadPosition(origin = car) {
     const candidates = [];
-    for (const segment of segments) {
+    const range = 1800;
+    const nearby = lineworkIn({ left: origin.x - range, top: origin.y - range, right: origin.x + range, bottom: origin.y + range });
+    for (const segment of nearby.size ? nearby : segments) {
       if (segment.road.width < 4.1) continue;
       const along = segmentPosition(origin.x, origin.y, segment);
       const x = segment.x + segment.dx * along;
@@ -3748,6 +3787,17 @@
     if (teleportLocked()) return;
     const place = pickedPlace();
     if (!place) return;
+    pendingMapPoint = null;
+    if (!detailAround(place, 1500)) {
+      pendingDeparture = { place };
+      travelStatus.textContent = 'Загружаем геометрию места назначения…';
+      return;
+    }
+    departToPlace(place);
+  }
+
+  function departToPlace(place) {
+    pendingDeparture = null;
     const position = travelPosition(place) || (dry(place.x, place.y) ? { ...place, angle: car.angle, ground: true } : null);
     if (!position) {
       travelStatus.textContent = 'Рядом с этим местом не нашлось дороги для старта.';
@@ -3761,6 +3811,7 @@
     const actor = activeActor();
     const match = worldActors.markTransport(transportSearch.value, actor);
     checkingTransport = Boolean(match);
+    pendingMapPoint = null;
     selectedSpawn = null;
     spawnButton.disabled = true;
     if (!match) {
@@ -3836,6 +3887,7 @@
         survivalMapPick.hidden = true;
       }
       overviewImageryView = null;
+      pendingMapPoint = null;
       mapSatellite.reset();
       overviewOnline = false;
       mapDrag = null;
@@ -4451,7 +4503,9 @@
       }
     }
     const destination = pendingDeparture;
-    if (destination && detailAround(destination)) depart(destination);
+    if (destination?.place) {
+      if (detailAround(destination.place, 1500)) departToPlace(destination.place);
+    } else if (destination && detailAround(destination)) depart(destination);
     if (passenger) {
       const target = passenger.target;
       const blend = 1 - Math.exp(-dt * 24);
@@ -4469,7 +4523,16 @@
     const reach = Math.max(30, speed * 0.75);
     const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
     const mapDetails = mapOpen && overviewImageryView?.metersPerPixel <= 8 ? overviewImageryView.box : null;
-    const loading = !pendingDeparture && !(mapDetails ? detailChunks.ensure(localBox, mapDetails) : detailAround(focus, reach, 1100 + speed * 3));
+    if (pendingMapPoint && !pendingDeparture && detailAround(pendingMapPoint.clicked, pendingMapPoint.radius)) {
+      const { clicked, radius, race } = pendingMapPoint;
+      pendingMapPoint = null;
+      if (race && races.isPicking()) {
+        races.pickPoint(travelPosition(clicked, [radius]));
+        redrawOverview();
+      } else if (!race) selectMapStart(clicked, radius, true);
+    }
+    const loading = !pendingDeparture && !pendingMapPoint &&
+      !(mapDetails ? ensureGeography(localBox, mapDetails) : detailAround(focus, reach, 1100 + speed * 3));
     if (loading !== detailsLoading) {
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');

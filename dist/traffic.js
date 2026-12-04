@@ -84,7 +84,7 @@
       const turns = [];
       for (const candidate of candidates) {
         if (candidate.segment === vehicle.segment || connections &&
-            (candidate.segment.id === vehicle.segment.id || !allowed(candidate.segment))) continue;
+            ((vehicle.segment.id != null && candidate.segment.id === vehicle.segment.id) || !allowed(candidate.segment))) continue;
         const direction = candidate.forward ? 1 : -1;
         const angle = Math.atan2(candidate.segment.dy * direction, candidate.segment.dx * direction);
         const delta = Math.acos(Math.cos(angle - vehicle.angle));

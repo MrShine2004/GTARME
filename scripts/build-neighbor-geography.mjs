@@ -5,6 +5,7 @@ import { extractPbf } from './pbf-region.mjs';
 import { newWaterBodies } from './deduplicate-neighbor-water.mjs';
 import geography from '../dist/geography.js';
 import { scopeVolga } from './scope-volga-geography.mjs';
+import { buildVolgaClient } from './build-volga-client.mjs';
 
 const [chuvashia, mariEl, ...adjoining] = process.argv.slice(2);
 if (!chuvashia || !mariEl) throw new Error('Pass the Chuvashia and Mari El PBF files, then any RU-NIZ=file, RU-KIR=file or RU-TA=file');
@@ -355,7 +356,10 @@ fs.mkdirSync(destination, { recursive: true });
 fs.writeFileSync(path.join(destination, previous ? 'volga-geography.js' : 'neighbor-geography.js'), `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.${previous ? 'VolgaGeography' : 'NeighborGeography'} = data;\n}\n`);
 if (previous) fs.writeFileSync(path.join(destination, 'volga-regions.js'), `'use strict';\n{\n  const data = ${JSON.stringify({ regions, extent: data.extent })};\n  if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.VolgaRegions = data;\n}\n`);
 for (const [name, records] of chunks) fs.writeFileSync(path.join(destination, name), JSON.stringify(records));
-if (previous) scopeVolga(destination);
+if (previous) {
+  scopeVolga(destination);
+  buildVolgaClient(destination);
+}
 console.log(JSON.stringify({ roads: roadGeometry.length, water: addedWater.length, settlements: settlements.length,
   buildings: [...chunks.values()].reduce((total, records) => total + records.filter(({ layer }) => layer === 'buildings').length, 0),
   chunks: chunks.size, snapshot: chuv.snapshot }));

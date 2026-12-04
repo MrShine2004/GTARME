@@ -65,6 +65,101 @@
     return inside;
   }
 
+  function indexRing(ring, cellSize = 64) {
+    if (ring.length < 110) return (x, y) => containsRing(ring, x, y);
+    const rows = new Map();
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      let [ax, ay] = ring[j];
+      let [bx, by] = ring[i];
+      if (ay === by) continue;
+      if (ay > by) {
+        [ax, bx] = [bx, ax];
+        [ay, by] = [by, ay];
+      }
+      const edge = { ax, ay, by, slope: (bx - ax) / (by - ay), left: Math.min(ax, bx), right: Math.max(ax, bx) };
+      for (let row = Math.floor(ay / cellSize); row <= Math.floor(by / cellSize); row++) {
+        if (!rows.has(row)) rows.set(row, []);
+        rows.get(row).push(edge);
+      }
+    }
+    const cache = new Map();
+    return (x, y) => {
+      const col = Math.floor(x / cellSize), row = Math.floor(y / cellSize);
+      const edges = rows.get(row);
+      if (!edges) return false;
+      const key = `${col}:${row}`;
+      let cell = cache.get(key);
+      if (!cell) {
+        const left = col * cellSize, top = row * cellSize;
+        const right = left + cellSize, bottom = top + cellSize;
+        const local = [], crossings = [];
+        let initial = false;
+        // A ray crosses every edge strictly east of the cell whenever its y spans that edge.
+        for (const edge of edges) {
+          if (edge.right < left) continue;
+          if (edge.left < right) {
+            local.push(edge);
+            continue;
+          }
+          const { ay, by } = edge;
+          if (ay <= top && by > top) initial = !initial;
+          if (ay > top && ay < bottom) crossings.push(ay);
+          if (by > top && by < bottom) crossings.push(by);
+        }
+        crossings.sort((a, b) => a - b);
+        cell = { initial, local, crossings };
+        if (cache.size >= 24) cache.delete(cache.keys().next().value);
+      } else cache.delete(key);
+      cache.set(key, cell);
+      const { initial, local, crossings } = cell;
+      let low = 0, high = crossings.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (crossings[middle] <= y) low = middle + 1;
+        else high = middle;
+      }
+      let inside = low % 2 ? !initial : initial;
+      for (const { ax, ay, by, slope } of local) {
+        if (y >= ay && y < by && x < ax + (y - ay) * slope) inside = !inside;
+      }
+      return inside;
+    };
+  }
+
+  function indexPolygon(rings) {
+    const outer = indexRing(rings[0]);
+    if (rings.length === 1) return outer;
+    const cells = new Map(), wideHoles = [];
+    const cellSize = 1024;
+    for (const ring of rings.slice(1)) {
+      const bounds = boundsOf(ring);
+      const minX = Math.floor(bounds.left / cellSize), maxX = Math.floor(bounds.right / cellSize);
+      const minY = Math.floor(bounds.top / cellSize), maxY = Math.floor(bounds.bottom / cellSize);
+      const hole = { bounds, contains: indexRing(ring) };
+      if ((maxX - minX + 1) * (maxY - minY + 1) > 64) {
+        wideHoles.push(hole);
+        continue;
+      }
+      for (let row = minY; row <= maxY; row++) for (let col = minX; col <= maxX; col++) {
+        const key = `${col}:${row}`;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push(hole);
+      }
+    }
+    function insideHoles(holes, x, y, inside) {
+      for (const { bounds, contains } of holes) {
+        if (x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom && contains(x, y)) inside = !inside;
+      }
+      return inside;
+    }
+    return (x, y) => {
+      let inside = outer(x, y);
+      const nearby = cells.get(`${Math.floor(x / cellSize)}:${Math.floor(y / cellSize)}`);
+      if (nearby) inside = insideHoles(nearby, x, y, inside);
+      return insideHoles(wideHoles, x, y, inside);
+    };
+  }
+
   function containsBuilding(rings, x, y) {
     return Boolean(rings.length && containsRing(rings[0], x, y) && !rings.slice(1).some((ring) => containsRing(ring, x, y)));
   }
@@ -103,5 +198,5 @@
     return files;
   }
 
-  return { world, rasterBounds, providerView, ringsOf, boundsOf, containsRing, containsBuilding, rayBuilding, filesIn };
+  return { world, rasterBounds, providerView, ringsOf, boundsOf, containsRing, indexPolygon, containsBuilding, rayBuilding, filesIn };
 });
