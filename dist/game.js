@@ -3924,6 +3924,9 @@
     if (open) {
       overviewImageryView = null;
       pendingMapPoint = null;
+      audio?.silence();
+      soundPosition = null;
+      soundWalking = 0;
       const actor = activeActor();
       earthAtlas.show(geoGrid.toGeo(actor.x, actor.y));
     } else {
