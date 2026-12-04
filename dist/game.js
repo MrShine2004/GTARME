@@ -2934,6 +2934,9 @@
   const drawnPlaces = [];
   const overviewRoadColors = ['#556762', '#8c907b', '#c4ae88'];
   const districtRoads = overviewRoadColors.map(() => new Path2D());
+  const earthToggle = byId('earthToggle');
+  const earthAtlas = window.EarthView.create(byId, district.geoBounds);
+  let earthOpen = false;
   let queuedMapDraw = false;
   let mapDrag = null;
   let selectedSpawn = null;
@@ -3434,11 +3437,11 @@
   }
 
   function redrawOverview() {
-    if (queuedMapDraw || !mapOpen) return;
+    if (queuedMapDraw || !mapOpen || earthOpen) return;
     queuedMapDraw = true;
     requestAnimationFrame(() => {
       queuedMapDraw = false;
-      if (mapOpen) paintMap(overview, true);
+      if (mapOpen && !earthOpen) paintMap(overview, true);
     });
   }
 
@@ -3848,6 +3851,8 @@
   function setMap(nextOpen) {
     if (mapOpen === nextOpen || (nextOpen && settingsOpen)) return;
     mapOpen = nextOpen;
+    if (!nextOpen && earthOpen) setEarth(false);
+    earthToggle.hidden = Boolean(choosingBattleSpawn || choosingSurvivalSpawn || races.isPicking());
     keys.clear();
     clearTouch();
     for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
@@ -3892,6 +3897,25 @@
       overviewOnline = false;
       mapDrag = null;
       mapButton.focus();
+    }
+  }
+
+  function setEarth(open) {
+    earthOpen = open;
+    mapPanel.classList.toggle('is-earth-view', open);
+    earthToggle.setAttribute('aria-pressed', String(open));
+    earthToggle.textContent = open ? 'Карта Поволжья' : 'Вся Земля';
+    byId('mapHeading').textContent = open ? 'Атлас Земли' : 'Карта Поволжья';
+    byId('mapSubtitle').textContent = open ? 'Спутниковый обзор и одиночный обзорный полёт' : 'Населённые пункты, дороги и районы Поволжья';
+    if (open) {
+      overviewImageryView = null;
+      pendingMapPoint = null;
+      const actor = activeActor();
+      earthAtlas.show(geoGrid.toGeo(actor.x, actor.y));
+    } else {
+      earthAtlas.hide();
+      earthToggle.focus();
+      redrawOverview();
     }
   }
 
@@ -4552,6 +4576,10 @@
         }
       }
     }
+    if (earthOpen) {
+      requestAnimationFrame(frame);
+      return;
+    }
     const sceneFocus = activeActor();
     const worldTime = viewTime(now, sceneFocus);
     const { lon, lat } = geoGrid.toGeo(sceneFocus.x, sceneFocus.y);
@@ -4795,6 +4823,7 @@
     if (next) requestCombat('equip', next);
   });
   closeMapButton.addEventListener('click', () => setMap(false));
+  earthToggle.addEventListener('click', () => setEarth(!earthOpen));
   destinationSelect.addEventListener('change', () => {
     choosePlace(pickedPlace());
     redrawOverview();
@@ -5142,6 +5171,7 @@
   window.addEventListener('resize', resize);
   window.addEventListener('resize', () => {
     redrawOverview();
+    earthAtlas.redraw();
   });
   const storedColor = readPreference('hm-drive-color');
   if (/^#[0-9a-f]{6}$/i.test(storedColor || '')) colorInput.value = storedColor;

@@ -634,6 +634,40 @@ kbd {
 
 .overview-wrap { flex: 1; min-height: 0; }
 
+.map-dialog-header > :first-child { margin-right: auto; }
+.is-earth-view .map-actions, .is-earth-view .overview-wrap, .is-earth-view .map-dialog-footer { display: none; }
+.earth-atlas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #36525b;
+  border-radius: 10px;
+  background: #101f2b;
+}
+
+#earthCanvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#earthCanvas:active { cursor: grabbing; }
+#earthCanvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.earth-controls, .earth-flight-controls, .earth-info { position: absolute; display: flex; gap: 6px; }
+.earth-controls { left: 8px; top: 8px; flex-wrap: wrap; right: 8px; }
+.earth-flight-controls { left: 8px; bottom: 62px; }
+.earth-atlas[hidden], .earth-flight-controls[hidden] { display: none; }
+.earth-info {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  right: 8px;
+  left: 8px;
+  bottom: 8px;
+  padding: 6px 9px;
+  color: #eee9db;
+  background: #10202aef;
+  border-radius: 6px;
+  font-size: .78rem;
+  pointer-events: none;
+}
+.earth-info a { pointer-events: auto; }
+
 #overviewCanvas {
   touch-action: none;
   cursor: grab;
@@ -1022,6 +1056,7 @@ kbd {
 
   .map-dialog-header { grid-area: header; }
   .overview-wrap { grid-area: map; }
+  .earth-atlas { grid-column: 1 / -1; grid-row: 2; }
   .map-dialog-footer { grid-area: footer; }
 
   .map-actions {

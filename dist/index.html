@@ -16,6 +16,7 @@
   <script src="geography.js" defer></script>
   <script src="geography-regions.js" defer></script>
   <script src="geo-chunks.js" defer></script>
+  <script src="earth-view.js" defer></script>
   <script src="satellite-sources.js" defer></script>
   <script src="local-imagery.js" defer></script>
   <script src="map-config.js" defer></script>
@@ -210,8 +211,9 @@
         <header class="map-dialog-header">
           <div>
             <h2 id="mapHeading">Карта Поволжья</h2>
-            <p>Населённые пункты, дороги и районы республики</p>
+            <p id="mapSubtitle">Населённые пункты, дороги и районы Поволжья</p>
           </div>
+          <button id="earthToggle" class="action-button" type="button" aria-pressed="false">Вся Земля</button>
           <button id="closeMapButton" class="tool-button panel" type="button" aria-label="Закрыть карту" title="Закрыть карту (Esc)" aria-keyshortcuts="Escape">×</button>
         </header>
         <div class="map-actions">
@@ -271,6 +273,25 @@
             <button id="mapZoomIn" class="map-zoom" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
           </div>
         </div>
+        <section id="earthAtlas" class="earth-atlas" aria-label="Атлас Земли" hidden>
+          <canvas id="earthCanvas" tabindex="0" aria-label="Карта Земли. Стрелки перемещают центр, клавиши плюс и минус меняют масштаб."></canvas>
+          <div class="earth-controls" aria-label="Управление атласом">
+            <button id="earthFit" class="action-button" type="button">Вся Земля</button>
+            <button id="earthZoomOut" class="action-button" type="button" aria-label="Отдалить Землю">−</button>
+            <button id="earthZoomIn" class="action-button" type="button" aria-label="Приблизить Землю">+</button>
+            <button id="earthFlight" class="action-button" type="button" aria-pressed="false">Обзорный полёт</button>
+          </div>
+          <div id="earthFlightControls" class="earth-flight-controls" hidden>
+            <button id="earthTurnLeft" class="action-button" type="button" aria-label="Повернуть влево">←</button>
+            <button id="earthTurnRight" class="action-button" type="button" aria-label="Повернуть вправо">→</button>
+            <button id="earthSlow" class="action-button" type="button" aria-label="Уменьшить скорость">−</button>
+            <button id="earthFast" class="action-button" type="button" aria-label="Увеличить скорость">+</button>
+          </div>
+          <div class="earth-info">
+            <span id="earthStatus">Выберите точку на карте.</span>
+            <a class="map-attribution" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/" target="_blank" rel="noopener">NASA Earth Observatory · Blue Marble</a>
+          </div>
+        </section>
         <footer class="map-dialog-footer">
           <span class="player-key map-driving-legend"><i></i>Ваше положение</span>
           <span class="player-key remote-player-key map-driving-legend"><i></i>Другие игроки</span>
