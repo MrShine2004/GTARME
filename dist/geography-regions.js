@@ -4,8 +4,9 @@
   const node = typeof module === 'object' && module.exports;
   const regional = node ? require('./neighbor-geography.js') : window.NeighborGeography;
   const volga = node ? require('./volga-regions.js') : window.VolgaRegions;
+  const landmarks = node ? require('./landmark-regions.js') : window.LandmarkRegions;
   if (regional) data.regions.push(...regional.regions.filter(({ id }) => !volga?.regions.some((region) => region.id === id)));
-  if (volga) data.regions.push(...volga.regions);
+  if (volga) data.regions.push(...volga.regions, ...landmarks.layout(volga.extent).manifest('details').regions);
   if (node) module.exports = data;
   else window.GeographyRegions = data;
 }

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const guard = 8;
+  const guard = 48;
   const nativeStep = 32;
   function fit(size, scale) {
     const step = Math.max(1, Math.min(nativeStep, Math.floor(nativeStep / scale)));
@@ -120,7 +120,7 @@
       const nativeY = view.scaleY / 2 ** zoom;
       const center = projection.toGlobalPixels(view.center, zoom);
       const resize = !size || size.w * nativeX < width + guard * 2 || size.h * nativeY < height + guard * 2 ||
-        size.w * nativeX > width * 1.19 + 56 || size.h * nativeY > height * 1.19 + 56;
+        size.w * nativeX > width * 1.19 + guard * 4 + 56 || size.h * nativeY > height * 1.19 + guard * 4 + 56;
       if (resize) {
         const w = fit(width, nativeX), h = fit(height, nativeY);
         size = { w, h };

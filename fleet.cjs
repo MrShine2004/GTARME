@@ -6,6 +6,7 @@ const { dimensions, trafficContact } = require('./dist/vehicle-contacts.js');
 const { resolveMotion } = require('./dist/driving-physics.js');
 const defaults = require('./fleet-sites.json');
 const { extent } = require('./dist/volga-regions.js');
+const locations = require('./dist/landmark-regions.js').layout(extent);
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
   ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js')];
 const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
@@ -23,7 +24,7 @@ const parkedAtSite = (vehicle, site) => site && distance(vehicle, site) <= (wate
 const maxSiteVehicles = 56;
 
 class Fleet {
-  constructor({ sites = allSites, width = extent.width, height = extent.height, idleMs = 180000, exitClear = () => true } = {}) {
+  constructor({ sites = allSites, width = locations.width, height = locations.height, idleMs = 180000, exitClear = () => true } = {}) {
     Object.assign(this, { sites, width, height, idleMs, exitClear });
     this.siteById = new Map(sites.map((site) => [site.id, site]));
     this.sitesByType = new Map(Object.keys(caps).map((type) => [type, sites.filter((site) => site.type === type)]));
@@ -38,7 +39,8 @@ class Fleet {
   }
 
   inWorld(p) {
-    return p && [p.x, p.y, p.angle].every(Number.isFinite) && p.x >= 0 && p.y >= 0 && p.x <= this.width && p.y <= this.height;
+    return p && [p.x, p.y, p.angle].every(Number.isFinite) && p.x >= 0 && p.y >= 0 && p.x <= this.width && p.y <= this.height &&
+      (this.width !== locations.width || this.height !== locations.height || Boolean(locations.locate(p.x, p.y)));
   }
 
   spawn(site, now, id = randomUUID()) {

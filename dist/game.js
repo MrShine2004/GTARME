@@ -11,6 +11,9 @@
     district.settlements.push(...volga.settlements);
     district.water.push(...volga.sharedWater);
   }
+  const locations = window.LandmarkRegions.layout(district);
+  Object.assign(district, { locations, width: locations.width });
+  district.settlements.push(...locations.regions.map(({ id, x, y, name }) => ({ x, y, name, kind: 'town', landmarkRegion: id })));
   const art = window.CityArt;
   const geoGrid = window.DriveGeography.world(district);
   const byId = (id) => document.getElementById(id);
@@ -71,8 +74,9 @@
   const tileColumns = Math.ceil(width / tileSize);
   const tileRows = Math.ceil(height / tileSize);
   const tiles = new Map();
+  const primaryColumns = Math.ceil(locations.primary.right / tileSize);
   const emptyTile = { segments: [], buildings: [], props: [], addresses: [] };
-  const tileKey = (x, y) => y * tileColumns + x;
+  const tileKey = (x, y) => x < primaryColumns ? y * primaryColumns + x : -1 - y * tileColumns - x;
   const columnAt = (x) => clamp(Math.floor(x / tileSize), 0, tileColumns - 1);
   const rowAt = (y) => clamp(Math.floor(y / tileSize), 0, tileRows - 1);
   const tileAt = (x, y) => tiles.get(tileKey(columnAt(x), rowAt(y))) || emptyTile;
@@ -181,7 +185,7 @@
       if (feature.layer === 'fields' && containsLand(feature, x, y)) return 'dirt';
     }
     const cover = worldCoverClassAt(x, y);
-    return cover === 60 ? 'sand' : cover === 40 ? 'dirt' : 'grass';
+    return cover === 60 ? 'sand' : cover === 40 ? 'dirt' : locations.locate(x, y)?.ground || 'grass';
   }
 
   let seed = 382017;
@@ -604,6 +608,17 @@
     ctx.fillStyle = '#26382b6d';
     ctx.fill('evenodd');
     ctx.restore();
+    if (building.kind === 'pyramid') {
+      const facets = ['#e7c68b', '#d2a96f', '#af804d', '#c99459'];
+      for (let i = 0; i < points.length; i++) {
+        const [ax, ay] = points[i], [bx, by] = points[(i + 1) % points.length];
+        const aspect = Math.atan2(by - ay, bx - ax);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ax, ay); ctx.lineTo(bx, by); ctx.closePath();
+        ctx.fillStyle = facets[(Math.round(aspect / (Math.PI / 2)) + 4) % 4];
+        ctx.fill();
+      }
+      return;
+    }
     traceBuilding(ctx, building);
     const mappedColor = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
     ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
@@ -729,7 +744,7 @@
     const y = row * tileSize;
     ctx.setTransform(tileResolution, 0, 0, tileResolution, -x * tileResolution, -y * tileResolution);
     if (!satelliteOverlay) {
-      ctx.fillStyle = terrainPatterns.ground;
+      ctx.fillStyle = locations.locate(x + tileSize / 2, y + tileSize / 2)?.ground === 'sand' ? '#b5a078' : terrainPatterns.ground;
       ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
       paintRaster(ctx, landCover, x, y, x + tileSize, y + tileSize);
       const oldSeed = seed;
@@ -904,7 +919,17 @@
     groundWeather.invalidate(area);
   }
 
-  const groundHeight = window.WorldElevation.grid(window.ElevationData, geoGrid).sample;
+  const elevationGrid = window.WorldElevation.grid(window.ElevationData, geoGrid);
+  const landmarkHeights = (window.LandmarkElevation || []).map((data) => window.WorldElevation.grid(data, geoGrid));
+  function groundHeight(x, y) {
+    const height = elevationGrid.sample(x, y);
+    if (height !== null) return height;
+    for (const grid of landmarkHeights) {
+      const local = grid.sample(x, y);
+      if (local !== null) return local;
+    }
+    return null;
+  }
   const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
   const radianceAt = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
   const environment = { grade: gradeAt, metersPerUnit, height: groundHeight, radiance: radianceAt };
@@ -935,7 +960,7 @@
     });
   }
   const detailChunks = createChunks(window.GeographyRegions);
-  const networkChunks = createChunks(volga || { regions: [] });
+  const networkChunks = createChunks({ regions: [...volga?.regions || [], ...locations.manifest('network').regions] });
   let pendingDeparture = null;
   let detailsLoading = false;
 
@@ -1121,6 +1146,7 @@
   let survivalCommand = null;
   let survivalFireAt = 0;
   const survivalPoses = new Map();
+  const survivalVehicleTracks = new Map();
   const heardSurvival = new Set();
   const survivorMotion = new Map();
   const survivalButton = byId('survivalButton');
@@ -1333,6 +1359,7 @@
         const endedBattle = Boolean(survivalWorld.battle);
         survivalWorld = null;
         survivalPoses.clear();
+        survivalVehicleTracks.clear();
         survivorMotion.clear();
         heardSurvival.clear();
         walkingStance = 'walk';
@@ -1405,27 +1432,29 @@
     while (heardSurvival.size > 120) heardSurvival.delete(heardSurvival.values().next().value);
     if (pending?.action === 'inspect' && state.self.ack?.id === pending.id && state.container) setInventory(true);
     inventoryUI.render(survivalWorld);
-    const stamp = performance.now();
+    const stamp = state.simulationTime ?? worldClock.now(performance.now());
     const people = [...state.team.filter((actor) => actor.id !== state.self.id), ...state.zombies, state.self];
     const visibleIds = new Set(people.map(({ id }) => id));
     for (const id of survivorMotion.keys()) if (!visibleIds.has(id)) survivorMotion.delete(id);
     for (const actor of people) {
-      const former = survivorMotion.get(actor.id);
-      if (!former || former.inside !== actor.inside || Boolean(former.vehicle) !== Boolean(actor.vehicle) ||
-          distance(former.toX, former.toY, actor.x, actor.y) > 3) {
-        survivorMotion.set(actor.id, { ...actor, toX: actor.x, toY: actor.y, fromX: actor.x, fromY: actor.y,
-          stamp, duration: 1, step: 0, speed: 0 });
-      } else if (former.toX !== actor.x || former.toY !== actor.y || former.speed > 0) {
-        const duration = clamp(stamp - former.stamp, 30, 82);
-        const speed = distance(former.toX, former.toY, actor.x, actor.y) * 1000 / duration;
-        Object.assign(former, { fromX: former.x, fromY: former.y, toX: actor.x, toY: actor.y, stamp, duration, speed });
+      const location = `${actor.inside || ''}:${actor.vehicle || ''}:${actor.airborne || ''}`;
+      let pose = survivorMotion.get(actor.id);
+      if (!pose || pose.location !== location) {
+        pose = { x: actor.x, y: actor.y, angle: actor.angle, step: 0, speed: 0, location, id: actor.id, track: window.MotionTrack.create() };
+        survivorMotion.set(actor.id, pose);
       }
+      pose.track.add(stamp, actor, location);
     }
     const streamed = new Set(state.vehicles.map(({ id }) => id));
     for (const id of survivalPoses.keys()) if (!streamed.has(id)) survivalPoses.delete(id);
-    for (const vehicle of state.vehicles) if (!survivalPoses.has(vehicle.id)) {
-      survivalPoses.set(vehicle.id, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle });
+    for (const vehicle of state.vehicles) {
+      if (!survivalPoses.has(vehicle.id)) survivalPoses.set(vehicle.id, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle });
+      const pose = survivalPoses.get(vehicle.id);
+      const track = survivalVehicleTracks.get(vehicle.id) || window.MotionTrack.create();
+      survivalVehicleTracks.set(vehicle.id, track);
+      track.add(stamp, vehicle, vehicle.driver);
     }
+    for (const id of survivalVehicleTracks.keys()) if (!streamed.has(id)) survivalVehicleTracks.delete(id);
     const room = state.buildings.find((site) => site.id === state.self.inside);
     const outside = room ? window.RoomGeometry.toWorld(room, state.self.x, state.self.y) : state.self;
     if (entering) {
@@ -1435,15 +1464,16 @@
     }
   }
 
-  function animateSurvivors(now) {
+  function animateSurvivors(now, dt) {
+    const time = worldClock.now(now);
     for (const actor of survivorMotion.values()) {
-      const progress = clamp((now - actor.stamp) / actor.duration, 0, 1);
-      const x = actor.fromX + (actor.toX - actor.fromX) * progress;
-      const y = actor.fromY + (actor.toY - actor.fromY) * progress;
-      actor.step += distance(actor.x, actor.y, x, y) * 4.8;
-      actor.x = x;
-      actor.y = y;
+      const { x, y } = actor;
+      actor.track.sample(time - (actor.id === survivalWorld.self.id ? 45 : 85), actor);
+      const moved = distance(x, y, actor.x, actor.y);
+      actor.step += moved < 4 ? moved * 4.8 : 0;
+      actor.speed = moved < 4 ? moved / Math.max(dt, 0.001) : 0;
     }
+    for (const [id, pose] of survivalPoses) survivalVehicleTracks.get(id)?.sample(time - 70, pose);
     const self = survivalWorld.self;
     if (!self.vehicle) {
       const pose = survivorMotion.get(self.id) || self;
@@ -1455,7 +1485,7 @@
   function drawSurvivor(actor) {
     const pose = survivorMotion.get(actor.id);
     return { ...actor, x: pose?.x ?? actor.x, y: pose?.y ?? actor.y, step: pose?.step || 0,
-      moving: Boolean(pose?.speed), angle: actor.id === survivalWorld.self.id ? pedestrian.angle : actor.angle };
+      moving: Boolean(pose?.speed), angle: actor.id === survivalWorld.self.id ? pedestrian.angle : pose?.angle ?? actor.angle };
   }
   const policeLabels = { received: 'Вызов принят', dispatched: 'Экипаж в пути', arrived: 'Экипаж прибыл',
     busy: 'Все экипажи заняты', unreachable: 'Нет доступного подъезда' };
@@ -1633,13 +1663,14 @@
     }
     const current = data.vehicles.find((vehicle) => vehicle.seats?.includes(multiplayerId));
     if (current && current.driver !== multiplayerId) {
-      if (!passenger) {
+      if (!passenger || passenger.id !== current.id) {
         clearSharedVehicle();
         worldActors.travel();
-        passenger = { id: current.id, x: current.x, y: current.y, angle: current.angle, type: current.type };
+        passenger = { id: current.id, x: current.x, y: current.y, angle: current.angle, type: current.type, track: window.MotionTrack.create() };
         playerMode = 'passenger';
         showActivityNotice('Вы едете пассажиром.');
       }
+      passenger.track.add(data.worldTime ?? worldClock.now(performance.now()), current, current.driver);
       Object.assign(passenger, { target: current, altitude: current.altitude, speed: current.speed,
         seat: current.seats.indexOf(multiplayerId), name: vehicleName(current) });
     } else if (passenger && current?.driver === multiplayerId) {
@@ -1973,7 +2004,8 @@
   function hitsProps(x, y) { return Boolean(propAt(x, y)); }
 
   function pedestrianBlocked(x, y, type) {
-    if (exploring && !explorationCollision.checked) return x < 0 || y < 0 || x > width || y > height;
+    if (!locations.locate(x, y)) return true;
+    if (exploring && !explorationCollision.checked) return false;
     return !dry(x, y) && frozenWaterAt(x, y) < iceTravelLevel(type) || hitsBuilding(x, y) || hitsProps(x, y);
   }
 
@@ -2229,10 +2261,11 @@
     const { boxContact, polygonNormal } = window.DrivePhysics;
     const halfLength = model.lengthM * 0.47 / metersPerUnit;
     const halfWidth = model.widthM * 0.47 / metersPerUnit;
-    if (x < halfLength) return { nx: 1, ny: 0, depth: halfLength - x };
-    if (x > width - halfLength) return { nx: -1, ny: 0, depth: x - (width - halfLength) };
-    if (y < halfLength) return { nx: 0, ny: 1, depth: halfLength - y };
-    if (y > height - halfLength) return { nx: 0, ny: -1, depth: y - (height - halfLength) };
+    const edges = locations.locate(x, y) || locations.locate(car.x, car.y) || locations.primary;
+    if (x < edges.left + halfLength) return { nx: 1, ny: 0, depth: edges.left + halfLength - x };
+    if (x > edges.right - halfLength) return { nx: -1, ny: 0, depth: x - (edges.right - halfLength) };
+    if (y < edges.top + halfLength) return { nx: 0, ny: 1, depth: edges.top + halfLength - y };
+    if (y > edges.bottom - halfLength) return { nx: 0, ny: -1, depth: y - (edges.bottom - halfLength) };
     if (exploring && !explorationCollision.checked) return null;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
@@ -2723,26 +2756,24 @@
       drawAmmoCrates(bounds, inSight);
       paintStreetPedestrians(bounds, dt, inSight);
     }
+    const renderTime = worldClock.now(lastFrame || performance.now()) - 85;
     for (const player of multiplayerPlayers.values()) {
-      const blend = 1 - Math.exp(-dt * 24);
-      player.drawX = Number.isFinite(player.drawX) ? player.drawX + (player.x - player.drawX) * blend : player.x;
-      player.drawY = Number.isFinite(player.drawY) ? player.drawY + (player.y - player.drawY) * blend : player.y;
-      const angleDelta = Math.atan2(Math.sin(player.angle - (player.drawAngle ?? player.angle)), Math.cos(player.angle - (player.drawAngle ?? player.angle)));
-      player.drawAngle = (player.drawAngle ?? player.angle) + angleDelta * blend;
+      const pose = player.drawPose || player;
+      player.track?.sample(renderTime, pose);
       if (player.health === 0) continue;
       const drivingPersonal = player.mode === 'car' && (!player.personalVehicleId || player.personalVehicleId === player.vehicleId);
       if (!drivingPersonal && !fleetById.get(player.personalVehicleId)?.driver &&
           player.carX >= left - 5 && player.carX <= endX + 5 && player.carY >= top - 5 && player.carY <= endY + 5) {
         paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.personalColor || player.color, model: player.personalModel || player.model });
       }
-      if (player.mode === 'passenger' || player.drawX < left - 18 || player.drawX > endX + 18 ||
-          player.drawY < top - 18 || player.drawY > endY + 18 || !inSight({ x: player.drawX, y: player.drawY })) continue;
+      if (player.mode === 'passenger' || pose.x < left - 18 || pose.x > endX + 18 ||
+          pose.y < top - 18 || pose.y > endY + 18 || !inSight(pose)) continue;
       if (player.mode === 'transport') {
-        worldActors.drawRemote(view, { ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, atHeight);
+        worldActors.drawRemote(view, { ...player, ...pose }, atHeight);
       } else if (player.mode === 'foot') {
-        paintPedestrian({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, player.color);
+        paintPedestrian({ ...player, ...pose }, player.color);
       }
-      else paintVehicle({ ...player, x: player.drawX, y: player.drawY, angle: player.drawAngle }, {
+      else paintVehicle({ ...player, ...pose }, {
         color: player.color, model: player.model, nitro: player.mode === 'car' && player.nitroActive === true,
       });
     }
@@ -2956,9 +2987,11 @@
   const mapZoomIn = byId('mapZoomIn');
   const mapZoomOut = byId('mapZoomOut');
   const mapFit = byId('mapFit');
+  const mapRegion = byId('mapRegion');
   const spawnButton = byId('spawnButton');
   const spawnStatus = byId('spawnStatus');
-  const overviewView = { x: width / 2, y: height / 2, zoom: 1 };
+  let overviewArea = locations.primary;
+  const overviewView = { x: overviewArea.right / 2, y: overviewArea.bottom / 2, zoom: 1 };
   const destinations = settlements.filter((place) => place.name && Number.isFinite(place.x) && Number.isFinite(place.y))
     .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   const placesOnMap = [...destinations].sort((a, b) => placePriority(a) - placePriority(b));
@@ -2969,6 +3002,7 @@
   const earthAtlas = window.EarthView.create(byId, district.geoBounds);
   let earthOpen = false;
   let queuedMapDraw = false;
+  let lastNetworkMapDraw = 0;
   let mapDrag = null;
   let selectedSpawn = null;
   let pendingMapPoint = null;
@@ -2999,6 +3033,7 @@
   }
 
   destinations.forEach((place, index) => addDestinationOption(destinationSelect, place, index));
+  for (const region of locations.regions) addDestinationOption(mapRegion, region, region.id);
 
   function pickedPlace() {
     return destinationSelect.value === '' ? null : destinations[Number(destinationSelect.value)];
@@ -3041,7 +3076,8 @@
   }
 
   function mapTransform(mapWidth, mapHeight, full) {
-    const fitScale = Math.min((mapWidth - 24) / width, (mapHeight - 24) / height);
+    const fitScale = Math.min((mapWidth - 24) / (overviewArea.right - overviewArea.left),
+      (mapHeight - 24) / (overviewArea.bottom - overviewArea.top));
     const actor = activeActor();
     const scale = full ? fitScale * overviewView.zoom : Math.min(mapWidth, mapHeight) / ((wideMiniMap ? 590 : 285) + (actor.altitude || 0) * 3);
     const x = full ? overviewView.x : actor.x;
@@ -3076,7 +3112,8 @@
   }
 
   function paintMapGround(ctx, box, scale, districtView) {
-    ctx.fillStyle = '#273733';
+    const region = districtView ? locations.primary : locations.locate((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+    ctx.fillStyle = region?.ground === 'sand' ? '#a58a61' : '#273733';
     ctx.fillRect(0, 0, width, height);
     paintRaster(ctx, landCover, box.left, box.top, box.right, box.bottom);
     const features = districtView ? null : [...landIn(box.left, box.top, box.right, box.bottom)];
@@ -3250,7 +3287,7 @@
     const { scale, left, top } = transform;
     if (scale <= 0) return;
     const box = mapExtents(transform, mapWidth, mapHeight);
-    const districtView = full && overviewView.zoom <= 4.1;
+    const districtView = full && overviewArea === locations.primary && overviewView.zoom <= 4.1;
     if (full && mapOpen) {
       const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio };
       if (wantsYandex() && yandexReady) {
@@ -3477,8 +3514,8 @@
   }
 
   function panMap(x, y) {
-    overviewView.x = clamp(x, 0, width);
-    overviewView.y = clamp(y, 0, height);
+    overviewView.x = clamp(x, overviewArea.left, overviewArea.right);
+    overviewView.y = clamp(y, overviewArea.top, overviewArea.bottom);
     redrawOverview();
   }
 
@@ -3486,7 +3523,16 @@
     overviewView.zoom = 1;
     mapZoomOut.disabled = true;
     mapZoomIn.disabled = false;
-    panMap(width / 2, height / 2);
+    panMap((overviewArea.left + overviewArea.right) / 2, (overviewArea.top + overviewArea.bottom) / 2);
+  }
+
+  function showRegion(region) {
+    if (!region || region === overviewArea) return;
+    overviewArea = region;
+    mapRegion.value = region.id;
+    byId('mapHeading').textContent = region === locations.primary ? 'Карта Поволжья' : region.name;
+    if (region !== locations.primary) choosePlace(destinations.find(({ x, y }) => x === region.x && y === region.y));
+    fitDistrict();
   }
 
   function zoomDistrict(factor, point) {
@@ -3512,13 +3558,13 @@
       focus.y + offsetY * (1 / oldScale - 1 / nextScale));
   }
 
-  function travelPosition(place, radii = [135, 320, 780, 1500]) {
+  function travelPosition(place, radii = [135, 320, 780, 1500], vehicleRoad = false) {
     if (place.landing) return place.landing;
     if (placePriority(place) === 0 && distance(place.x, place.y, district.spawn.x, district.spawn.y) < 3500) return district.spawn;
     for (const radius of radii) {
       const candidates = [...lineworkIn({
         left: place.x - radius, top: place.y - radius, right: place.x + radius, bottom: place.y + radius,
-      })].map((segment) => ({
+      })].filter(({ road }) => !vehicleRoad || road.width >= 3.5 && !/^(footway|pedestrian|path|steps|cycleway|bridleway|corridor)$/.test(road.kind)).map((segment) => ({
         segment,
         score: segmentDistance(place.x, place.y, segment) + (roadPriority(segment.road) === 0 ? 18 : 0),
       })).filter((candidate) => candidate.score < radius);
@@ -3677,7 +3723,7 @@
       (Math.abs(mark.labelY - point.y) < 7 && point.x > mark.labelX && point.x < mark.labelX + mark.labelWidth));
     const radius = clamp(15 / scale, 27, 1250);
     const clicked = choosingBattleSpawn !== 'zone' && place && scale < 0.022 ? place.place : { x, y };
-    const valid = clicked.x >= 0 && clicked.y >= 0 && clicked.x <= width && clicked.y <= height;
+    const valid = locations.locate(clicked.x, clicked.y) === overviewArea;
     if (choosingBattleSpawn) {
       if (valid) {
         if (choosingBattleSpawn === 'zone') battleUI.chooseZone({ x: clicked.x, y: clicked.y });
@@ -3738,13 +3784,14 @@
       [-model.widthM * 0.53, 0, model.widthM * 0.53].every((side) => {
         const sx = x + (cos * length - sin * side) / metersPerUnit;
         const sy = y + (sin * length + cos * side) / metersPerUnit;
-        return sx >= 0 && sy >= 0 && sx <= width && sy <= height && (dry(sx, sy) || roadClearance(sx, sy) < 0) &&
+        return locations.locate(sx, sy) && (dry(sx, sy) || roadClearance(sx, sy) < 0) &&
           !hitsBuilding(sx, sy) && !hitsProps(sx, sy);
       }));
   }
 
   function depart(position) {
     if (teleportLocked()) return;
+    if (!locations.locate(position.x, position.y)) return;
     if (returnSharedVehicle(() => depart(position))) return;
     if (!detailAround(position)) {
       pendingDeparture = position;
@@ -3832,7 +3879,8 @@
 
   function departToPlace(place) {
     pendingDeparture = null;
-    const position = travelPosition(place) || (dry(place.x, place.y) ? { ...place, angle: car.angle, ground: true } : null);
+    const position = (place.landmarkRegion && travelPosition(place, undefined, true)) || travelPosition(place) ||
+      (dry(place.x, place.y) ? { ...place, angle: car.angle, ground: true } : null);
     if (!position) {
       travelStatus.textContent = 'Рядом с этим местом не нашлось дороги для старта.';
       return;
@@ -3854,6 +3902,7 @@
       return;
     }
     const { site } = match;
+    showRegion(locations.locate(site.x, site.y));
     overviewView.zoom = Math.max(32, overviewView.zoom);
     mapZoomOut.disabled = false;
     mapZoomIn.disabled = overviewView.zoom >= 128;
@@ -3902,6 +3951,10 @@
     clearTouch();
     for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
     mapButton.setAttribute('aria-expanded', String(nextOpen));
+    if (nextOpen) {
+      const focus = activeActor();
+      showRegion(locations.locate(focus.x, focus.y));
+    }
     if (typeof mapPanel.showModal === 'function') {
       if (nextOpen) {
         mapPanel.hidden = false;
@@ -3950,7 +4003,7 @@
     mapPanel.classList.toggle('is-earth-view', open);
     earthToggle.setAttribute('aria-pressed', String(open));
     earthToggle.textContent = open ? 'Карта Поволжья' : 'Вся Земля';
-    byId('mapHeading').textContent = open ? 'Атлас Земли' : 'Карта Поволжья';
+    byId('mapHeading').textContent = open ? 'Атлас Земли' : overviewArea === locations.primary ? 'Карта Поволжья' : overviewArea.name;
     byId('mapSubtitle').textContent = open ? 'Спутниковый обзор и одиночный обзорный полёт' : 'Населённые пункты, дороги и районы Поволжья';
     if (open) {
       overviewImageryView = null;
@@ -4190,10 +4243,9 @@
     if (readTab(resumeTab) === '1' && validProfile(survivalProfile)) {
       requestSurvival('resume', null, null, { profileKey: survivalProfile });
     }
-    let busy = false;
+    let stopped = false;
+    let lastPacketAt = performance.now();
     const sync = async () => {
-      if (busy) return;
-      busy = true;
       const actor = activeActor();
       const sentCombat = combatCommand;
       const pendingSurvival = survivalCommand;
@@ -4225,6 +4277,7 @@
         }) });
         if (!sendResponse.ok) throw new Error('offline');
         const data = await sendResponse.json();
+        lastPacketAt = performance.now();
         if (sentExploration !== exploring) return;
         if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
@@ -4265,8 +4318,7 @@
           combatCommand = null;
           if (streetCombat.ack.message) showActivityNotice(streetCombat.ack.message);
         }
-        const previousPlayers = new Map(multiplayerPlayers);
-        multiplayerPlayers.clear();
+        const receivedPlayers = new Set();
         for (const player of data.players || []) {
           if (!Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.angle)) continue;
           if (player.id === multiplayerId) {
@@ -4286,14 +4338,14 @@
             playerScore = Math.max(0, Number(player.score) || 0);
             continue;
           }
-          const previous = previousPlayers.get(player.id);
-          if (previous) {
-            player.drawX = previous.drawX;
-            player.drawY = previous.drawY;
-            player.drawAngle = previous.drawAngle;
-          }
+          const previous = multiplayerPlayers.get(player.id);
+          player.track = previous?.track || window.MotionTrack.create();
+          player.drawPose = previous?.drawPose || { x: player.x, y: player.y, angle: player.angle, altitude: player.altitude };
+          player.track.add(player.poseTime ?? data.worldTime, player, `${player.mode}:${player.vehicleId || ''}`);
           multiplayerPlayers.set(player.id, player);
+          receivedPlayers.add(player.id);
         }
+        for (const id of multiplayerPlayers.keys()) if (!receivedPlayers.has(id)) multiplayerPlayers.delete(id);
         for (const shot of data.shots || []) {
           if (typeof shot.id !== 'string' || seenShots.has(shot.id) || !Number.isFinite(shot.x) || !Number.isFinite(shot.y) || !Number.isFinite(shot.angle)) continue;
           if (seenShots.size > 500) seenShots.delete(seenShots.values().next().value);
@@ -4332,10 +4384,15 @@
         races.sync(data.race, data.players, multiplayerId);
         panel.classList.toggle('is-online', true);
         panel.classList.remove('is-offline');
-        label.textContent = exploring ? `Исследование · игроков: ${multiplayerPlayers.size + 1}` :
+        const status = exploring ? `Исследование · игроков: ${multiplayerPlayers.size + 1}` :
           multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
-        redrawOverview();
+        if (label.textContent !== status) label.textContent = status;
+        if (mapOpen && lastPacketAt - lastNetworkMapDraw > 80) {
+          lastNetworkMapDraw = lastPacketAt;
+          redrawOverview();
+        }
       } catch {
+        if (performance.now() - lastPacketAt < 700) return;
         multiplayerPlayers.clear();
         if (vehicleCommand && performance.now() - vehicleCommand.started > 5500) {
           vehicleCommand = null;
@@ -4344,11 +4401,15 @@
         panel.classList.remove('is-online');
         panel.classList.add('is-offline');
         label.textContent = 'Сервер мультиплеера недоступен';
-      } finally { busy = false; }
+      }
     };
-    sync();
-    multiplayerTimer = window.setInterval(sync, 33);
-    window.addEventListener('pagehide', () => window.clearInterval(multiplayerTimer), { once: true });
+    async function poll() {
+      const started = performance.now();
+      await sync();
+      if (!stopped) multiplayerTimer = window.setTimeout(poll, Math.max(4, 33 - (performance.now() - started)));
+    }
+    poll();
+    window.addEventListener('pagehide', () => { stopped = true; window.clearTimeout(multiplayerTimer); }, { once: true });
   }
 
   function unlockAudio() {
@@ -4564,27 +4625,14 @@
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
     if (survivalWorld) {
-      animateSurvivors(now);
-      for (const vehicle of survivalWorld.vehicles) {
-        const pose = survivalPoses.get(vehicle.id);
-        const blend = 1 - Math.exp(-dt * 18);
-        pose.x += (vehicle.x - pose.x) * blend;
-        pose.y += (vehicle.y - pose.y) * blend;
-        const delta = vehicle.angle - pose.angle;
-        pose.angle += Math.atan2(Math.sin(delta), Math.cos(delta)) * blend;
-      }
+      animateSurvivors(now, dt);
     }
     const destination = pendingDeparture;
     if (destination?.place) {
       if (detailAround(destination.place, 1500)) departToPlace(destination.place);
     } else if (destination && detailAround(destination)) depart(destination);
     if (passenger) {
-      const target = passenger.target;
-      const blend = 1 - Math.exp(-dt * 24);
-      passenger.x += (target.x - passenger.x) * blend;
-      passenger.y += (target.y - passenger.y) * blend;
-      const difference = target.angle - passenger.angle;
-      passenger.angle += Math.atan2(Math.sin(difference), Math.cos(difference)) * blend;
+      passenger.track.sample(worldClock.now(now) - 85, passenger);
     }
     const focus = activeActor();
     if (location.protocol === 'file:') weather.update(now, focus.x, focus.y);
@@ -4594,7 +4642,7 @@
     const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
     const reach = Math.max(30, speed * 0.75);
     const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
-    const mapDetails = mapOpen && overviewImageryView?.metersPerPixel <= 8 ? overviewImageryView.box : null;
+    const mapDetails = mapOpen && overviewImageryView && (overviewArea !== locations.primary || overviewImageryView.metersPerPixel <= 8) ? overviewImageryView.box : null;
     if (pendingMapPoint && !pendingDeparture && detailAround(pendingMapPoint.clicked, pendingMapPoint.radius)) {
       const { clicked, radius, kind } = pendingMapPoint;
       pendingMapPoint = null;
@@ -4883,6 +4931,7 @@
     if (selectedSpawn) depart(selectedSpawn);
   });
   mapFit.addEventListener('click', fitDistrict);
+  mapRegion.addEventListener('change', () => showRegion(locations.regions.find(({ id }) => id === mapRegion.value) || locations.primary));
   mapZoomIn.addEventListener('click', () => zoomDistrict(2));
   mapZoomOut.addEventListener('click', () => zoomDistrict(0.5));
 

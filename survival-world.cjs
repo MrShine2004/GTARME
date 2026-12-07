@@ -90,14 +90,14 @@ function roads() {
 }
 
 let roadAt;
-const dry = (x, y) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
+const dry = (x, y) => district.locations.locate(x, y) &&
   (!isWater(x, y) || Boolean(roadAt(x, y, true))) && !buildingAt(x, y);
-const permitsIce = (x, y, weather, minStage) => x > 0 && y > 0 && x < box.right && y < box.bottom &&
+const permitsIce = (x, y, weather, minStage) => district.locations.locate(x, y) &&
   frozenAt(x, y, weather) >= minStage && !buildingAt(x, y);
 
 function spawnAt(point) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
-      point.x < 0 || point.x > box.right || point.y < 0 || point.y > box.bottom) return null;
+      !district.locations.locate(point.x, point.y)) return null;
   roadAt ||= roads();
   const safe = (x, y) => dry(x, y) && dry(x - 0.6, y) && dry(x + 0.6, y) && dry(x, y - 0.6) && dry(x, y + 0.6);
   if (safe(point.x, point.y)) return { x: point.x, y: point.y, angle: 0 };

@@ -7,11 +7,25 @@
 
   function world(district) {
     const b = district.geoBounds;
-    const xPerDegree = district.width / (b.east - b.west);
-    const yPerDegree = district.height / (b.north - b.south);
+    const locations = district.locations;
+    const xPerDegree = (locations?.primary.right || district.width) / (b.east - b.west);
+    const yPerDegree = (locations?.primary.bottom || district.height) / (b.north - b.south);
+    function projectionAt(x, y) {
+      // Camera lead and the edge of a visible satellite view can extend beyond the playable area.
+      return locations?.regions.find((region) => x >= region.left - 1200 && x <= region.right + 1200 &&
+        y >= region.top - 1200 && y <= region.bottom + 1200);
+    }
     return {
-      toWorld: (lon, lat) => ({ x: (lon - b.west) * xPerDegree, y: (b.north - lat) * yPerDegree }),
-      toGeo: (x, y) => ({ lon: b.west + x / xPerDegree, lat: b.north - y / yPerDegree }),
+      regionAt: projectionAt,
+      toWorld(lon, lat) {
+        const region = locations?.regions.find(({ bounds }) => lon >= bounds.west && lon <= bounds.east && lat >= bounds.south && lat <= bounds.north);
+        return region ? { x: region.left + (lon - region.bounds.west) * region.xScale, y: region.top + (region.bounds.north - lat) * region.yScale }
+          : { x: (lon - b.west) * xPerDegree, y: (b.north - lat) * yPerDegree };
+      },
+      toGeo(x, y, region = projectionAt(x, y)) {
+        return region?.bounds ? { lon: region.bounds.west + (x - region.left) / region.xScale, lat: region.bounds.north - (y - region.top) / region.yScale }
+          : { lon: b.west + x / xPerDegree, lat: b.north - y / yPerDegree };
+      },
     };
   }
 
@@ -26,10 +40,11 @@
 
   // Fit the provider's own projection to the local east/north slopes around the camera.
   function providerView(grid, projection, x, y, cssScaleX, cssScaleY, verticalSpan = 200) {
-    const geo = grid.toGeo(x, y);
-    const east = grid.toGeo(x + 100, y);
-    const north = grid.toGeo(x, y - verticalSpan / 2);
-    const south = grid.toGeo(x, y + verticalSpan / 2);
+    const region = grid.regionAt?.(x, y);
+    const geo = grid.toGeo(x, y, region);
+    const east = grid.toGeo(x + 100, y, region);
+    const north = grid.toGeo(x, y - verticalSpan / 2, region);
+    const south = grid.toGeo(x, y + verticalSpan / 2, region);
     const center = [geo.lat, geo.lon];
     const p0 = projection.toGlobalPixels(center, 0);
     const pe = projection.toGlobalPixels([east.lat, east.lon], 0);

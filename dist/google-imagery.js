@@ -130,7 +130,8 @@
       const nativeScaleY = view.scaleY / 2 ** zoom;
       const w = Math.max(1, Math.round(width / nativeScaleX * 64) / 64);
       const h = Math.max(1, Math.round(height / nativeScaleY * 64) / 64);
-      if (size?.w !== w || size?.h !== h) {
+      // Subpixel changes in Mercator scale must not resize Google's renderer on every driving frame.
+      if (!size || Math.abs(size.w - w) * nativeScaleX > 2 || Math.abs(size.h - h) * nativeScaleY > 2) {
         size = { w, h };
         host.style.width = `${w}px`;
         host.style.height = `${h}px`;
@@ -174,7 +175,7 @@
           }
         }).catch(() => {});
       }
-      if (changed || !previous || Math.hypot(x - previous.x, y - previous.y) * scale >= 0.05 ||
+      if (changed || !previous || Math.hypot(x - previous.x, y - previous.y) * scale >= 0.25 ||
           Math.abs(zoom - previous.zoom) > 0.0001) {
         previous = { x, y, zoom, type };
         map.moveCamera({ center, zoom, tilt: 0, heading: 0 });

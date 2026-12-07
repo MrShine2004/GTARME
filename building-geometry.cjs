@@ -16,13 +16,16 @@ const layout = collisionRegions[0];
 const originX = layout?.originX || 0, originY = layout?.originY || 0;
 const cellSize = layout?.cellSize;
 const sharedGrid = cellSize % size === 0 && originX % size === 0 && originY % size === 0 &&
-  collisionRegions.every((region) => region.cellSize === cellSize && (region.originX || 0) === originX && (region.originY || 0) === originY);
+  collisionRegions.every((region) => region.cellSize === cellSize && ((region.originX || 0) - originX) % cellSize === 0 &&
+    ((region.originY || 0) - originY) % cellSize === 0);
 const filesByTile = new Map();
 if (sharedGrid) {
-  for (const { id, tiles } of collisionRegions) {
+  for (const { id, tiles, originX: x = 0, originY: y = 0 } of collisionRegions) {
     for (const [key, filename] of Object.entries(tiles)) {
-      if (!filesByTile.has(key)) filesByTile.set(key, []);
-      filesByTile.get(key).push({ filename, region: id });
+      const [col, row] = key.split(':').map(Number);
+      const worldCell = `${col + (x - originX) / cellSize}:${row + (y - originY) / cellSize}`;
+      if (!filesByTile.has(worldCell)) filesByTile.set(worldCell, []);
+      filesByTile.get(worldCell).push({ filename, region: id });
     }
   }
 }

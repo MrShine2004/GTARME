@@ -629,8 +629,8 @@
       const radius = airborne(vehicle.type) ? 3 : drive.radius || 0;
       const extentX = Math.cos(vehicle.angle) * (drive.axle || 0);
       const extentY = Math.sin(vehicle.angle) * (drive.axle || 0);
-      if (vehicle.altitude > 1 || (clearGround(x, y, radius) && (!drive.axle ||
-          (clearGround(x + extentX, y + extentY, radius) && clearGround(x - extentX, y - extentY, radius))))) {
+      if ((!district.locations || district.locations.locate(x, y)) && (vehicle.altitude > 1 || (clearGround(x, y, radius) && (!drive.axle ||
+          (clearGround(x + extentX, y + extentY, radius) && clearGround(x - extentX, y - extentY, radius)))))) {
         vehicle.x = x;
         vehicle.y = y;
       } else {

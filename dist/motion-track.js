@@ -1,0 +1,35 @@
+((root) => {
+  'use strict';
+
+  function create() {
+    const points = [];
+    return {
+      add(time, { x, y, angle, altitude = 0 }, mode) {
+        const last = points.at(-1);
+        if (!Number.isFinite(time) || last && time < last.time) return;
+        if (last && (mode !== last.mode || time - last.time > 600 ||
+            Math.hypot(x - last.x, y - last.y) > 14 + (time - last.time) * 0.12)) points.length = 0;
+        else if (time === last?.time) points.pop();
+        points.push({ time, x, y, angle, altitude, mode });
+        if (points.length > 10) points.shift();
+      },
+      sample(time, target) {
+        if (!points.length) return false;
+        while (points.length > 2 && points[1].time <= time) points.shift();
+        const [from, to = from] = points;
+        const span = to.time - from.time;
+        const t = span ? Math.max(0, Math.min(1 + Math.min(35 / span, 0.65), (time - from.time) / span)) : 0;
+        const turn = to.angle - from.angle;
+        target.x = from.x + (to.x - from.x) * t;
+        target.y = from.y + (to.y - from.y) * t;
+        target.angle = from.angle + Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, t);
+        target.altitude = Math.max(0, from.altitude + (to.altitude - from.altitude) * Math.min(1, t));
+        return true;
+      },
+    };
+  }
+
+  const api = { create };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MotionTrack = api;
+})(typeof window === 'object' ? window : globalThis);

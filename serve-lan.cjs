@@ -160,6 +160,7 @@ let players, save, survival, closing, overworld, exploration, races, fleet, npc,
 let isReady = false;
 let combatSerial = 0;
 let bodySerial = 0;
+let nextPlayerPrune = Infinity;
 
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -182,6 +183,8 @@ function ipv4Bits(address) {
 }
 
 function prunePlayers(now) {
+  if (now < nextPlayerPrune) return;
+  nextPlayerPrune = Infinity;
   for (const [id, player] of players) {
     if (now - player.updated > 5000) {
       players.delete(id);
@@ -189,22 +192,28 @@ function prunePlayers(now) {
       if (player.exploring) exploration.disconnect(id, now);
       else fleet.disconnect(id, now);
       services.forget(id);
+      continue;
     }
     else if (player.health === 0 && now >= player.respawnAt) {
       player.health = 3;
       player.respawnAt = 0;
       player.combat = streetKit();
     }
+    nextPlayerPrune = Math.min(nextPlayerPrune, player.updated + 5001, player.respawnAt || Infinity);
   }
 }
 
-function activePlayers(now, exploring = false) {
-  prunePlayers(now);
+function storePlayer(id, player) {
+  players.set(id, player);
+  nextPlayerPrune = Math.min(nextPlayerPrune, player.updated + 5001, player.respawnAt || Infinity);
+}
+
+function activePlayers(exploring = false) {
   const active = [];
   for (const [id, state] of players) {
     if (survival.membership.has(id) || Boolean(state.exploring) !== exploring) continue;
     const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, policeImpact, ...player } = state;
-    active.push({ id, ...(exploring ? exploration.fleet : fleet).present(id, player),
+    active.push({ id, poseTime: updated, ...(exploring ? exploration.fleet : fleet).present(id, player),
       held: !exploring && player.mode === 'foot' && player.health > 0 ? combat?.weapon : null });
   }
   return active;
@@ -227,6 +236,7 @@ function receiveCombatHit(player, damage, now) {
   if (player.health > 0) return false;
   if (player.combat) player.combat.reload = null;
   player.respawnAt = now + 2800;
+  nextPlayerPrune = Math.min(nextPlayerPrune, player.respawnAt);
   return true;
 }
 
@@ -341,10 +351,17 @@ function acceptCombat(data, shooter, now) {
   civilians.witness(data.id, origin, now, direct, weapon.ammo ? weapon.noise : direct ? 8 : 0);
 }
 
-function multiplayerSnapshot(now = Date.now()) {
-  for (const [id, shot] of worldShots) if (now - shot.created > 260) worldShots.delete(id);
-  const activeShots = [...worldShots.values()].map(({ created, ...shot }) => shot);
-  return { players: activePlayers(now), shots: activeShots, policeCalls: police.snapshot(), worldTime: now,
+function multiplayerSnapshot(now = Date.now(), viewer) {
+  prunePlayers(now);
+  const activeShots = [];
+  for (const [id, entry] of worldShots) {
+    if (now - entry.created > 260) worldShots.delete(id);
+    else if (!viewer || Math.abs(entry.x - viewer.x) <= 165 && Math.abs(entry.y - viewer.y) <= 165) {
+      const { created, ...shot } = entry;
+      activeShots.push(shot);
+    }
+  }
+  return { players: activePlayers(), shots: activeShots, policeCalls: police.snapshot(), worldTime: now,
     gameSettings: { trafficDensity: gameSettings.trafficDensity } };
 }
 
@@ -473,10 +490,10 @@ const server = http.createServer((request, response) => {
               services.forget(data.id);
             }
             Object.assign(player, { exploring: true, health: 3, score: 0, respawnAt: 0 });
-            players.set(data.id, player);
+            storePlayer(data.id, player);
             if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
             const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
-            sendGameSnapshot(request, response, { ...snapshot, players: activePlayers(now, true), vehicleCorrection: player.vehicleCorrection, worldTime: now,
+            sendGameSnapshot(request, response, { ...snapshot, players: activePlayers(true), vehicleCorrection: player.vehicleCorrection, worldTime: now,
               weather: conditionsAt(player.x, player.y, now) });
             return;
           }
@@ -490,7 +507,7 @@ const server = http.createServer((request, response) => {
               fleet.disconnect(data.id, now);
               services.forget(data.id);
             }
-            players.set(data.id, player);
+            storePlayer(data.id, player);
             const battle = joinedSession.battle ? survival.battleSessions.snapshot(joinedSession, data.id, now) : undefined;
             sendGameSnapshot(request, response, { ...(coop ? { survival: coop, weather: conditionsAt(coop.mapFocus.x, coop.mapFocus.y, now) } : {}),
               battle, battleError, worldTime: now });
@@ -501,7 +518,7 @@ const server = http.createServer((request, response) => {
           }
           fleet.sync(data.id, player, data, previous?.exploring ? undefined : previous, now, locked);
           services.sync(data.id, data, now, locked);
-          players.set(data.id, player);
+          storePlayer(data.id, player);
           if (now >= fleet.nextRestock) fleet.tick(overworld(), now);
           player.combat = previous?.combat || streetKit();
           acceptCombat(data, player, now);
@@ -513,7 +530,7 @@ const server = http.createServer((request, response) => {
               speed: 0, drift: 0 };
             driven.speed = 0;
           }
-          const snapshot = { ...multiplayerSnapshot(now), ...fleet.snapshot(data.id, player),
+          const snapshot = { ...multiplayerSnapshot(now, player), ...fleet.snapshot(data.id, player),
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
             combat: combatSnapshot(player), combatSupplies: data.supplyMap === 1 ? undefined : { points: ammoSupplies, radius: pickupRange },
             vehicleCorrection: player.vehicleCorrection,
@@ -645,6 +662,7 @@ function initGame() {
       if (!player) return;
       player.health = 0;
       player.respawnAt = arrestedAt + 2800;
+      nextPlayerPrune = Math.min(nextPlayerPrune, player.respawnAt);
     });
     if (!closing) save?.tick(survival.rooms, now);
   }, 80).unref();

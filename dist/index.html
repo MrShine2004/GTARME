@@ -13,9 +13,11 @@
   <script src="neighbor-geography.js" defer></script>
   <script src="volga-client.js" defer></script>
   <script src="volga-regions.js" defer></script>
+  <script src="landmark-regions.js" defer></script>
   <script src="geography.js" defer></script>
   <script src="geography-regions.js" defer></script>
   <script src="geo-chunks.js" defer></script>
+  <script src="motion-track.js" defer></script>
   <script src="earth-view.js" defer></script>
   <script src="satellite-sources.js" defer></script>
   <script src="local-imagery.js" defer></script>
@@ -23,6 +25,7 @@
   <script src="yandex-imagery.js" defer></script>
   <script src="google-imagery.js" defer></script>
   <script src="elevation-data.js" defer></script>
+  <script src="landmark-elevation.js" defer></script>
   <script src="night-radiance-data.js" defer></script>
   <script src="world-elevation.js" defer></script>
   <script src="environment-view.js" defer></script>
@@ -216,6 +219,10 @@
           <button id="earthToggle" class="action-button" type="button" aria-pressed="false">Вся Земля</button>
           <button id="closeMapButton" class="tool-button panel" type="button" aria-label="Закрыть карту" title="Закрыть карту (Esc)" aria-keyshortcuts="Escape">×</button>
         </header>
+        <div class="map-region-picker">
+          <label for="mapRegion">Локация</label>
+          <select id="mapRegion"><option value="volga">Поволжье</option></select>
+        </div>
         <div class="map-actions">
           <div class="travel-controls">
             <div class="travel-row">
@@ -263,12 +270,12 @@
         <div class="overview-wrap">
           <div id="satelliteOverview" class="satellite-world" aria-hidden="true"></div>
           <div id="googleOverview" class="satellite-world google-satellite"></div>
-          <canvas id="overviewCanvas" width="960" height="660" tabindex="0" aria-label="Обзорная карта Республики Марий Эл. Север вверху." aria-describedby="overviewMapScale overviewMapHelp"></canvas>
+          <canvas id="overviewCanvas" width="960" height="660" tabindex="0" aria-label="Карта игровой локации. Север вверху." aria-describedby="overviewMapScale overviewMapHelp"></canvas>
           <span id="overviewMapScale" class="visually-hidden"></span>
           <span id="overviewMapHelp" class="visually-hidden">Перетаскивайте карту, чтобы осмотреть республику. Нажмите на карту, чтобы выбрать точку старта. Кнопки меняют масштаб.</span>
           <span class="map-north" aria-hidden="true"><i></i>С</span>
           <div class="map-view-tools" role="group" aria-label="Масштаб карты">
-            <button id="mapFit" class="map-fit" type="button" title="Показать республику целиком">Вся республика</button>
+            <button id="mapFit" class="map-fit" type="button" title="Показать локацию целиком">Вся локация</button>
             <button id="mapZoomOut" class="map-zoom" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб">−</button>
             <button id="mapZoomIn" class="map-zoom" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
           </div>

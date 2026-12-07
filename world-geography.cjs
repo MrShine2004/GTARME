@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const geo = require('./dist/geography.js');
 const waterIce = require('./dist/water-ice.js');
+const landmarkRegions = require('./dist/landmark-regions.js');
 const source = (name) => fs.readFileSync(path.join(__dirname, 'dist', name), 'utf8');
 
 function valueEnd(text, start) {
@@ -56,10 +57,18 @@ function loadDistrict() {
   const regional = neighborFields(source('neighbor-geography.js'), ['water', 'settlements']);
   for (const layer of ['water', 'settlements']) for (const value of regional[layer]) district[layer].push(value);
   Object.assign(district, require('./dist/volga-regions.js').extent);
+  const locations = landmarkRegions.layout(district);
+  Object.assign(district, { locations, width: locations.width });
   const volga = neighborFields(source('volga-geography.js'), ['water', 'settlements']);
   for (const layer of ['water', 'settlements']) for (const value of volga[layer]) district[layer].push(value);
+  for (const region of locations.regions) {
+    district.settlements.push({ x: region.x, y: region.y, name: region.name, kind: 'town' });
+    for (const { layer, geometry } of landmarkNetwork(region.id)) if (layer === 'water') district.water.push(geometry);
+  }
   return district;
 }
+
+const landmarkNetwork = (id) => JSON.parse(source(`landmark-${id}-network.json`));
 
 function* roadSources() {
   const primary = source('district-data.js');
@@ -81,6 +90,9 @@ function roadCapacity() {
       if (text[i] === '[' && (text[i + 1] === '-' || (text[i + 1] >= '0' && text[i + 1] <= '9'))) points++;
     }
   }
+  for (const { id } of district.locations.regions) {
+    for (const { layer, geometry } of landmarkNetwork(id)) if (layer === 'roads') points += geometry.points.length;
+  }
   return points;
 }
 
@@ -93,6 +105,9 @@ function* readRoads() {
       yield JSON.parse(text.slice(i, end));
       i = end;
     }
+  }
+  for (const { id } of district.locations.regions) {
+    for (const { layer, geometry } of landmarkNetwork(id)) if (layer === 'roads') yield geometry;
   }
 }
 

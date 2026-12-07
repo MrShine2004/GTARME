@@ -214,6 +214,7 @@ test('Yandex follows subpixel motion without rebuilding the map and retains load
   }
   assert(layer.active, 'streaming movement can activate tiles after a brief loss of coverage');
   assert(sets > 1, 'the native map recenters when the camera leaves its guard');
+  assert(sets <= 14, 'the compositor handles most driving frames without recentering the native map');
 });
 
 test('Yandex keeps the sharpest available tile visible when the game camera zooms farther in', async () => {
@@ -245,8 +246,8 @@ test('Yandex keeps the sharpest available tile visible when the game camera zoom
   assert.equal(zooms.at(-1), 18);
   const [xScale, yScale] = host.style.transform.match(/scale\(([^,]+), ([^)]+)\)/).slice(1).map(Number);
   assert(xScale > 1.55 && yScale > 1.55);
-  assert(close.width <= parseFloat(host.style.width) * xScale && parseFloat(host.style.width) * xScale < close.width + 65);
-  assert(close.height <= parseFloat(host.style.height) * yScale && parseFloat(host.style.height) * yScale < close.height + 65);
+  assert(close.width + 96 <= parseFloat(host.style.width) * xScale && parseFloat(host.style.width) * xScale < close.width + 227);
+  assert(close.height + 96 <= parseFloat(host.style.height) * yScale && parseFloat(host.style.height) * yScale < close.height + 227);
   layer.update(close, 4400);
   assert(layer.active);
   assert.equal(status.at(-1), 'online');
@@ -493,4 +494,44 @@ test('the expanded Volga map preserves the original projection and streams named
     if (name !== 'Чебоксары') assert(expansion.roads.some((road) => road.name && road.points.some(([px, py]) =>
       px > box.left && px < box.right && py > box.top && py < box.bottom)), name);
   }
+});
+
+test('playable landmarks preserve regional coordinates, real collision geometry, altitude and local roads', () => {
+  const { district } = require('../world-geography.cjs');
+  const { spawnAt, onWorld } = require('../survival-world.cjs');
+  const { buildingAt } = require('../building-geometry.cjs');
+  const projection = geo.world(district);
+  const context = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/landmark-elevation.js'), 'utf8'), context);
+  const elevation = context.window.LandmarkElevation.map((data) => require('../dist/world-elevation.js').grid(data, projection));
+  const [giza, paris, yosemite] = district.locations.regions;
+  for (const [region, min, max] of [[giza, 10, 160], [paris, 20, 120], [yosemite, 1100, 1700]]) {
+    const position = spawnAt(region);
+    assert(position, region.name);
+    assert(onWorld(position).nearRoads(position, 180).length > 0);
+    const { lon, lat } = projection.toGeo(position.x, position.y);
+    const restored = projection.toWorld(lon, lat);
+    close(restored.x, position.x); close(restored.y, position.y);
+    const height = elevation.map((source) => source.sample(position.x, position.y)).find((value) => value !== null);
+    assert(height >= min && height <= max, String(height));
+  }
+  const pyramid = projection.toWorld(31.1342, 29.9792);
+  assert.equal(buildingAt(pyramid.x, pyramid.y)?.kind, 'pyramid');
+  close(projection.toGeo(giza.left - 25, giza.y).lon, giza.bounds.west - 25 / giza.xScale);
+  assert.equal(spawnAt({ x: (district.locations.primary.right + giza.left) / 2, y: giza.y }), null);
+});
+
+test('snapshot motion is even between irregular packets and never blends across a teleport', () => {
+  const track = require('../dist/motion-track.js').create();
+  const pose = {};
+  for (const t of [0, 23, 62, 78, 123, 162]) track.add(t, { x: t / 10, y: 1, angle: -3.1 }, 'car');
+  for (let t = 0; t <= 160; t += 8) {
+    assert(track.sample(t, pose));
+    close(pose.x, t / 10);
+  }
+  track.sample(1000, pose);
+  assert(pose.x <= 20);
+  track.add(170, { x: 1000, y: 21, angle: 0 }, 'car');
+  track.sample(160, pose);
+  close(pose.x, 1000);
 });

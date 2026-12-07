@@ -635,6 +635,9 @@ kbd {
 .overview-wrap { flex: 1; min-height: 0; }
 
 .map-dialog-header > :first-child { margin-right: auto; }
+.map-region-picker { display: flex; align-items: center; gap: .55rem; font-size: .88rem; }
+.map-region-picker select { min-width: 0; max-width: 100%; }
+.is-earth-view .map-region-picker { display: none; }
 .is-earth-view .map-actions, .is-earth-view .overview-wrap, .is-earth-view .map-dialog-footer { display: none; }
 .earth-atlas {
   flex: 1;
@@ -1051,10 +1054,11 @@ kbd {
 @media (max-height: 470px) and (min-width: 640px) {
   .map-dialog {
     display: grid;
-    grid-template: "header header" auto "map actions" minmax(0, 1fr) "footer footer" auto / minmax(0, 1fr) minmax(210px, 28%);
+    grid-template: "header header" auto "region region" auto "map actions" minmax(0, 1fr) "footer footer" auto / minmax(0, 1fr) minmax(210px, 28%);
   }
 
   .map-dialog-header { grid-area: header; }
+  .map-region-picker { grid-area: region; }
   .overview-wrap { grid-area: map; }
   .earth-atlas { grid-column: 1 / -1; grid-row: 2; }
   .map-dialog-footer { grid-area: footer; }
