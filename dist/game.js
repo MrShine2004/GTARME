@@ -1175,7 +1175,7 @@
       return '';
     },
     show: () => {
-      gameMenu.open = false;
+      setGameMenu(false);
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
       setInventory(false);
@@ -1202,6 +1202,31 @@
   }
   let survivalProfile = readTab(profileTab);
   const gameMenu = byId('gameMenu');
+  const gameMenuButton = byId('gameMenuButton');
+  const closeGameMenu = byId('closeGameMenu');
+  const hudRegion = byId('hudRegion');
+  let settingsFromMenu = false;
+
+  function setGameMenu(open) {
+    if (Boolean(gameMenu.open) === open) return;
+    gameMenuButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      clearInput();
+      gameMenu.hidden = false;
+      gameMenu.showModal();
+      closeGameMenu.focus();
+    } else {
+      gameMenu.close();
+      gameMenu.hidden = true;
+      gameMenuButton.focus();
+    }
+  }
+
+  function clearInput() {
+    keys.clear();
+    clearTouch();
+    for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
+  }
   const survivalDifficulty = byId('survivalDifficulty');
   const survivalMapPick = byId('survivalMapPick');
   const survivalMapPickStatus = byId('survivalMapPickStatus');
@@ -3203,12 +3228,16 @@
     const ordered = selected ? [selected, ...placesOnMap.filter((place) => place !== selected)] : placesOnMap;
     const showLandmarks = scale > 0.15;
     const places = showLandmarks ? [...ordered, ...landmarks] : ordered;
+    const focus = activeActor();
+    const regionalOverview = scale < 0.005;
     for (const place of places) {
       const x = left + place.x * scale;
       const y = top + place.y * scale;
       if (x < 8 || x > mapWidth - 8 || y < 9 || y > mapHeight - 11) continue;
       const rank = placePriority(place);
       const important = place === selected || rank === 0;
+      if (regionalOverview && place !== selected && place.kind !== 'city' &&
+          (mapWidth < 640 || (place.population || 0) < 22000) && distance(place.x, place.y, focus.x, focus.y) > 1600) continue;
       if (!important && scale < 0.014 && rank === 2 && !place.population) continue;
       const labelWidth = ctx.measureText(place.name).width;
       const labelX = x + 7 + labelWidth < mapWidth - 9 ? x + 7 : x - labelWidth - 7;
@@ -3369,7 +3398,9 @@
     if (full && !google && !googleOnly) paintPlaceLabels(ctx, transform, mapWidth, mapHeight);
     if (!full || scale >= 0.12 && !google) paintMiniLabels(ctx, box, transform, mapWidth, mapHeight, full);
     if (!survivalWorld) worldActors.drawMap(ctx, transform, { width: mapWidth, height: mapHeight }, full);
-    if (!exploring && !survivalWorld && !battleUI.state) for (const point of ammoSupplyMap?.points || []) {
+    const showAmmoMarkers = !full || scale >= 0.014;
+    if (full) mapPanel.classList.toggle('has-ammo-markers', showAmmoMarkers);
+    if (showAmmoMarkers && !exploring && !survivalWorld && !battleUI.state) for (const point of ammoSupplyMap?.points || []) {
       const x = left + point.x * scale, y = top + point.y * scale;
       if (x < 7 || x > mapWidth - 7 || y < 7 || y > mapHeight - 27) continue;
       ctx.fillStyle = '#3a3020';
@@ -4004,7 +4035,7 @@
     earthToggle.setAttribute('aria-pressed', String(open));
     earthToggle.textContent = open ? 'Карта Поволжья' : 'Вся Земля';
     byId('mapHeading').textContent = open ? 'Атлас Земли' : overviewArea === locations.primary ? 'Карта Поволжья' : overviewArea.name;
-    byId('mapSubtitle').textContent = open ? 'Спутниковый обзор и одиночный обзорный полёт' : 'Населённые пункты, дороги и районы Поволжья';
+    byId('mapSubtitle').textContent = open ? 'Спутниковый обзор и одиночный обзорный полёт' : '';
     if (open) {
       overviewImageryView = null;
       pendingMapPoint = null;
@@ -4034,7 +4065,11 @@
     } else {
       settingsPanel.close();
       settingsPanel.hidden = true;
-      settingsButton.focus();
+      if (settingsFromMenu) {
+        settingsFromMenu = false;
+        setGameMenu(true);
+        settingsButton.focus();
+      } else gameMenuButton.focus();
     }
   }
 
@@ -4434,6 +4469,7 @@
   function showSoundState() {
     soundButton.setAttribute('aria-pressed', String(!muted));
     soundButton.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
+    soundButton.textContent = muted ? 'Звук выключен' : 'Звук включён';
   }
 
   function updateSound(dt, actor) {
@@ -4470,6 +4506,8 @@
   function updateHud() {
     const { topSpeedKph, gearCount } = carModels[selectedCar];
     const actor = activeActor();
+    const regionName = locations.locate(actor.x, actor.y)?.name || locations.primary.name;
+    if (hudRegion.textContent !== regionName) hudRegion.textContent = regionName;
     gameRoot.classList.toggle('is-on-foot', survivalWorld ? !survivalWorld.self.vehicle : playerMode === 'foot');
     const ordinary = !exploring && !survivalWorld && !battleUI.state;
     const suppliesAvailable = ordinary && ammoSupplyMap?.points.length > 0;
@@ -4554,13 +4592,14 @@
       `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
       ? `${actor.controls} · E — выйти`
       : playerMode === 'foot' ? `Пешком · ♥ ${Math.ceil(playerHealth)}${armed}${ammoHint}` : '';
-    const leaderboard = [...multiplayerPlayers.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
-    const score = exploring ? '' : ` · Счёт: вы ${playerScore}${leaderboard.map((player, index) => ` · P${index + 1} ${player.score || 0}`).join('')}`;
+    const leaders = [...multiplayerPlayers.values()].filter((player) => player.score > 0);
+    const score = exploring || !playerScore && !leaders.length ? '' : `Счёт: вы ${playerScore}${leaders
+      .sort((a, b) => b.score - a.score).slice(0, 3).map((player, index) => ` · P${index + 1} ${player.score}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      `${wantedLabel ? `${wantedLabel} · ` : ''}${performance.now() < activityNoticeUntil ? `${activityNotice} · ` : ''}${hint}${score}`;
+      [wantedLabel, performance.now() < activityNoticeUntil ? activityNotice : '', hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const interactionLabel = nearAmmo ? 'Пополнить запас патронов' : playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
@@ -4727,6 +4766,13 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (gameMenu.open) {
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        if (!event.repeat) setGameMenu(false);
+      }
+      return;
+    }
     if (battleUI.open) {
       if (event.code === 'Escape') { battleUI.setOpen(false); event.preventDefault(); }
       return;
@@ -4799,7 +4845,10 @@
       if (!survivalMenu.hidden) {
         survivalMenu.hidden = true;
         survivalButton.setAttribute('aria-expanded', 'false');
-      } else gameMenu.open = !gameMenu.open;
+      } else {
+        event.preventDefault();
+        setGameMenu(true);
+      }
       return;
     }
     if (gameMenu.open) return;
@@ -5019,10 +5068,10 @@
   survivalButton.addEventListener('click', () => {
     if (exploring) {
       showActivityNotice('Сначала выйдите из свободного исследования.');
-      gameMenu.open = false;
+      setGameMenu(false);
       return;
     }
-    gameMenu.open = false;
+    setGameMenu(false);
     setInventory(false);
     survivalMenu.hidden = !survivalMenu.hidden;
     survivalButton.setAttribute('aria-expanded', String(!survivalMenu.hidden));
@@ -5072,7 +5121,7 @@
   }
 
   explorationButton.addEventListener('click', () => {
-    gameMenu.open = false;
+    setGameMenu(false);
     explorationPanel.hidden = !explorationPanel.hidden;
     explorationButton.setAttribute('aria-expanded', String(!explorationPanel.hidden));
     clearTouch();
@@ -5139,7 +5188,7 @@
   findAmmoButton.addEventListener('click', () => {
     const site = nearestAmmo(activeActor());
     if (!site) return;
-    gameMenu.open = false;
+    setGameMenu(false);
     setMap(true);
     overviewView.zoom = Math.max(140, overviewView.zoom);
     panMap(site.x, site.y);
@@ -5185,8 +5234,36 @@
     satelliteSceneCache.clear();
     resize();
   });
-  settingsButton.addEventListener('click', () => { gameMenu.open = false; setSettings(true); });
-  byId('raceButton').addEventListener('click', () => { gameMenu.open = false; });
+  gameMenuButton.addEventListener('click', () => setGameMenu(true));
+  closeGameMenu.addEventListener('click', () => setGameMenu(false));
+  gameMenu.addEventListener('cancel', (event) => { event.preventDefault(); setGameMenu(false); });
+  gameMenu.addEventListener('click', (event) => { if (event.target === gameMenu) setGameMenu(false); });
+  settingsButton.addEventListener('click', () => {
+    settingsFromMenu = Boolean(gameMenu.open);
+    setGameMenu(false);
+    setSettings(true);
+  });
+  const settingsTabs = ['settingsView', 'settingsCar', 'settingsSound'].map((id) => [byId(`${id}Tab`), byId(id)]);
+  function selectSettingsPage(index) {
+    settingsTabs.forEach(([tab, pane], i) => {
+      const current = i === index;
+      pane.hidden = !current;
+      tab.tabIndex = current ? 0 : -1;
+      tab.setAttribute('aria-selected', String(current));
+    });
+  }
+  settingsTabs.forEach(([tab], index) => {
+    tab.addEventListener('click', () => selectSettingsPage(index));
+    tab.addEventListener('keydown', (event) => {
+      const offset = { ArrowLeft: -1, ArrowRight: 1, Home: -index, End: settingsTabs.length - index - 1 }[event.key];
+      if (offset === undefined) return;
+      event.preventDefault();
+      const next = (index + offset + settingsTabs.length) % settingsTabs.length;
+      selectSettingsPage(next);
+      settingsTabs[next][0].focus();
+    });
+  });
+  byId('raceButton').addEventListener('click', () => { setGameMenu(false); });
   closeSettingsButton.addEventListener('click', () => setSettings(false));
   settingsPanel.addEventListener('cancel', (event) => {
     event.preventDefault();

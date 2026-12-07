@@ -1,0 +1,197 @@
+:root {
+  --ink: #f3efe8;
+  --muted: #aab8bf;
+  --accent: #ffba82;
+  --surface: #152127f5;
+  --line: #9cbdcc30;
+  --control: #223139;
+  --edge: clamp(10px, 1.7vw, 26px);
+}
+
+.game-heading {
+  display: grid;
+  gap: 5px;
+  width: min(250px, 28vw);
+  padding: 11px 13px;
+  text-shadow: none;
+}
+
+.hud-brand { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 9px; }
+.game-heading h1 { font: 800 1rem/1.2 system-ui, sans-serif; letter-spacing: -.025em; }
+.hud-brand b { color: var(--accent); font-weight: inherit; }
+#hudRegion { max-height: 2.8em; overflow: hidden; color: var(--muted); font-size: .73rem; }
+.game-heading .game-mode { margin: 0; color: var(--ink); font-size: .88rem; letter-spacing: 0; text-transform: none; }
+.game-heading .multiplayer-status {
+  position: static;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: .71rem;
+  backdrop-filter: none;
+}
+
+.multiplayer-indicator { width: 6px; height: 6px; box-shadow: none; }
+.activity-hint { top: var(--edge-top); color: var(--ink); line-height: 1.45; }
+.activity-hint:empty { display: none; }
+.navigation { width: clamp(212px, 19.5vw, 272px); padding: 7px; }
+.navigation .mini-map-wrap { border-radius: 6px; aspect-ratio: 1.75; }
+.game.google-visible .mini-map-wrap { display: block; }
+.hud-nav-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-top: 6px; }
+.hud-nav-actions .map-open {
+  min-width: 0;
+  min-height: 40px;
+  padding: 5px 7px;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--control);
+}
+
+.hud-nav-actions .map-open:hover { border-color: var(--accent); }
+.hud-nav-actions kbd { min-width: 18px; height: 20px; padding-inline: 3px; font-size: .63rem; }
+.menu-icon { flex: 0 0 13px; height: 10px; border-block: 1px solid; background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat; }
+.navigation-footer { align-items: center; padding: 3px 1px 0; }
+.navigation-footer .map-attribution { font-size: .67rem; white-space: normal; }
+.navigation-footer #weatherStatus { flex: 1 1 65%; }
+.mini-map-toggle { min-height: 29px; }
+.dashboard { width: clamp(195px, 17.5vw, 248px); }
+.dashboard .manual-gear-controls { pointer-events: auto; }
+.dashboard-top { align-items: flex-start; }
+.current-street { line-height: 1.4; }
+.car-name { min-width: 0; flex: 0 1 48%; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.is-on-foot .speed-scale { display: none; }
+
+.menu-content, .settings-dialog {
+  width: min(100%, 560px);
+  max-height: 100%;
+  padding: clamp(12px, 3vw, 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.menu-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.menu-heading h2, .settings-header h2, .map-dialog h2 { margin: 0; font: 730 clamp(1.3rem, 3vw, 1.8rem)/1.13 system-ui, sans-serif; letter-spacing: -.035em; }
+.menu-content h3 { margin: 0 0 8px; color: var(--muted); font-size: .82rem; font-weight: 600; }
+#closeGameMenu { flex: 0 0 auto; font-size: 1.5rem; }
+.game-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.game-mode-grid .mode-card {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 78px;
+  height: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--control);
+  font-size: .94rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.mode-card small { color: var(--muted); font-size: .74rem; line-height: 1.35; }
+.mode-card:hover { border-color: var(--accent); background: #2e3c43; }
+:is(.mode-card, .menu-utilities button)[hidden] { display: none; }
+.menu-utilities { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 14px; }
+.menu-utilities button, .settings-tabs button {
+  min-height: 42px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--control);
+  font-size: .82rem;
+  font-weight: 650;
+}
+
+.menu-utilities button:hover, .settings-tabs button:hover { color: var(--accent); }
+.camera-controls { display: flex; align-items: center; gap: 5px; margin-left: auto; font-size: .8rem; color: var(--muted); }
+.camera-controls button { min-width: 42px; font-size: 1rem; }
+.menu-help { border-top: 1px solid var(--line); padding-top: 9px; font-size: .84rem; }
+.menu-help summary { padding-block: 6px; cursor: pointer; }
+.menu-help p { margin: 7px 0; color: var(--muted); line-height: 1.6; }
+.settings-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 11px 0; }
+.settings-tabs button { padding-inline: 4px; }
+.settings-tabs button[aria-selected="true"] { color: var(--accent); border-color: #ffba828c; }
+.settings-pane > .setting-row, .settings-pane > .setting-slider { padding-block: 11px; border-top: 1px solid var(--line); }
+.settings-pane :is(select, input[type="color"]) { min-height: 38px; border: 1px solid var(--line); border-radius: 5px; }
+.settings-pane input[type="range"] { min-width: 0; max-width: 50%; }
+.settings-pane #trafficDensity { max-width: none; }
+#gearboxHelp { display: block; color: var(--muted); line-height: 1.45; }
+
+.map-dialog {
+  --map-sidebar: clamp(200px, 23vw, 258px);
+  display: grid;
+  grid-template: "head head" auto "region map" auto "actions map" minmax(0, 1fr) "footer footer" auto / var(--map-sidebar) minmax(0, 1fr);
+  width: min(100%, 1240px);
+  height: min(100%, 820px);
+  padding: clamp(9px, 1.25vw, 16px);
+  gap: 10px;
+}
+
+.map-dialog-header { grid-area: head; }
+.map-dialog-header > div { min-width: 0; }
+.map-dialog-header p { font-size: .76rem; }
+.map-dialog-header p:empty { display: none; }
+.map-region-picker { grid-area: region; align-items: stretch; flex-direction: column; gap: 4px; color: var(--muted); }
+.map-region-picker select { min-height: 40px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--control); color: var(--ink); }
+.map-actions { grid-area: actions; align-content: start; overflow: auto; overscroll-behavior: contain; }
+.overview-wrap { grid-area: map; min-height: 0; border: 1px solid var(--line); border-radius: 8px; }
+.map-dialog-footer { grid-area: footer; min-width: 0; flex-wrap: wrap; }
+.map-dialog .travel-controls { flex-basis: 100%; }
+.travel-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.transport-row { margin-top: 12px; }
+.spawn-controls { width: 100%; margin: 0; flex-direction: column; align-items: stretch; padding-block: 8px; }
+.spawn-controls[hidden] { display: none; }
+.map-dialog .earth-atlas { grid-column: 1 / -1; grid-row: 2 / 4; }
+.map-dialog-footer :is(.player-key, .map-attribution) { font-size: .74rem; }
+#mapPanel:not(.has-ammo-markers) .supply-key { display: none; }
+.is-earth-view .map-dialog { grid-template-rows: auto 0 minmax(0, 1fr) 0; }
+.world-actors-dialogue { color: var(--ink); background: var(--surface); border-color: var(--line); }
+.world-actors-dialogue button { color: var(--ink); background: var(--control); border-color: var(--line); }
+.world-actors-dialogue button:hover { border-color: var(--accent); }
+#survivalInventory .inventory-heading { position: sticky; z-index: 1; top: -.85rem; margin: -.85rem -.85rem .55rem; padding: 10px 13px; background: #152127; border-bottom: 1px solid var(--line); }
+
+@media (max-width: 710px) {
+  .game-heading { width: calc(100% - var(--edge-left) - var(--edge-right) - 155px); max-width: 225px; padding: 8px; }
+  .game-heading .game-mode { font-size: .78rem; }
+  .navigation { width: 146px; top: var(--edge-top); padding: 5px; }
+  .hud-nav-actions .map-open { font-size: .76rem; min-height: 38px; }
+  .hud-nav-actions kbd { display: none; }
+  .navigation-footer { gap: 0 3px; }
+  .navigation-footer #weatherStatus { font-size: .63rem; }
+  .activity-hint { top: calc(var(--edge-top) + 108px); left: var(--edge-left); max-width: calc(100% - var(--edge-left) - var(--edge-right) - 156px); transform: none; text-align: left; }
+  .driving-tools { display: grid; width: auto; grid-template-columns: repeat(3, auto); }
+  .dashboard { width: min(176px, 47vw); }
+  .map-dialog { grid-template: "head" auto "region" auto "map" minmax(145px, 1fr) "actions" auto "footer" auto / minmax(0, 1fr); height: 100%; }
+  .map-region-picker { flex-direction: row; align-items: center; gap: 7px; }
+  .map-region-picker select { flex: 1; min-width: 0; }
+  .map-actions { max-height: 23dvh; }
+  .travel-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .travel-row label { grid-column: 1 / -1; }
+  .spawn-controls { flex-direction: row; align-items: center; }
+  .map-dialog-footer { column-gap: 7px; row-gap: 0; }
+  .map-source-links { column-gap: 7px; margin-left: 0; }
+  .is-earth-view .map-dialog { grid-template-rows: auto 0 minmax(0, 1fr) 0 0; }
+  .game-mode-grid .mode-card { padding: 8px; min-height: 76px; }
+}
+
+@media (pointer: coarse) {
+  .hud-nav-actions .map-open, .map-region-picker select, .mini-map-toggle, .menu-utilities button, .settings-tabs button { min-height: 44px; }
+  .driving-tools .tool-button { width: 42px; height: 42px; }
+  .touch-pedals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: min(68vw, 176px); }
+  .touch-pedals .touch-button { min-width: 0; width: auto; padding-inline: 4px; }
+  .touch-pedals #touchFire { min-width: 64px; grid-column: 2; grid-row: 1; }
+  .is-on-foot .driving-tools, .is-on-foot .dashboard { bottom: calc(var(--edge-bottom) + max(var(--stick-size), var(--touch-size) * 2 + var(--touch-gap)) + 42px); }
+  .inventory-hotbar { bottom: calc(var(--edge-bottom) + max(var(--stick-size), var(--touch-size) * 2 + var(--touch-gap)) + 5px); }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .game-heading { gap: 3px; padding: 7px 9px; }
+  .navigation { width: 171px; }
+  .navigation .mini-map-wrap { aspect-ratio: 2.45; }
+  .activity-hint { font-size: .72rem; }
+  .map-dialog { --map-sidebar: 212px; }
+}

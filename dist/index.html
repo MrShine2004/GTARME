@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="world-actors.css">
   <link rel="stylesheet" href="races.css">
+  <link rel="stylesheet" href="interface.css">
   <script src="district-data.js" defer></script>
   <script src="neighbor-geography.js" defer></script>
   <script src="volga-client.js" defer></script>
@@ -68,22 +69,16 @@
     </canvas>
     <div class="vignette" aria-hidden="true"></div>
 
-    <header class="game-heading">
-      <p class="game-mode">
-        <span class="mode-rule" aria-hidden="true"></span>
-        <span id="gameModeLabel">Свободная поездка</span>
-      </p>
-      <h1>Поволжье</h1>
-      <p class="game-region">Горномарийский район и республика <span></span> Россия</p>
+    <header class="game-heading panel">
+      <div class="hud-brand"><h1>GTA 7 <b>MP</b></h1><span id="hudRegion">Поволжье</span></div>
+      <p class="game-mode" id="gameModeLabel">Свободная поездка</p>
+      <div id="multiplayerStatus" class="multiplayer-status" aria-live="polite">
+        <span class="multiplayer-indicator" aria-hidden="true"></span>
+        <span id="multiplayerText">Подключение…</span>
+      </div>
     </header>
 
-    <aside id="multiplayerStatus" class="multiplayer-status panel" aria-live="polite">
-      <span class="multiplayer-indicator" aria-hidden="true"></span>
-      <span id="multiplayerText">Мультиплеер: подключение…</span>
-    </aside>
-    <aside id="activityHint" class="activity-hint panel" aria-live="polite">
-      E — выйти из машины · Shift — бежать
-    </aside>
+    <aside id="activityHint" class="activity-hint panel" aria-live="polite"></aside>
 
     <aside class="navigation panel" aria-label="Навигация">
       <div class="mini-map-wrap">
@@ -92,32 +87,14 @@
         <span class="map-north" aria-hidden="true"><i></i>С</span>
         <button id="miniMapToggle" class="mini-map-toggle" type="button" aria-controls="miniMap" aria-pressed="false" aria-keyshortcuts="N">Обзор +</button>
       </div>
-      <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
-        <span class="map-icon" aria-hidden="true"></span>
-        Карта Поволжья
-        <kbd>M</kbd>
-      </button>
-      <details id="gameMenu" class="game-menu">
-        <summary>Меню <kbd>Esc</kbd></summary>
-        <div class="game-menu-actions">
-          <button id="raceButton" class="tool-button panel" type="button">Гонки</button>
-          <button id="explorationButton" class="tool-button panel" type="button" aria-controls="explorationPanel" aria-expanded="false">Свободное исследование</button>
-          <button id="survivalButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalMenu">Выживание</button>
-          <button id="battleButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="battlePanel">Королевская битва</button>
-          <button id="findAmmoButton" class="tool-button panel" type="button" hidden>Найти патроны</button>
-          <button id="settingsButton" class="tool-button panel" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
-          <button id="soundButton" class="tool-button panel" type="button" title="Звук игры (V)" aria-label="Выключить звук" aria-pressed="true">Звук</button>
-          <button id="zoomOutButton" class="tool-button panel" type="button" title="Колесо или −">Камера −</button>
-          <button id="zoomInButton" class="tool-button panel" type="button" title="Колесо или +">Камера +</button>
-        </div>
-        <details>
-          <summary>Управление</summary>
-          <p><kbd>WASD</kbd> движение · <kbd>E</kbd> взаимодействие · <kbd>M</kbd> карта</p>
-          <p>В транспорте <kbd>Пробел</kbd> тормоз. Пешком <kbd>Shift</kbd> бег.</p>
-          <p>В свободной поездке <kbd>1</kbd>–<kbd>3</kbd> оружие · <kbd>R</kbd> перезарядка. В выживании <kbd>Пробел</kbd> уклонение · <kbd>Z</kbd> бросок.</p>
-          <p>В выживании <kbd>I</kbd> рюкзак · <kbd>1</kbd>–<kbd>5</kbd> быстрые слоты · <kbd>F</kbd> дверь · <kbd>C</kbd> присесть · <kbd>R</kbd> перезарядка.</p>
-        </details>
-      </details>
+      <div class="hud-nav-actions">
+        <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
+          <span class="map-icon" aria-hidden="true"></span>Карта <kbd>M</kbd>
+        </button>
+        <button id="gameMenuButton" class="map-open" type="button" aria-haspopup="dialog" aria-controls="gameMenu" aria-expanded="false" aria-keyshortcuts="Escape">
+          <span class="menu-icon" aria-hidden="true"></span>Меню <kbd>Esc</kbd>
+        </button>
+      </div>
       <section id="explorationPanel" class="exploration-panel panel" aria-label="Свободное исследование" hidden>
         <button id="explorationToggle" class="tool-button" type="button">Войти в исследование</button>
         <div id="explorationOptions" hidden>
@@ -140,18 +117,41 @@
       </div>
     </aside>
 
-    <section class="driving-tools" aria-label="Управление">
-      <div class="keyboard-guide panel">
-        <div class="guide-item" role="group" aria-label="Движение">
-          <kbd>WASD</kbd><span class="guide-alternate">или</span><kbd><span aria-hidden="true">↑↓←→</span><span class="visually-hidden">стрелки</span></kbd><span class="guide-driving-label">Ехать</span>
+    <dialog id="gameMenu" class="map-overlay menu-overlay" aria-labelledby="gameMenuTitle" hidden>
+      <div class="menu-content panel">
+        <header class="menu-heading">
+          <h2 id="gameMenuTitle">Меню игры</h2>
+          <button id="closeGameMenu" class="tool-button panel" type="button" aria-label="Закрыть меню">×</button>
+        </header>
+        <section aria-labelledby="gameModesTitle">
+          <h3 id="gameModesTitle">Режимы игры</h3>
+          <div class="game-mode-grid">
+            <button id="raceButton" class="mode-card" type="button"><strong>Гонки</strong><small>Заезды по дорогам с друзьями</small></button>
+            <button id="explorationButton" class="mode-card" type="button" aria-controls="explorationPanel" aria-expanded="false"><strong>Исследование</strong><small>Свободный выбор транспорта и погоды</small></button>
+            <button id="survivalButton" class="mode-card" type="button" aria-expanded="false" aria-controls="survivalMenu"><strong>Выживание</strong><small>Поиск припасов и оборона от заражённых</small></button>
+            <button id="battleButton" class="mode-card" type="button" aria-expanded="false" aria-controls="battlePanel"><strong>Королевская битва</strong><small>Матчи в одиночку, в паре или отряде</small></button>
+          </div>
+        </section>
+        <div class="menu-utilities">
+          <button id="settingsButton" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
+          <button id="soundButton" type="button" title="Звук игры (V)" aria-label="Выключить звук" aria-pressed="true">Звук включён</button>
+          <button id="findAmmoButton" type="button" hidden>Найти патроны</button>
+          <div class="camera-controls" role="group" aria-label="Масштаб камеры">
+            <span>Камера</span>
+            <button id="zoomOutButton" type="button" aria-label="Отдалить камеру" title="Колесо или −">−</button>
+            <button id="zoomInButton" type="button" aria-label="Приблизить камеру" title="Колесо или +">+</button>
+          </div>
         </div>
-        <div class="guide-item">
-          <kbd>Пробел</kbd><span>Ручник</span>
-        </div>
-        <div class="guide-item">
-          <kbd>Shift</kbd><span>N₂O при нажатом газе</span>
-        </div>
+        <details class="menu-help">
+          <summary>Управление</summary>
+          <p><kbd>WASD</kbd> движение · <kbd>E</kbd> взаимодействие · <kbd>M</kbd> карта</p>
+          <p>В транспорте <kbd>Пробел</kbd> ручник, <kbd>Shift</kbd> ускорение. Пешком <kbd>Shift</kbd> бег.</p>
+          <p>В свободной поездке <kbd>1</kbd>–<kbd>3</kbd> оружие · <kbd>R</kbd> перезарядка. В выживании <kbd>I</kbd> рюкзак · <kbd>1</kbd>–<kbd>5</kbd> быстрые слоты · <kbd>F</kbd> дверь · <kbd>C</kbd> присесть · <kbd>Пробел</kbd> уклонение · <kbd>Z</kbd> бросок.</p>
+        </details>
       </div>
+    </dialog>
+
+    <section class="driving-tools" aria-label="Управление">
       <button id="resetButton" class="tool-button panel" type="button" title="Вернуть машину на старт (R)" aria-label="Вернуть машину на старт" aria-keyshortcuts="R">
         <span class="reset-icon" aria-hidden="true"></span>
       </button>
@@ -214,7 +214,7 @@
         <header class="map-dialog-header">
           <div>
             <h2 id="mapHeading">Карта Поволжья</h2>
-            <p id="mapSubtitle">Населённые пункты, дороги и районы Поволжья</p>
+            <p id="mapSubtitle"></p>
           </div>
           <button id="earthToggle" class="action-button" type="button" aria-pressed="false">Вся Земля</button>
           <button id="closeMapButton" class="tool-button panel" type="button" aria-label="Закрыть карту" title="Закрыть карту (Esc)" aria-keyshortcuts="Escape">×</button>
@@ -320,12 +320,20 @@
           <h2 id="settingsHeading">Настройки</h2>
           <button id="closeSettingsButton" class="tool-button panel" type="button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
         </header>
+        <div class="settings-tabs" role="tablist" aria-label="Разделы настроек">
+          <button id="settingsViewTab" type="button" role="tab" aria-selected="true" aria-controls="settingsView">Изображение</button>
+          <button id="settingsCarTab" type="button" role="tab" aria-selected="false" aria-controls="settingsCar" tabindex="-1">Транспорт</button>
+          <button id="settingsSoundTab" type="button" role="tab" aria-selected="false" aria-controls="settingsSound" tabindex="-1">Звук</button>
+        </div>
+        <section id="settingsSound" class="settings-pane" role="tabpanel" aria-labelledby="settingsSoundTab" hidden>
         <label class="setting-row">Общая громкость
           <input id="audioVolume" type="range" min="0" max="100" value="85">
         </label>
         <label class="setting-row">Громкость ветра
           <input id="windVolume" type="range" min="0" max="100" value="70">
         </label>
+        </section>
+        <section id="settingsCar" class="settings-pane" role="tabpanel" aria-labelledby="settingsCarTab" hidden>
         <div class="setting-row">
           <label for="carColor">Цвет кузова</label>
           <input id="carColor" type="color" value="#25282b">
@@ -349,6 +357,20 @@
           </div>
           <input id="trafficDensity" type="range" min="0" max="100" value="35">
         </div>
+        <label class="setting-row" for="manualGearbox">
+          <span>Ручная коробка передач</span><input id="manualGearbox" type="checkbox" aria-describedby="gearboxHelp">
+        </label>
+        <small id="gearboxHelp">W — газ, S — тормоз. Page Up / Page Down или кнопки на приборной панели переключают передачи через N и R.</small>
+        </section>
+        <section id="settingsView" class="settings-pane" role="tabpanel" aria-labelledby="settingsViewTab">
+        <label class="setting-row" for="graphicsQuality">
+          <span>Графика</span>
+          <select id="graphicsQuality">
+            <option value="performance">Быстрая</option>
+            <option value="balanced" selected>Сбалансированная</option>
+            <option value="detail">Детальная</option>
+          </select>
+        </label>
         <section class="world-satellite-settings" aria-label="Спутниковые снимки">
           <label class="setting-row" for="imageryMode">
             <span>Фон мира</span>
@@ -377,18 +399,7 @@
         <label class="setting-row">Туман и осадки
           <input id="weatherEffects" type="range" min="0" max="100" value="85">
         </label>
-        <label class="setting-row" for="graphicsQuality">
-          <span>Графика</span>
-          <select id="graphicsQuality">
-            <option value="performance">Быстрая</option>
-            <option value="balanced" selected>Сбалансированная</option>
-            <option value="detail">Детальная</option>
-          </select>
-        </label>
-        <label class="setting-row" for="manualGearbox">
-          <span>Ручная коробка передач</span><input id="manualGearbox" type="checkbox" aria-describedby="gearboxHelp">
-        </label>
-        <small id="gearboxHelp">W — газ, S — тормоз. Page Up / Page Down или кнопки на приборной панели переключают передачи через N и R.</small>
+        </section>
       </div>
     </dialog>
     <aside id="survivalMenu" class="world-actors-panel world-actors-dialogue seat-menu" aria-label="Зомби-выживание" hidden>
