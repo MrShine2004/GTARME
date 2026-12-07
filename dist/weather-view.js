@@ -8,9 +8,13 @@
   const cap = (value) => Math.max(0, Math.min(1, value));
   const wrap = (value, span) => ((value % span) + span) % span;
   const smooth = (value) => { const t = cap(value); return t * t * (3 - 2 * t); };
-  const regionalTime = new Intl.DateTimeFormat('ru-RU', {
-    timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  });
+  const timeFormats = new Map();
+  function formatTime(time, timeZone = 'Europe/Moscow') {
+    if (!timeFormats.has(timeZone)) timeFormats.set(timeZone, new Intl.DateTimeFormat('ru-RU', {
+      timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }));
+    return timeFormats.get(timeZone).format(time);
+  }
 
   function clock(startTime, startTick) {
     let anchorTime = startTime, anchorTick = startTick;
@@ -87,19 +91,21 @@
     return localDay + hour * 3600000;
   }
 
-  function seasonAt(time) {
-    const month = new Date(time + 3 * 3600000).getUTCMonth();
+  function seasonAt(time, latitude = 56) {
+    if (Math.abs(latitude) < 12) return 'green';
+    const month = (new Date(time + 3 * 3600000).getUTCMonth() + (latitude < 0 ? 6 : 0)) % 12;
     if (month < 2 || month === 11) return 'winter';
     if (month < 5) return 'spring';
     return month < 8 ? 'green' : 'autumn';
   }
 
-  function seasonTime(time, season) {
+  function seasonTime(time, season, latitude = 56) {
     const dates = { spring: [2, 20], green: [5, 21], autumn: [8, 23], winter: [11, 21] };
     if (!Object.hasOwn(dates, season)) return time;
     const date = dates[season];
     const offset = 3 * 3600000;
-    return Date.UTC(new Date(time + offset).getUTCFullYear(), ...date) + wrap(time + offset, 86400000) - offset;
+    const month = (date[0] + (latitude < 0 ? 6 : 0)) % 12;
+    return Date.UTC(new Date(time + offset).getUTCFullYear(), month, date[1]) + wrap(time + offset, 86400000) - offset;
   }
 
   function lighting(conditions, sun, moon = 0) {
@@ -210,5 +216,5 @@
     return { paint };
   }
 
-  return { create, daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, clock, formatTime: (time) => regionalTime.format(time) };
+  return { create, daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, clock, formatTime };
 });

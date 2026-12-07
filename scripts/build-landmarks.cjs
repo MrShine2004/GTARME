@@ -8,6 +8,12 @@ const geo = require('../dist/geography.js');
 
 const widths = { motorway: 13, trunk: 11, primary: 10, secondary: 8, tertiary: 7, residential: 6, service: 4.5, track: 3.8, footway: 1.8, steps: 1.2, path: 1.5 };
 const pyramids = { 4420397: 'Пирамида Хеопса', 4420396: 'Пирамида Хефрена', 4420398: 'Пирамида Микерина' };
+const landmarkNames = {
+  ...pyramids, 540058405: 'Большой сфинкс', 5013364: 'Эйфелева башня', 1834818: 'Колизей',
+  519319727: 'Мост Тогэцу-кё', 17656638: 'Бамбуковая роща Арасияма', 116801004: 'Marina Bay Sands',
+  171142595: 'Цветочный купол', 9596872: 'Сиднейский оперный театр', 371926003: 'Форт Копакабана',
+  26543847: 'Убежище на Столовой горе', 34633854: 'Эмпайр-стейт-билдинг',
+};
 const round = (n) => Math.round(n * 10) / 10;
 const equal = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
 
@@ -28,7 +34,7 @@ function joinedPaths(lines) {
   return rings;
 }
 
-function build(input, region) {
+function build(input, region, ocean) {
   const { bounds, left, top, right, bottom, xScale, yScale } = region;
   const project = ({ lon, lat }) => [round(left + (lon - bounds.west) * xScale), round(top + (bounds.north - lat) * yScale)];
   const overlaps = (points) => {
@@ -38,7 +44,7 @@ function build(input, region) {
   const network = [], details = [];
   const elements = input.elements.filter((element) => element.geometry || element.members);
   for (const { id, geometry, members, tags = {} } of elements) {
-    const name = pyramids[id] || ({ 540058405: 'Большой сфинкс', 5013364: 'Эйфелева башня' })[id] || tags['name:ru'] || tags['name:en'] || tags.name;
+    const name = landmarkNames[id] || tags['name:ru'] || tags['name:en'] || tags.name;
     const points = geometry?.map(project);
     if (tags.highway && points) {
       // Short ways preserve their original vertices and junctions. Very long ways are cut at the area's outskirts.
@@ -76,22 +82,60 @@ function build(input, region) {
       const geometry = { points: ring, kind, name, roof: tags['roof:shape'], height: parseFloat(tags.height) || undefined,
         levels: parseFloat(tags['building:levels']) || undefined, holes: holes.filter((hole) => geo.containsRing(ring, ...hole[0])) };
       (layer === 'buildings' ? details : network).push({ id: `${points ? 'w' : 'rel'}${id}:${i}`, layer, geometry });
-      if (landmark) {
+      if (landmarkNames[id]) {
         const { left, right, top, bottom } = geo.boundsOf(ring);
         details.push({ id: `label${id}:${i}`, layer: 'addresses', geometry: { point: [(left + right) / 2, (top + bottom) / 2], name, kind: 'landmark' } });
       }
     }
   }
+  for (const [index, geometry] of ocean.entries()) {
+    const ring = (vertices) => vertices.map(([lon, lat]) => project({ lon, lat }));
+    network.push({ id: `sea${index}`, layer: 'water', geometry: { kind: 'sea', points: ring(geometry.points), holes: geometry.holes.map(ring) } });
+  }
   return { network, details };
 }
 
-const input = process.argv[2] || 'outputs';
-for (const region of layout(extent).regions) {
-  const source = JSON.parse(fs.readFileSync(path.join(input, `poi-${region.id}.json`), 'utf8'));
-  const data = build(source, region);
-  for (const [layer, records] of Object.entries(data)) {
-    if (!records.length) throw Error(`Missing ${layer} for ${region.id}`);
-    fs.writeFileSync(path.join('dist', `landmark-${region.id}-${layer}.json`), JSON.stringify(records));
+function restoreRelations(source, input, id) {
+  const prefix = `poi-${id}-relation-`;
+  for (const filename of fs.readdirSync(input).filter((file) => file.startsWith(prefix) && file.endsWith('.json'))) {
+    const id = Number(filename.slice(prefix.length, -5));
+    const data = JSON.parse(fs.readFileSync(path.join(input, filename), 'utf8')).elements;
+    const nodes = new Map(data.filter((entry) => entry.type === 'node').map((entry) => [entry.id, { lat: entry.lat, lon: entry.lon }]));
+    const ways = new Map(data.filter((entry) => entry.type === 'way').map((entry) => [entry.id, entry.nodes]));
+    const relation = data.find((entry) => entry.type === 'relation' && entry.id === id);
+    if (!relation) throw Error(`Missing relation ${id} in ${filename}`);
+    source.elements = source.elements.filter((entry) => entry.type !== 'relation' || entry.id !== id);
+    source.elements.push({ ...relation, members: relation.members.filter((member) => ways.has(member.ref))
+      .map((member) => ({ ...member, geometry: ways.get(member.ref).map((node) => nodes.get(node)) })) });
   }
+}
+
+function writeDetails(records, region) {
+  const { originX, originY, cellSize, tiles } = region;
+  const chunks = new Map(Object.entries(tiles).map(([key]) => [key, []]));
+  for (const record of records) {
+    const { left, top, right, bottom } = geo.boundsOf(record.geometry.points || [record.geometry.point]);
+    for (let row = Math.floor((top - originY) / cellSize); row <= Math.floor((bottom - originY) / cellSize); row++) {
+      for (let col = Math.floor((left - originX) / cellSize); col <= Math.floor((right - originX) / cellSize); col++) {
+        chunks.get(`${col}:${row}`)?.push(record);
+      }
+    }
+  }
+  for (const [key, filename] of Object.entries(tiles)) {
+    fs.writeFileSync(path.join('dist', filename), JSON.stringify(chunks.get(key)));
+  }
+}
+
+const input = process.argv[2] || 'outputs';
+const locations = layout(extent);
+const details = locations.manifest('details');
+for (const [index, region] of locations.regions.entries()) {
+  const source = JSON.parse(fs.readFileSync(path.join(input, `poi-${region.id}.json`), 'utf8'));
+  restoreRelations(source, input, region.id);
+  const coastline = path.join(input, `poi-${region.id}-ocean.json`);
+  const data = build(source, region, fs.existsSync(coastline) ? JSON.parse(fs.readFileSync(coastline, 'utf8')) : []);
+  if (!data.network.length || !data.details.length) throw Error(`Missing geometry for ${region.id}`);
+  fs.writeFileSync(path.join('dist', `landmark-${region.id}-network.json`), JSON.stringify(data.network));
+  writeDetails(data.details, details.regions[index]);
   console.log(region.id, source.osm3s.timestamp_osm_base, data.network.length, data.details.length);
 }

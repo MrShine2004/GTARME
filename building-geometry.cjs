@@ -12,21 +12,21 @@ const collisionRegions = manifest.regions.filter((region) => !region.decorationO
   ...region,
   tiles: region.buildingTiles ? Object.fromEntries(region.buildingTiles.map((key) => [key, region.tiles[key]])) : region.tiles,
 }));
-const layout = collisionRegions[0];
-const originX = layout?.originX || 0, originY = layout?.originY || 0;
-const cellSize = layout?.cellSize;
-const sharedGrid = cellSize % size === 0 && originX % size === 0 && originY % size === 0 &&
-  collisionRegions.every((region) => region.cellSize === cellSize && ((region.originX || 0) - originX) % cellSize === 0 &&
-    ((region.originY || 0) - originY) % cellSize === 0);
-const filesByTile = new Map();
-if (sharedGrid) {
-  for (const { id, tiles, originX: x = 0, originY: y = 0 } of collisionRegions) {
-    for (const [key, filename] of Object.entries(tiles)) {
-      const [col, row] = key.split(':').map(Number);
-      const worldCell = `${col + (x - originX) / cellSize}:${row + (y - originY) / cellSize}`;
-      if (!filesByTile.has(worldCell)) filesByTile.set(worldCell, []);
-      filesByTile.get(worldCell).push({ filename, region: id });
-    }
+const grids = new Map();
+const irregular = [];
+for (const region of collisionRegions) {
+  const { id, tiles, cellSize, originX: x = 0, originY: y = 0 } = region;
+  if (x % cellSize || y % cellSize) {
+    irregular.push(region);
+    continue;
+  }
+  if (!grids.has(cellSize)) grids.set(cellSize, new Map());
+  const indexed = grids.get(cellSize);
+  for (const [key, filename] of Object.entries(tiles)) {
+    const [col, row] = key.split(':').map(Number);
+    const cell = `${col + x / cellSize}:${row + y / cellSize}`;
+    if (!indexed.has(cell)) indexed.set(cell, []);
+    indexed.get(cell).push({ filename, region: id });
   }
 }
 const within = (bounds, box) => bounds.left <= box.right && bounds.right >= box.left &&
@@ -66,32 +66,24 @@ function readBuildings(filename, regionId) {
   return result;
 }
 
+function* collisionFiles(box) {
+  for (const [cellSize, files] of grids) {
+    const right = Math.floor(box.right / cellSize), bottom = Math.floor(box.bottom / cellSize);
+    for (let row = Math.floor(box.top / cellSize); row <= bottom; row++) {
+      for (let col = Math.floor(box.left / cellSize); col <= right; col++) {
+        const found = files.get(`${col}:${row}`);
+        if (found) yield* found;
+      }
+    }
+  }
+  if (irregular.length) yield* geo.filesIn({ regions: irregular }, box);
+}
+
 function* buildingsIn(box) {
   const minX = Math.floor(box.left / size), maxX = Math.floor(box.right / size);
   const minY = Math.floor(box.top / size), maxY = Math.floor(box.bottom / size);
-  if (sharedGrid) {
-    const tileX = Math.floor((box.left - originX) / cellSize), tileY = Math.floor((box.top - originY) / cellSize);
-    if (tileX === Math.floor((box.right - originX) / cellSize) && tileY === Math.floor((box.bottom - originY) / cellSize)) {
-      const files = filesByTile.get(`${tileX}:${tileY}`);
-      if (!files) return;
-      const seen = new Set();
-      for (const { filename, region } of files) {
-        const cells = readBuildings(filename, region);
-        for (let x = minX; x <= maxX; x++) {
-          for (let y = minY; y <= maxY; y++) {
-            for (const building of cells.get(`${x}:${y}`) || empty) {
-              if (!within(building.bounds, box) || seen.has(building.key)) continue;
-              seen.add(building.key);
-              yield building;
-            }
-          }
-        }
-      }
-      return;
-    }
-  }
   const seen = new Set();
-  for (const { filename, region: regionId } of geo.filesIn({ regions: collisionRegions }, box)) {
+  for (const { filename, region: regionId } of collisionFiles(box)) {
     const cells = readBuildings(filename, regionId);
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {

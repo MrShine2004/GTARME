@@ -30,6 +30,16 @@ test('the shared clock advances at real speed and slews through changing network
   assert.equal(running.now(1300) - running.now(300), 1000);
 });
 
+test('distant destinations use their local times and seasons', () => {
+  const date = Date.UTC(2026, 11, 8, 12);
+  assert.equal(formatTime(date, 'Australia/Sydney'), '23:00');
+  assert.equal(formatTime(date, 'America/New_York'), '07:00');
+  assert.equal(seasonAt(date, -33), 'green');
+  assert.equal(seasonAt(date, 40), 'winter');
+  assert.equal(seasonAt(date, 1.28), 'green');
+  assert.equal(seasonAt(seasonTime(date, 'winter', -33), -33), 'winter');
+});
+
 test('nearby players share one weather request and keep its last sample during outages', async () => {
   let now = 10_000;
   let calls = 0;

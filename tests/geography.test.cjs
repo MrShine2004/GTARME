@@ -521,6 +521,32 @@ test('playable landmarks preserve regional coordinates, real collision geometry,
   assert.equal(spawnAt({ x: (district.locations.primary.right + giza.left) / 2, y: giza.y }), null);
 });
 
+test('expanded destinations connect to real roads and stream their own small building tiles', () => {
+  const { district, isWater } = require('../world-geography.cjs');
+  const { spawnAt, onWorld } = require('../survival-world.cjs');
+  const { buildingsIn } = require('../building-geometry.cjs');
+  const projection = geo.world(district);
+  const areas = district.locations.regions.slice(3);
+  assert.equal(areas.length, 8);
+  assert.equal(new Set(district.locations.regions.map(({ group }) => group)).size, 6);
+  for (const area of areas) {
+    const spawn = spawnAt(area);
+    assert(spawn && onWorld(spawn).nearRoads(spawn, 230).length, area.name);
+    const view = { left: spawn.x - 600, right: spawn.x + 600, top: spawn.y - 600, bottom: spawn.y + 600 };
+    assert(geo.filesIn(regions, view).some(({ filename }) => filename.startsWith(`landmark-${area.id}-details-`)), area.name);
+    assert([...buildingsIn(view)].some(({ key }) => key.startsWith(`landmark-${area.id}-details:`)), area.name);
+    assert.equal(district.locations.locate(spawn.x, spawn.y)?.id, area.id);
+  }
+  for (const [lon, lat, wet] of [
+    [151.215, -33.853, true], [151.2153, -33.8568, false], [-43.178, -22.981, true],
+    [-43.1859, -22.9715, false], [-73.998, 40.773, true], [103.8545, 1.2845, true],
+    [103.8494, 1.2857, false],
+  ]) {
+    const point = projection.toWorld(lon, lat);
+    assert.equal(isWater(point.x, point.y), wet, `${lon}, ${lat}`);
+  }
+});
+
 test('snapshot motion is even between irregular packets and never blends across a teleport', () => {
   const track = require('../dist/motion-track.js').create();
   const pose = {};

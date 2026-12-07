@@ -788,7 +788,7 @@
   function paintOverhead(trees, airborne, focus, focusAltitude) {
     if (!trees.length && !airborne.length) return;
     const season = exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
-      window.WeatherView.seasonAt(viewTime(lastFrame || performance.now()));
+      window.WeatherView.seasonAt(viewTime(lastFrame || performance.now(), focus), geoGrid.toGeo(focus.x, focus.y).lat);
     const snow = activeWeather().snow || 0;
     const clearance = playerMode === 'foot' && !survivalWorld?.self.vehicle ? 0.65 : 2.1;
     airborne.sort((a, b) => a.height - b.height);
@@ -1001,10 +1001,10 @@
   function viewTime(now, focus) {
     const actual = worldClock.now(now);
     if (!exploring) return actual;
-    const seasonal = window.WeatherView.seasonTime(actual, explorationSeason.value);
-    if (explorationTime.value === 'live') return seasonal;
     const actor = focus || activeActor();
     const { lat, lon } = geoGrid.toGeo(actor.x, actor.y);
+    const seasonal = window.WeatherView.seasonTime(actual, explorationSeason.value, lat);
+    if (explorationTime.value === 'live') return seasonal;
     return window.WeatherView.previewTime(seasonal, explorationTime.value, lat, lon);
   }
   const weatherStatus = byId('weatherStatus');
@@ -3058,7 +3058,17 @@
   }
 
   destinations.forEach((place, index) => addDestinationOption(destinationSelect, place, index));
-  for (const region of locations.regions) addDestinationOption(mapRegion, region, region.id);
+  const mapGroups = new Map();
+  for (const region of locations.regions) {
+    let group = mapGroups.get(region.group);
+    if (!group) {
+      group = document.createElement('optgroup');
+      group.label = region.group;
+      mapGroups.set(region.group, group);
+      mapRegion.append(group);
+    }
+    addDestinationOption(group, region, region.id);
+  }
 
   function pickedPlace() {
     return destinationSelect.value === '' ? null : destinations[Number(destinationSelect.value)];
@@ -4723,10 +4733,11 @@
     const lighting = window.WeatherView.lighting(conditions, sun);
     const scene = paintScene(dt, sun, lighting.direct);
     updateSound(dt, sceneFocus);
-    const minute = Math.floor(worldTime / 60000);
+    const timeZone = (locations.locate(sceneFocus.x, sceneFocus.y) || locations.primary).timeZone;
+    const minute = `${timeZone}:${Math.floor(worldTime / 60000)}`;
     if (displayedMinute !== minute) {
       displayedMinute = minute;
-      timeLabel.textContent = window.WeatherView.formatTime(worldTime);
+      timeLabel.textContent = window.WeatherView.formatTime(worldTime, timeZone);
       timeLabel.dateTime = new Date(worldTime).toISOString();
     }
     if (!mapOpen) {
@@ -4734,7 +4745,7 @@
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
         Number(weatherEffects.value) / 100, graphics.particles, moon, (ctx, darkness, fixtures, urbanGlow) => {
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
-          const localHour = (new Date(worldTime).getUTCHours() + 3) % 24;
+          const localHour = Number(timeLabel.textContent.slice(0, 2));
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}` },
           darkness, fixtures, conditions, headlamps, localHour < 5, urbanGlow);
