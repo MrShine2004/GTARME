@@ -467,8 +467,14 @@ class Survival {
         const custom = !resumed && command.spawn !== undefined;
         const spawn = custom ? spawnAt(command.spawn) : null;
         if (custom && !spawn) { deny('spawn'); return null; }
-        room = resumed ? [...this.rooms.values()].filter((entry) => !entry.battle && entry.characters.has(profile))
-          .sort((a, b) => b.characters.get(profile).last - a.characters.get(profile).last)[0] || this.restoreRoom(this.save?.archivedProfile?.(profile), now) : this.openRoom(command, now);
+        if (resumed) {
+          room = [...this.rooms.values()].filter((entry) => !entry.battle && entry.characters.has(profile))
+            .sort((a, b) => b.characters.get(profile).last - a.characters.get(profile).last)[0];
+          const archive = this.save?.archivedProfile?.(profile);
+          if (archive && archive.last > (room?.characters.get(profile).last ?? -Infinity)) {
+            room = this.restoreRoom(archive.code, now) || room;
+          }
+        } else room = this.openRoom(command, now);
         if (!room) { deny('missing'); return null; }
         if (room.members.size >= 6) { deny('full'); return null; }
         if (room.phase === 'lost' && !resumed) { deny('lost'); return null; }

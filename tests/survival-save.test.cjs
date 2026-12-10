@@ -401,6 +401,11 @@ test('an idle archived world can be resumed after a month and a restart', async 
   assert(!server.rooms.has(room.code));
   assert(await saves.flush(server.rooms,later));
   const back = new Survival(undefined,{save:createSave(filename)});
+  // Another active room can contain an older character for the same profile.
+  back.sync('one', { survivalCommand: { id: 'older', action: 'create', profileKey } }, later, true);
+  const olderRoom = back.membership.get('one');
+  back.leave('one', later);
+  olderRoom.characters.values().next().value.last = time - 1000;
   const snapshot = back.sync('two',{survivalCommand:{id:'2',action:'resume',profileKey}},later,true);
   assert.equal(snapshot.self.inventory.ammo,6);
   const restored = back.membership.get('two');

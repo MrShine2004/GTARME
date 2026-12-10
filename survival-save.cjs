@@ -289,7 +289,7 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
       if (handle !== undefined) fs.closeSync(handle);
     }
     const rooms = new Map();
-    for (const entry of data.archives || []) {
+    for (const entry of Array.isArray(data.archives) ? data.archives : []) {
       if (entry && typeof entry.code === 'string' && /^(?:[a-f0-9]{8}|public(?::[a-z]+){0,2})$/.test(entry.code) && Array.isArray(entry.characters)) archived.set(entry.code,entry);
     }
     for (const record of data.rooms) {
@@ -359,7 +359,8 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
       fs.mkdirSync(archiveDir,{ recursive:true });
       fs.writeFileSync(temp,payload,{mode:0o600,flag:'wx',flush:true});
       fs.renameSync(temp,archiveFile(record.code));
-      archived.set(record.code,{code:record.code,characters:record.characters.map(({profile,last})=>({profile,last}))});
+      const characters = record.characters.filter(({ profile }) => profile).map(({ profile, last }) => ({ profile, last }));
+      archived.set(record.code, { code: record.code, characters });
       return true;
     } catch (error) {
       if (fs.existsSync(temp)) fs.unlinkSync(temp);
@@ -382,10 +383,10 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
     return room;
   }
   function archivedProfile(profile) {
-    let found, latest = -Infinity;
+    let found;
     for (const [code, record] of archived) {
       const match = record.characters?.find((person) => person.profile === profile);
-      if (match && match.last > latest) { found = code; latest = match.last; }
+      if (match && match.last > (found?.last ?? -Infinity)) found = { code, last: match.last };
     }
     return found;
   }
