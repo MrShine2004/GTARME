@@ -96,7 +96,7 @@ function roadCapacity() {
   return points;
 }
 
-function* readRoads() {
+function* rawRoads() {
   for (const { text, start } of roadSources()) {
     for (let i = start + 1; i < text.length;) {
       if (/\s|,/.test(text[i])) { i++; continue; }
@@ -111,6 +111,16 @@ function* readRoads() {
   }
 }
 
+const reversedRoads = new Set(require('./road-directions.json'));
+function* readRoads(correctDirection = true) {
+  for (const road of rawRoads()) {
+    if (correctDirection && road.oneway) {
+      const points = road.points;
+      if (reversedRoads.has(points.length+'|'+points[0]+'|'+points.at(-1))) points.reverse();
+    }
+    yield road;
+  }
+}
 const district = loadDistrict();
 
 const rowSize = 128;

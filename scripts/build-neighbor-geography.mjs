@@ -197,7 +197,7 @@ function extractRoad(tags, geometry) {
     tunnel: tags.tunnel && tags.tunnel !== 'no' || undefined };
   const result = [];
   let points = [];
-  for (const point of geometry.map(position)) {
+  for (const point of (tags.oneway === '-1' ? geometry.slice().reverse() : geometry).map(position)) {
     if (visible(point)) points.push(point);
     else if (points.length) {
       if (points.length > 1) result.push({ ...road, points });

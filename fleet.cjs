@@ -8,7 +8,7 @@ const defaults = require('./fleet-sites.json');
 const { extent } = require('./dist/volga-regions.js');
 const locations = require('./dist/landmark-regions.js').layout(extent);
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
-  ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js')];
+  ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js'), ...require('./dist/landmark-activities.js').flatMap(region => region.sites)];
 const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
   mountainbike: 12, skis: 14, plane: 10, helicopter: 10, jetski: 12, motorboat: 12, kayak: 12 };
 const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900,

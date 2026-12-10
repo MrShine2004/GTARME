@@ -68,3 +68,48 @@ test('shuttles board at mapped stops and drive both ways; delivery checks vehicl
   cargo('deliver', 'stopped');
   assert.equal(services.snapshot('courier', driver).delivered, 1);
 });
+
+test('two riders share a navigable Sydney harbour outing, join by invitation and finish on board', () => {
+  const regions=require('../dist/landmark-activities.js');
+  const Excursions=require('../excursions.cjs');
+  const tours=new Excursions(), fleet=new Fleet();
+  for(const r of regions) {
+    assert(r.drop && r.sites.length>=4 && r.tours.length);
+    assert(r.sites.filter(s=>s.type!=='motorboat').every(s=>!isWater(s.x,s.y)));
+  }
+  const route=regions.find(r=>r.id==='sydney').tours.find(t=>t.id==='sydney-water');
+  const site=fleet.sites.find(s=>s.type==='motorboat' && s.x===route.points[0].x && s.y===route.points[0].y);
+  const boat=fleet.spawn(site,0);
+  const p={x:site.shoreX,y:site.shoreY,angle:0,mode:'foot',health:3,name:'Вера'};
+  const players=new Map([['a',p],['b',{...p,name:'Лев'}]]);
+  const sync=(id,cmd)=>tours.sync(id,players.get(id),cmd,fleet,players,100);
+  sync('b');
+  assert.equal(sync('a',{id:'1',action:'start',tour:route.id}).run.next,0);
+  sync('a',{id:'2',action:'invite',to:'b'});
+  assert.equal(sync('b').invitation.from,'Вера');
+  sync('b',{id:'3',action:'start',tour:route.id});
+  for(const [id,action] of [['a','claim'],['b','board']]){
+    fleet.sync(id,{...p},{vehicleCommand:{id:action,action,vehicleId:boat.id,seat:id==='a'?0:1}},p,200);
+  }
+  assert.equal(boat.driver,'a');
+  assert.equal(fleet.byPassenger.get('b').vehicle.id,boat.id);
+  for (const [i,point] of route.points.entries()) {
+    assert(isWater(point.x,point.y));
+    Object.assign(boat,point);
+    for(const id of players.keys())assert.equal(sync(id).run.next,i+1);
+  }
+});
+
+test('dispatch and delivery can pass a directed junction without reversing onto its ramps', () => {
+  const {createRoadRoutes}=require('../road-routes.cjs');
+  const nodes=[{x:0,y:0},{x:120,y:0},{x:240,y:0},{x:360,y:0}];
+  const edges=nodes.slice(1).map((_,i)=>({id:i,a:i,b:i+1,x:i*120,y:0,dx:120,dy:0,length:120,road:{kind:i===1?'primary_link':'primary',width:7,oneway:true}}));
+  const index={edgeCount:3,nearby:()=>edges,coordinate:i=>nodes[i],links:n=>edges.filter(s=>s.a===n||s.b===n).map(segment=>({segment,forward:segment.a===n,to:segment.a===n?segment.b:segment.a}))};
+  const routes=createRoadRoutes(()=>true,index);
+  const station={x:35,y:0}, incident={x:328,y:0};
+  for(const type of ['police','van']) {
+    assert(routes.path(station,incident,{type}));
+    assert.equal(routes.path(incident,station,{type}),null);
+    assert.equal(routes.path({x:82,y:0},station,{type}),null);
+  }
+});

@@ -43,7 +43,7 @@ test('mountain bikes keep more speed on dirt while city bicycles are faster on a
 test('the fleet makes a mapped park mountain bike available to a nearby player', () => {
   const fleet = new Fleet();
   const mountain = fleet.sites.filter((site) => site.type === 'mountainbike');
-  assert.equal(mountain.length, 13);
+  assert.equal(mountain.filter(s=>!require('../dist/landmark-activities.js').some(r=>r.sites.some(site=>site.id===s.id))).length,13);
   const site = mountain[0];
   fleet.tick(new Map([['player', { x: site.x + 4, y: site.y, angle: 0 }]]), 0);
   const vehicle = fleet.snapshot().vehicles.find(({ siteId }) => siteId === site.id);

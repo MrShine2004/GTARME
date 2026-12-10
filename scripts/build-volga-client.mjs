@@ -3,9 +3,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import geo from '../dist/geography.js';
 
-export function buildVolgaClient(destination = 'dist') {
-  const source = fs.readFileSync(path.join(destination, 'volga-geography.js'), 'utf8');
-  const { roads, water, settlements } = JSON.parse(source.match(/const data = (.*);/)[1]);
+export function buildVolgaClient(destination = 'dist', neighbor = false) {
+  const prefix = neighbor ? 'neighbor' : 'volga';
+  const source = fs.readFileSync(path.join(destination, prefix + '-geography.js'), 'utf8');
+  const { roads, water, settlements, regions: detailRegions } = JSON.parse(source.match(/const data = (.*);/)[1]);
   const cellSize = 12000;
   const tiles = {};
   const chunks = new Map();
@@ -52,16 +53,17 @@ export function buildVolgaClient(destination = 'dist') {
   });
 
   for (const name of fs.readdirSync(destination)) {
-    if (/^volga-network--?\d+_-?\d+\.json$/.test(name)) fs.unlinkSync(path.join(destination, name));
+    if (!neighbor && /^volga-network--?\d+_-?\d+\.json$/.test(name)) fs.unlinkSync(path.join(destination, name));
   }
   for (const [cell, records] of chunks) {
-    const filename = `volga-network-${cell.replace(':', '_')}.json`;
+    const filename = `${prefix}-network-${cell.replace(':', '_')}.json`;
     tiles[cell] = filename;
     fs.writeFileSync(path.join(destination, filename), JSON.stringify(records));
   }
-  const data = { regions: [{ id: 'volga-network', cellSize, tiles }], sharedWater, overviewWater, overviewRoads, settlements };
-  fs.writeFileSync(path.join(destination, 'volga-client.js'),
-    `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.VolgaClient = data;\n}\n`);
+  const data = { regions: [{ id: prefix + '-network', cellSize, tiles }], sharedWater, overviewWater, overviewRoads, settlements };
+  if (neighbor) Object.assign(data, { networkRegions: data.regions, regions: detailRegions, roads: [] });
+  fs.writeFileSync(path.join(destination, prefix + '-client.js'),
+    `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  ${neighbor ? 'data.water = data.sharedWater;\n  ' : ''}if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.${neighbor ? 'NeighborGeography' : 'VolgaClient'} = data;\n}\n`);
   return { cells: chunks.size, roads: roads.length, water: water.length };
 }
 
@@ -76,5 +78,5 @@ function thinLine(points, step) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  console.log(buildVolgaClient(process.argv[2]));
+  console.log(buildVolgaClient(process.argv[2], process.argv[3] === 'neighbor'));
 }

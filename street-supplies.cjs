@@ -38,6 +38,10 @@ function createSupplies(district, routes, isClear) {
     }
     if (selected) supplies.push(selected);
   }
+  for (const region of require('./dist/landmark-activities.js')) {
+    const site = region.sites.find(s => s.id === region.pickup);
+    if (site) supplies.push({ id: 'supplies:'+region.id, x:site.x, y:site.y, area:district.locations.regions.find(r=>r.id===region.id).name, street:site.name });
+  }
   return supplies;
 }
 

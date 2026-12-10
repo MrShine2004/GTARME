@@ -3,8 +3,7 @@
 const { roadIndex } = require('./world-road-index.cjs');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function createRoadRoutes(safe) {
-  const index = roadIndex();
+function createRoadRoutes(safe, index = roadIndex()) {
   function nearby({ left, top, right, bottom }) {
     return index.nearby({ left, top, right, bottom });
   }
@@ -15,15 +14,15 @@ function createRoadRoutes(safe) {
     }
     return true;
   }
-  function allowed(segment, type) {
+  function allowed(segment, type, reversible) {
     const { kind, oneway } = segment.road;
-    return segment.length >= 0.02 && segment.road.width >= (type === 'police' ? 4.1 : type === 'van' ? 3.3 : 2.6) &&
-      (kind !== 'track' || !['van', 'police'].includes(type)) && !oneway && !kind.includes('_link');
+    return segment.length >= 0.02 && segment.road.width >= (type === 'police' ? 4.1 : ['van','shuttle'].includes(type) ? 3.3 : 2.6) &&
+      (kind !== 'track' || !['van','shuttle','police'].includes(type)) && !((reversible || type === 'shuttle') && oneway);
   }
-  function snaps(point, range, type, link) {
+  function snaps(point, range, type, link, reversible) {
     const { x, y } = point;
     return [...nearby({ left: x - range, right: x + range, top: y - range, bottom: y + range })]
-      .filter((segment) => allowed(segment, type)).map((segment) => {
+      .filter((segment) => allowed(segment, type, reversible)).map((segment) => {
         const t = Math.max(0, Math.min(1, ((x - segment.x) * segment.dx + (y - segment.y) * segment.dy) / segment.length ** 2));
         const snap = { x: segment.x + t * segment.dx, y: segment.y + t * segment.dy };
         return { snap, t, segment, gap: distance(snap, point) };
@@ -35,9 +34,9 @@ function createRoadRoutes(safe) {
     if (!checked[segment.id]) checked[segment.id] = clear(index.coordinate(segment.a), index.coordinate(segment.b)) ? 1 : 2;
     return checked[segment.id] === 1;
   }
-  function path(from, to, { type, goalOnRoad = false, maxDistance = 10000 } = {}) {
-    const starts = snaps(from, 18, type, true);
-    const ends = snaps(to, goalOnRoad ? 120 : 22, type, !goalOnRoad);
+  function path(from, to, { type, reversible = false, goalOnRoad = false, maxDistance = 10000 } = {}) {
+    const starts = snaps(from, 18, type, true, reversible);
+    const ends = snaps(to, goalOnRoad ? 120 : 22, type, !goalOnRoad, reversible);
     if (!starts.length || !ends.length) return null;
     const queue = new MinQueue();
     const g = new Map(), back = new Map(), finish = {};
@@ -50,7 +49,7 @@ function createRoadRoutes(safe) {
     }
     const goals = new Map();
     for (const entry of ends) {
-      for (const node of [entry.segment.a, entry.segment.b]) {
+      for (const node of entry.segment.road.oneway ? [entry.segment.a] : [entry.segment.a, entry.segment.b]) {
         const point = index.coordinate(node);
         if (!clear(point, entry.snap)) continue;
         const cost = distance(point, entry.snap) + (goalOnRoad ? 0 : entry.gap);
@@ -58,11 +57,11 @@ function createRoadRoutes(safe) {
       }
     }
     for (const start of starts) {
-      for (const end of ends) if (end.segment.id === start.segment.id && clear(start.snap, end.snap)) {
+      for (const end of ends) if (end.segment.id === start.segment.id && (!start.segment.road.oneway || start.t <= end.t) && clear(start.snap, end.snap)) {
         add(finish, start.gap + distance(start.snap, end.snap) + (goalOnRoad ? 0 : end.gap),
           { nodes: [from, start.snap, end.snap, ...(goalOnRoad ? [] : [to])] });
       }
-      for (const node of [start.segment.a, start.segment.b]) {
+      for (const node of start.segment.road.oneway ? [start.segment.b] : [start.segment.a, start.segment.b]) {
         const point = index.coordinate(node);
         if (clear(start.snap, point)) add(node, start.gap + distance(start.snap, point), { nodes: [from, start.snap] });
       }
@@ -79,8 +78,8 @@ function createRoadRoutes(safe) {
       const goal = goals.get(node);
       const point = index.coordinate(node);
       if (goal) add(finish, cost + goal.cost, { previous: node, nodes: [point, goal.snap, ...(goalOnRoad ? [] : [to])] });
-      for (const { to, segment } of index.links(node)) {
-        if (allowed(segment, type) && usable(segment)) add(to, cost + segment.length, { previous: node, nodes: [point] });
+      for (const { to, segment, forward } of index.links(node)) {
+        if ((forward || !segment.road.oneway) && allowed(segment, type, reversible) && usable(segment)) add(to, cost + segment.length, { previous: node, nodes: [point] });
       }
     }
     return null;

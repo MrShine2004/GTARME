@@ -30,12 +30,16 @@ class TransportServices {
       const points = [stops[0]];
       const indices = [0];
       for (let i = 1; i < stops.length; i++) {
-        const path = npc.routes.path(stops[i - 1], stops[i], { type: 'van' });
+        const path = npc.routes.path(stops[i - 1], stops[i], { type: 'shuttle' });
         if (!path || path.length < 2) break;
         points.push(...path.slice(1));
         indices.push(points.length - 1);
       }
       if (indices.length === stops.length) this.lines.push({ id, city, stops, points, indices });
+    }
+    for (const region of require('./dist/landmark-activities.js')) {
+      const pickup = this.fleet.siteById.get(region.pickup), drop = this.fleet.siteById.get(region.drop);
+      if (pickup && drop) this.cargo.push({ id: 'cargo:'+region.id, pickup, drop, name:'Доставка местного заказа' });
     }
     const vans = this.fleet.sitesByType.get('van');
     for (const [id, other] of [['van-304', 'van-305'], ['van-361', 'van-406']]) {

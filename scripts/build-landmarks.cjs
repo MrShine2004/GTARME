@@ -51,9 +51,9 @@ function build(input, region, ocean) {
       let part = [];
       const flush = () => {
         if (part.length < 2) return;
-        network.push({ id: `r${id}:${network.length}`, layer: 'roads', geometry: { points: part, kind: tags.highway,
+        network.push({ id: `r${id}:${network.length}`, layer: 'roads', geometry: { points: tags.oneway === '-1' ? part.slice().reverse() : part, kind: tags.highway,
           width: widths[tags.highway] || 4.5, name, surface: tags.surface, bridge: tags.bridge && tags.bridge !== 'no' || undefined,
-          tunnel: tags.tunnel && tags.tunnel !== 'no' || undefined, oneway: tags.oneway === 'yes' || undefined } });
+          tunnel: tags.tunnel && tags.tunnel !== 'no' || undefined, oneway: ['yes','1','true','-1'].includes(tags.oneway) || tags.junction === 'roundabout' && tags.oneway !== 'no' || undefined } });
       };
       for (let i = 1; i < points.length; i++) {
         const segment = [points[i - 1], points[i]];

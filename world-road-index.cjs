@@ -9,9 +9,9 @@ let index;
 function build() {
   const roads = [];
   const capacity = roadCapacity();
-  const xs = new Float64Array(capacity * 2);
-  const ys = new Float64Array(capacity * 2);
-  const heads = new Int32Array(capacity * 2).fill(-1);
+  const xs = new Float64Array(capacity);
+  const ys = new Float64Array(capacity);
+  const heads = new Int32Array(capacity).fill(-1);
   const start = new Uint32Array(capacity), end = new Uint32Array(capacity), owner = new Uint32Array(capacity);
   const lengths = new Float64Array(capacity);
   const next = new Int32Array(capacity * 2);
@@ -19,7 +19,7 @@ function build() {
   let cellNext = new Int32Array(cellEdges.length);
   let nodeCount = 0, edgeCount = 0, cellCount = 0;
   const cells = new Map();
-  let nodeSlots = new Uint32Array(2 ** Math.ceil(Math.log2(capacity * 4)));
+  let nodeSlots = new Uint32Array(2 ** Math.ceil(Math.log2(capacity * 2)));
   const mask = nodeSlots.length - 1;
   function node(x, y) {
     let slot = (Math.imul(Math.round(x * 10), 0x9e3779b1) ^ Math.imul(Math.round(y * 10), 0x85ebca77)) & mask;

@@ -124,7 +124,7 @@ class NpcTransport {
       const sites = this.fleet.sitesByType.get(type).filter((site) => distance(start, site) >= 85 && distance(start, site) <= distanceLimit)
         .sort((a, b) => distance(start, a) - distance(start, b));
       for (const target of sites.slice(0, 4)) {
-        points = this.routes.path(start, target, { type, maxDistance: distanceLimit * 1.6 });
+        points = this.routes.path(start, target, { type, reversible:true, maxDistance: distanceLimit * 1.6 });
         if (points?.length > 1) break;
       }
       if (!points || points.length < 2) {
@@ -132,7 +132,7 @@ class NpcTransport {
         for (const offset of [0, Math.PI, Math.PI / 2, -Math.PI / 2]) {
           const heading = vehicle.angle + offset;
           const finish = { x: start.x + Math.cos(heading) * reach, y: start.y + Math.sin(heading) * reach };
-          points = this.routes.path(start, finish, { type, goalOnRoad: true, maxDistance: reach * 2.8 });
+          points = this.routes.path(start, finish, { type, reversible:true, goalOnRoad: true, maxDistance: reach * 2.8 });
           if (points?.length > 1 && distance(start, points.at(-1)) >= reach / 2) break;
           points = null;
         }
