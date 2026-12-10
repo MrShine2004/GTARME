@@ -19,8 +19,7 @@ const now = 1800000000000;
 function temporarySave(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gta-survival-save-'));
   t.after(() => {
-    for (const file of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, file));
-    fs.rmdirSync(directory);
+    fs.rmSync(directory, { recursive:true });
   });
   return { filename: path.join(directory, 'world.json'), directory };
 }
@@ -381,4 +380,31 @@ test('an equipped backpack safely retains a heavier ten-slot load and worn gear 
   assert.equal(resumed.handItem, 'flashlight');
   assert.equal(resumed.capacity, 12);
   assert.equal(resumed.slots, 10);
+});
+
+test('an idle archived world can be resumed after a month and a restart', async (t) => {
+  const { filename } = temporarySave(t);
+  const saves = createSave(filename);
+  const server = new Survival(undefined, {save: saves});
+  const time = Date.now(), later = time + 31 * 86400000;
+  const profileKey = randomBytes(32).toString('hex');
+  const join = server.sync('one', {survivalCommand:{id:'1',action:'create',profileKey}}, time,true);
+  const room = server.membership.get('one');
+  const vehicle = [...room.fleet.vehicles.values()][0];
+  vehicle.fuel = 35;
+  const key = join.buildings[0].id + ':0';
+  room.stock.set(key,{ammo:4});
+  room.shelter=join.buildings[0].id;
+  room.members.get('one').ammo = 6;
+  server.leave('one',time);
+  server.tick(later);
+  assert(!server.rooms.has(room.code));
+  assert(await saves.flush(server.rooms,later));
+  const back = new Survival(undefined,{save:createSave(filename)});
+  const snapshot = back.sync('two',{survivalCommand:{id:'2',action:'resume',profileKey}},later,true);
+  assert.equal(snapshot.self.inventory.ammo,6);
+  const restored = back.membership.get('two');
+  assert.equal(restored.stock.get(key).ammo,4);
+  assert.equal(restored.shelter,room.shelter);
+  assert.equal(restored.fleet.vehicles.get(vehicle.id).fuel,35);
 });

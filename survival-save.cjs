@@ -107,7 +107,7 @@ function readVehicle(room, data, now) {
 function writeCharacters(room) {
   const members = [...room.characters.values(), ...room.members.values()]
     .filter((member) => typeof member.profile === 'string' && /^[a-f0-9]{64}$/.test(member.profile))
-    .sort((a, b) => b.last - a.last).slice(0, 24);
+    .sort((a, b) => b.last - a.last);
   return members.map((member) => {
     const vehicle = riding(room.fleet, member.id);
     const at = vehicle && exitFor(room.area, room.fleet, vehicle) || member;
@@ -163,7 +163,7 @@ function writeRoom(room, now) {
   return {
     code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
-    migrationIndex: room.migrationIndex,
+    migrationIndex: room.migrationIndex, shelter: room.shelter,
     hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
     zombies: room.zombies.filter(({ health, block }) => health > 0 && !block).slice(0, maxZombies).map((z) => writeZombie(z, now)),
     clearedBlocks: [...(room.clearedBlocks || [])],
@@ -195,6 +195,7 @@ function readRoom(room, data, now) {
     const [id] = split(key);
     return typeof id === 'string' && Boolean(area.byBuilding.get(id.replace(/:window$/, ''))?.windows.some(({ id }) => id === key));
   };
+  if (typeof data.shelter === "string" && area.byBuilding.has(data.shelter)) room.shelter = data.shelter;
   room.searched = new Map(data.searched.filter(container).map((key) => [key, true]));
   room.stock = new Map();
   for (const entry of data.stock) {
@@ -224,7 +225,7 @@ function readRoom(room, data, now) {
   room.openWindows = new Set(limit(data.openWindows, 65536).filter(shutter));
   room.clearedBlocks = new Map(limit(data.clearedBlocks, 65536).filter((entry) => Array.isArray(entry) && typeof entry[0] === 'string' &&
     /^\d{1,4}:\d{1,4}(?::\d{1,7})?$/.test(entry[0]) && integer(entry[1], 4095)));
-  for (const entry of limit(data.characters, 24)) {
+  for (const entry of Array.isArray(data.characters) ? data.characters : []) {
     const character = readCharacter(area, entry, now);
     if (character && !room.characters.has(character.profile)) room.characters.set(character.profile, character);
   }
@@ -259,6 +260,7 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
   const file = path.resolve(filename);
   const relative = path.relative(path.join(__dirname, 'dist'), file);
   let readable = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  const archived = new Map();
   let next = null, pending = null;
   if (!readable) report('Survival saves must be outside the public dist directory.');
 
@@ -287,9 +289,15 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
       if (handle !== undefined) fs.closeSync(handle);
     }
     const rooms = new Map();
-    for (const record of data.rooms.slice(0, maxRooms)) {
+    for (const entry of data.archives || []) {
+      if (entry && typeof entry.code === 'string' && /^(?:[a-f0-9]{8}|public(?::[a-z]+){0,2})$/.test(entry.code) && Array.isArray(entry.characters)) archived.set(entry.code,entry);
+    }
+    for (const record of data.rooms) {
       const metadata = roomMetadata(record, now);
-      if (!metadata || rooms.has(metadata.code) || integer(record.lastActive, now) && now - record.lastActive > 7 * 86400000) continue;
+      if (!metadata || rooms.has(metadata.code) || archived.has(metadata.code)) continue;
+      if (rooms.size >= maxRooms || now - record.lastActive > 7 * 86400000) {
+        if (archiveRecord(record)) continue;
+      }
       const room = factory(metadata, now);
       if (room) rooms.set(metadata.code, readRoom(room, record, now));
     }
@@ -321,7 +329,7 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
   function flush(rooms, now) {
     if (!readable) return Promise.resolve(false);
     const records = [...rooms.values()].filter((room) => !room.battle).slice(0, maxRooms);
-    const payload = JSON.stringify({ version: 1, rooms: records.map((room) => writeRoom(room, now)) });
+    const payload = JSON.stringify({ version: 1, rooms: records.map((room) => writeRoom(room, now)), archives: [...archived.values()] });
     if (Buffer.byteLength(payload) > maxBytes) {
       report('Survival save exceeded its size limit.');
       return Promise.resolve(false);
@@ -340,7 +348,49 @@ function createSave(filename, { report = console.warn, interval = 25000 } = {}) 
     }
   }
 
-  return { load, tick, flush };
+  const archiveDir = file + '.rooms';
+  const archiveFile = code => path.join(archiveDir,code.replaceAll(':','-')+'.json');
+  function archiveRecord(record) {
+    if (!readable) return false;
+    const payload = JSON.stringify(record);
+    if (Buffer.byteLength(payload) > maxBytes) { report('Survival room exceeds archive limit.'); return false; }
+    const temp = path.join(archiveDir,randomUUID()+'.tmp');
+    try {
+      fs.mkdirSync(archiveDir,{ recursive:true });
+      fs.writeFileSync(temp,payload,{mode:0o600,flag:'wx',flush:true});
+      fs.renameSync(temp,archiveFile(record.code));
+      archived.set(record.code,{code:record.code,characters:record.characters.map(({profile,last})=>({profile,last}))});
+      return true;
+    } catch (error) {
+      if (fs.existsSync(temp)) fs.unlinkSync(temp);
+      report('Could not archive survival room: '+error.message);
+      return false;
+    }
+  }
+  function restore(code, now, factory) {
+    if (!archived.has(code)) return;
+    let room;
+    try {
+      const pathname=archiveFile(code);
+      if(fs.statSync(pathname).size>maxBytes) throw Error('invalid size');
+      const record=JSON.parse(fs.readFileSync(pathname,'utf8'));
+      const meta=roomMetadata(record,now);
+      if(!meta || meta.code!==code) throw Error('invalid room');
+      room=readRoom(factory(meta,now),record,now);
+    } catch(error) { report('Could not restore archived room: '+error.message); return; }
+    archived.delete(code);
+    return room;
+  }
+  function archivedProfile(profile) {
+    let found, latest = -Infinity;
+    for (const [code, record] of archived) {
+      const match = record.characters?.find((person) => person.profile === profile);
+      if (match && match.last > latest) { found = code; latest = match.last; }
+    }
+    return found;
+  }
+  return { load, tick, flush, restore, archivedProfile, has: (code) => archived.has(code),
+    archive: (room, now) => archiveRecord(writeRoom(room, now)) };
 }
 
 module.exports = { createSave };

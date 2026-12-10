@@ -365,6 +365,7 @@ function createRoom({ code, publicRoom, region, level, seed, started, battle }, 
 class Survival {
   constructor(conditionsAt = () => null, { save } = {}) {
     this.rooms = save?.load(Date.now(), createRoom) || new Map();
+    this.save = save;
     this.emptyLimit = save ? 7 * 86400000 : 1800000;
     this.membership = new Map();
     this.activeProfiles = new Map();
@@ -384,10 +385,33 @@ class Survival {
     character.move = { x: 0, y: 0 };
     character.reload = null;
     room.characters.set(character.key || id, character);
-    if (room.characters.size > 24) room.characters.delete(room.characters.keys().next().value);
+    if (!character.profile && room.characters.size > 24) {
+      const guest = [...room.characters].find(([, actor]) => !actor.profile);
+      if (guest) room.characters.delete(guest[0]);
+    }
     room.members.delete(id);
     this.membership.delete(id);
     if (character.profile) this.activeProfiles.delete(character.profile);
+  }
+
+  unload(room, now) {
+    if (this.save?.archive && !this.save.archive(room, now)) return false;
+    return this.rooms.delete(room.code);
+  }
+
+  restoreRoom(code, now) {
+    if (!code || !this.save?.has?.(code)) return;
+    const worlds = [...this.rooms.values()].filter((room) => !room.battle);
+    if (worlds.length >= 24) {
+      const idle = worlds.filter((room) => !room.members.size).sort((a,b) => a.lastActive - b.lastActive)[0];
+      if (!idle) return;
+      if (!this.unload(idle, now)) return;
+    }
+    const restored = this.save.restore(code, now, createRoom);
+    if (!restored) return;
+    restored.lastActive = now;
+    this.rooms.set(code, restored);
+    return restored;
   }
 
   openRoom(command, now) {
@@ -398,9 +422,10 @@ class Survival {
     if (!privateRoom && (!publicRoom && (typeof command.code !== 'string' || !/^[a-f0-9]{8}$/.test(command.code)))) return null;
     let code = command.code || publicCode(level);
     if (privateRoom) {
-      do { code = randomBytes(4).toString('hex'); } while (this.rooms.has(code));
+      do { code = randomBytes(4).toString('hex'); } while (this.rooms.has(code) || this.save?.has?.(code));
     }
-    const room = this.rooms.get(code);
+    const room = this.rooms.get(code) || this.restoreRoom(code, now);
+    if (!room && this.save?.has?.(code)) return null;
     if (room?.battle) return null;
     if (room?.phase === 'active' || !publicRoom && !privateRoom) return room;
     const worlds = [...this.rooms.values()].filter((entry) => !entry.battle);
@@ -410,7 +435,7 @@ class Survival {
     const replacement = createRoom({ code, publicRoom, region, level, seed: randomBytes(2).readUInt16LE(), started: now }, now);
     if (!replacement) return null;
     if (room) for (const member of room.members.keys()) this.leave(member);
-    if (discard) this.rooms.delete(discard.code);
+    if (discard && !this.unload(discard, now)) return null;
     this.rooms.set(code, replacement);
     return replacement;
   }
@@ -443,7 +468,7 @@ class Survival {
         const spawn = custom ? spawnAt(command.spawn) : null;
         if (custom && !spawn) { deny('spawn'); return null; }
         room = resumed ? [...this.rooms.values()].filter((entry) => !entry.battle && entry.characters.has(profile))
-          .sort((a, b) => b.characters.get(profile).last - a.characters.get(profile).last)[0] : this.openRoom(command, now);
+          .sort((a, b) => b.characters.get(profile).last - a.characters.get(profile).last)[0] || this.restoreRoom(this.save?.archivedProfile?.(profile), now) : this.openRoom(command, now);
         if (!room) { deny('missing'); return null; }
         if (room.members.size >= 6) { deny('full'); return null; }
         if (room.phase === 'lost' && !resumed) { deny('lost'); return null; }
@@ -459,6 +484,7 @@ class Survival {
     }
     if (!room) return null;
     const member = room.members.get(id);
+    if (typeof data.name === "string") member.name = data.name;
     member.last = now;
     if (room.phase === 'lobby') return null;
     finishReload(member, now);
@@ -512,6 +538,12 @@ class Survival {
       return transport.interactVehicle(room, member, command.item || 'quick', command.vehicleId, command.seat, now) || 'Рядом нет подходящего транспорта.';
     }
     if (member.vehicle && !['use-item', 'heal'].includes(command.action)) return 'Сначала выйдите из машины.';
+    if (command.action === 'shelter') {
+      const house = !room.battle && member.health > 0 && room.area.byBuilding.get(member.inside);
+      if (!house?.door) return 'Чтобы выбрать убежище, войдите в дом.';
+      room.shelter = house.id;
+      return 'Убежище группы отмечено на карте.';
+    }
     if (command.action === 'dodge') {
       if (now < (member.dodgeAt || 0) || member.needs.stamina < 14) return 'Нужно восстановить выносливость.';
       const { x, y } = member.move;
@@ -856,7 +888,7 @@ class Survival {
       const dt = Math.max(0, Math.min(0.15, (now - room.last) / 1000));
       room.last = now;
       if (!room.members.size) {
-        if (now - room.lastActive > this.emptyLimit) this.rooms.delete(room.code);
+        if (now - room.lastActive > this.emptyLimit) this.unload(room, now);
         continue;
       }
       room.lastActive = now;
@@ -1036,7 +1068,7 @@ class Survival {
     const entity = (actor) => {
       const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
       const handItem = optics || weapon || null;
-      return { id, x, y, angle, inside, health, gait, vehicle, seat, handItem, windup: Boolean(actor.swing),
+      return { id, name: actor.name, x, y, angle, inside, health, gait, vehicle, seat, handItem, windup: Boolean(actor.swing),
         ...(actor.drop ? { airborne: actor.drop.stage, altitude: actor.drop.height } : {}), ...(actor.downedUntil ? { downed: true } : {}),
         held: using?.until > room.last ? using.item : handItem, coat, baseLayer,
         outerwear: outerwear(actor), pack: Boolean(actor.pack) };
@@ -1088,7 +1120,7 @@ class Survival {
         reloading: Boolean(self.reload),
         dodgeReady: !self.vehicle && self.health > 0 && self.needs.stamina >= 14 && !(self.dodgeAt > room.last),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
-      crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
+      shelter: room.shelter ? room.area.byBuilding.get(room.shelter)?.door : undefined, crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
       sounds: audible(room, viewer), container: open,
       ...(room.battleCaches ? { caches: room.battleCaches.filter((cache) => !room.searched.has(cache.key) &&
         cache.inside === viewer.inside && !viewer.drop && distance(cache, viewer) <= 36 && visible(area, viewer, cache))
