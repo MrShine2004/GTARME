@@ -90,6 +90,13 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert.equal(otherView.find(({ id }) => id === first.id)?.x, first.x);
   assert.equal(otherView.length, 2);
   assert(!otherView.some((p) => Object.hasOwn(p, 'sessionToken')));
+  await sync({...first,name:'  Ёж <★> '});
+  assert.equal((await sync(second)).find(p=>p.id===first.id).name,'Ёж');
+  await sync({...first,name:'Лиса',x:4000});
+  const distant = await snapshot({...second,playerScope:'map'});
+  assert(!distant.players.some(p=>p.id===first.id));
+  assert.equal(distant.farPlayers.find(p=>p.id===first.id).name,'Лиса');
+  assert.equal((await snapshot({...second,playerScope:'near'})).farPlayers,undefined);
   const firstView = await sync({ ...first, x: 504 });
   assert.equal(firstView.find(({ id }) => id === second.id)?.x, second.x);
   assert.equal(firstView.find(({ id }) => id === first.id)?.x, 504);
@@ -326,6 +333,8 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   await approach(shelter.door, 0.32);
   await approach(toWorld(shelter, shelter.width / 2, shelter.height - 0.8), 0.25);
   assert(views.every(({ self }) => self.inside === shelter.id));
+  await coop(survivors[0], {}, 'shelter');
+  assert.deepEqual((await coop(survivors[1],{})).survival.shelter,shelter.door);
   await approach(toWorld(shelter, shelter.width / 2, 1.8), 0.25);
   const store = shelter.stores[0];
   await approach(toWorld(shelter, store.x, store.y + 0.9), 0.26);
@@ -404,4 +413,30 @@ test('automatic race checkpoints follow connected road segments between editable
   assert.deepEqual(points.at(-1), finish);
   assert(points.slice(1, -1).every(({ x, y }) => x === 900 || y === 300));
   assert.equal(new RaceRooms().suggest([start, finish]), null);
+});
+
+test('a completed race can be repeated on the same road by the same two players', () => {
+  const RaceRooms=require('../races.cjs');
+  const games=new RaceRooms();
+  const region=require('../dist/landmark-regions.js').layout(require('../dist/volga-regions.js').extent).regions.find(r=>r.id==='sydney');
+  const start={x:region.x,y:region.y}, end={x:region.x+160,y:region.y};
+  const players=new Map(['host','friend'].map(id=>[id,{...start,mode:'car'}]));
+  assert.equal(games.command('host',{action:'create',mode:'free',points:[start,end],invitees:['friend']},players,100),null);
+  const room=games.membership.get('host'), raceId=room.id;
+  assert.equal(games.command('friend',{action:'accept',raceId},players,200),null);
+  assert.equal(games.command('host',{action:'start',raceId},players,300),null);
+  for(const [stamp,point] of [[3400,start],[4400,{x:start.x+80,y:start.y}],[5400,end]]) {
+    for(const id of players.keys()) {
+      players.set(id,{...point,mode:'car'});
+      games.sync(id,null,players,stamp);
+    }
+  }
+  games.updateRooms(5500);
+  assert.equal(room.stage,'finished');
+  assert(games.command('friend',{action:'rematch',raceId},players,5600));
+  assert.equal(games.command('host',{action:'rematch',raceId},players,5600),null);
+  assert.deepEqual(room.points,[start,end]);
+  assert.equal(room.stage,'lobby');
+  assert.equal(room.members.size,2);
+  assert.equal(room.members.get('host').next,0);
 });

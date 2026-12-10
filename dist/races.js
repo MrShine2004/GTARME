@@ -20,7 +20,7 @@
   let previousView = '';
 
   const modes = { checkpoints: 'Через контрольные точки', free: 'Свободный маршрут' };
-  const playerName = (id) => `Игрок ${id.slice(0, 4).toUpperCase()}`;
+  const playerName = (id) => state.players.find((p) => p.id === id)?.name || `Игрок ${id.slice(0, 4).toUpperCase()}`;
   const myEntry = () => state.room?.players.find((player) => player.id === state.clientId);
   const waitingForStart = () => state.room?.stage === 'countdown' && !myEntry()?.rank;
   const teleportLocked = () => Boolean((waitingForStart() || state.room?.stage === 'running') && !myEntry()?.rank);
@@ -248,6 +248,8 @@
       start.disabled = !ready;
       buttons.push(start);
     }
+    if (room.stage === 'finished' && organizer && participants.length > 1)
+      buttons.push(button('Реванш на этой трассе', () => queue('rematch', {raceId:room.id}), true));
     const openMap = button('Открыть карту', () => { dialog.close(); hooks.openMap?.(); });
     buttons.push(openMap, button(room.stage === 'lobby' && organizer ? 'Отменить гонку' : 'Выйти из гонки', () => queue('leave', { raceId: room.id })));
     section.append(actionRow(...buttons));
@@ -296,7 +298,7 @@
     if (notice.textContent !== feedback) notice.textContent = feedback;
     const roomView = state.room && { ...state.room, startsIn: undefined };
     const view = JSON.stringify([state.available, roomView, state.invites,
-      state.players.map(({ id, color }) => [id, color]), state.command?.id]);
+      state.players.map(({ id, color, name }) => [id, color, name]), state.command?.id]);
     if (!force && view === previousView) return;
     previousView = view;
     if (!state.available) {

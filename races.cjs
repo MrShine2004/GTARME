@@ -1,6 +1,8 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { extent } = require('./dist/volga-regions.js');
+const locations = require('./dist/landmark-regions.js').layout(extent);
 
 const START_RADIUS = 35;
 const CHECKPOINT_RADIUS = 18;
@@ -32,7 +34,9 @@ function routeFrom(command) {
       (mode === 'free' ? points.length !== 2 : mode !== 'checkpoints' || points.length < 3 || points.length > 8)) return null;
   const route = [];
   for (const point of points) {
-    if (!point || ![point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v < 1_000_000)) return null;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    const region = locations.locate(point.x,point.y);
+    if (!region || route.length && region !== locations.locate(route[0].x,route[0].y)) return null;
     const previous = route.at(-1);
     if (previous && distance(previous, point) < 55) return null;
     route.push({ x: point.x, y: point.y });
@@ -149,6 +153,18 @@ class RaceRooms {
     if (command.action === 'leave') {
       if (own.stage === 'lobby' && own.host === id) this.remove(own);
       else this.leave(own, id);
+      return null;
+    }
+    if (command.action === 'rematch') {
+      if (own.host !== id || own.stage !== 'finished') return 'Реванш доступен организатору после финиша.';
+      for (const [member, entry] of own.members) {
+        if (entry.left || !players.has(member)) {
+          own.members.delete(member);
+          if (this.membership.get(member) === own) this.membership.delete(member);
+        }
+        else own.members.set(member, { seen: now, next: 0 });
+      }
+      Object.assign(own,{stage:'lobby',created:now,startsAt:0,endedAt:0,finishers:[]});
       return null;
     }
     if (command.action === 'start') {

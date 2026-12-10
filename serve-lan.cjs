@@ -182,6 +182,7 @@ function ipv4Bits(address) {
   return address.split('.').reduce((bits, octet) => (bits << 8) | Number(octet), 0);
 }
 
+const excursions = new (require('./excursions.cjs'))();
 function prunePlayers(now) {
   if (now < nextPlayerPrune) return;
   nextPlayerPrune = Infinity;
@@ -192,6 +193,7 @@ function prunePlayers(now) {
       if (player.exploring) exploration.disconnect(id, now);
       else fleet.disconnect(id, now);
       services.forget(id);
+      excursions.forget(id);
       continue;
     }
     else if (player.health === 0 && now >= player.respawnAt) {
@@ -208,10 +210,14 @@ function storePlayer(id, player) {
   nextPlayerPrune = Math.min(nextPlayerPrune, player.updated + 5001, player.respawnAt || Infinity);
 }
 
-function activePlayers(exploring = false) {
+function activePlayers(exploring = false, viewer, far) {
   const active = [];
   for (const [id, state] of players) {
     if (survival.membership.has(id) || Boolean(state.exploring) !== exploring) continue;
+    if (viewer && Math.hypot(viewer.x - state.x, viewer.y - state.y) > 1600) {
+      far?.push({id, x:state.x, y:state.y, angle:state.angle, color:state.color, name:state.name, marker:true});
+      continue;
+    }
     const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, policeImpact, ...player } = state;
     active.push({ id, poseTime: updated, ...(exploring ? exploration.fleet : fleet).present(id, player),
       held: !exploring && player.mode === 'foot' && player.health > 0 ? combat?.weapon : null });
@@ -351,7 +357,7 @@ function acceptCombat(data, shooter, now) {
   civilians.witness(data.id, origin, now, direct, weapon.ammo ? weapon.noise : direct ? 8 : 0);
 }
 
-function multiplayerSnapshot(now = Date.now(), viewer) {
+function multiplayerSnapshot(now = Date.now(), viewer, scoped, far) {
   prunePlayers(now);
   const activeShots = [];
   for (const [id, entry] of worldShots) {
@@ -361,7 +367,7 @@ function multiplayerSnapshot(now = Date.now(), viewer) {
       activeShots.push(shot);
     }
   }
-  return { players: activePlayers(), shots: activeShots, policeCalls: police.snapshot(), worldTime: now,
+  return { players: activePlayers(false, scoped ? viewer : null, far), farPlayers: far, shots: activeShots, policeCalls: police.snapshot(), worldTime: now,
     gameSettings: { trafficDensity: gameSettings.trafficDensity } };
 }
 
@@ -382,7 +388,7 @@ function sendGameSnapshot(request, response, snapshot) {
     response.setHeader('Content-Length', Buffer.byteLength(payload));
     response.end(payload);
   }
-  if (body.length < 8192 || snapshotCompressing >= 2 || !acceptsGzip(request)) return finish(body, false);
+  if (body.length < 2048 || snapshotCompressing >= 4 || !acceptsGzip(request)) return finish(body, false);
   snapshotCompressing++;
   gzipBody(body, { level: 1 }, (error, compressed) => {
     snapshotCompressing--;
@@ -467,7 +473,11 @@ const server = http.createServer((request, response) => {
           const carX = Number.isFinite(data.carX) ? data.carX : data.x;
           const carY = Number.isFinite(data.carY) ? data.carY : data.y;
           const carAngle = Number.isFinite(data.carAngle) ? data.carAngle : data.angle;
-          const player = {
+          const name = typeof data.name === 'string' ? Array.from(data.name.normalize('NFC').replace(/[^\p{L}\p{N}\p{M} _.-]/gu, '').trim()).slice(0,24).join('') : previous?.name;
+          data.name = name;
+          const far = data.playerScope === 'map' ? [] : undefined;
+          const scoped = far || data.playerScope === 'near';
+          const player = { name,
             sessionToken: data.sessionToken,
             x: data.x, y: data.y, angle: data.angle, color, model,
             carX, carY, carAngle,
@@ -493,7 +503,7 @@ const server = http.createServer((request, response) => {
             storePlayer(data.id, player);
             if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
             const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
-            sendGameSnapshot(request, response, { ...snapshot, players: activePlayers(true), vehicleCorrection: player.vehicleCorrection, worldTime: now,
+            sendGameSnapshot(request, response, { ...snapshot, excursion: excursions.sync(data.id,player,data.excursion,exploration.fleet,players,now), players: activePlayers(true, scoped ? player : null, far), farPlayers: far, vehicleCorrection: player.vehicleCorrection, worldTime: now,
               weather: conditionsAt(player.x, player.y, now) });
             return;
           }
@@ -503,6 +513,7 @@ const server = http.createServer((request, response) => {
             (reason) => { if (battleRequest) battleError = reason; else survivalError = reason; });
           const joinedSession = survival.membership.get(data.id);
           if (coop || joinedSession?.battle) {
+            excursions.forget(data.id);
             if (!wasSurviving) {
               fleet.disconnect(data.id, now);
               services.forget(data.id);
@@ -530,11 +541,11 @@ const server = http.createServer((request, response) => {
               speed: 0, drift: 0 };
             driven.speed = 0;
           }
-          const snapshot = { ...multiplayerSnapshot(now, player), ...fleet.snapshot(data.id, player),
+          const snapshot = { ...multiplayerSnapshot(now, player, scoped, far), ...fleet.snapshot(data.id, player, data.playerScope === "near" ? 1600 : undefined),
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
             combat: combatSnapshot(player), combatSupplies: data.supplyMap === 1 ? undefined : { points: ammoSupplies, radius: pickupRange },
             vehicleCorrection: player.vehicleCorrection,
-            services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
+            excursion: excursions.sync(data.id,player,data.excursion,fleet,players,now), services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
           }

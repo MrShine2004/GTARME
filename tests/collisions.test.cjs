@@ -143,3 +143,23 @@ test('traffic holds before crossing the player footprint and resumes after the p
   for (let step = 0; step < 20; step++) traffic.update(0.035, player, undefined, model);
   assert(npc.x > stoppedAt);
 });
+
+test('20, 30 and 60 rendered frames per second produce equal acceleration, corner and braking paths', () => {
+  function simulate(fps) {
+    const pose={x:0,y:0,angle:0,speed:0,drift:0,accel:0,yawRate:0,steering:0};
+    const results=[];
+    let remainder=0;
+    for(const controls of [{throttle:1,turn:0},{throttle:0.65,turn:0.4},{throttle:-1,turn:0}]) {
+      for(let f=0;f<3*fps;f++) {
+        const batch=window.DrivePhysics.simulationSteps(1/fps,remainder);
+        remainder=batch.remainder;
+        for(let i=0;i<batch.steps;i++) Object.assign(pose,window.DrivePhysics.step(
+          pose,model,1/120,()=>'asphalt',{ice:0,wet:0,snow:0},{...controls,metersPerUnit:1,assist:'balanced'}));
+      }
+      results.push([pose.x,pose.y,pose.angle,pose.speed]);
+    }
+    return results;
+  }
+  assert.deepEqual(simulate(20),simulate(60));
+  assert.deepEqual(simulate(30),simulate(60));
+});

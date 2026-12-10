@@ -11,9 +11,10 @@
   <link rel="stylesheet" href="races.css">
   <link rel="stylesheet" href="interface.css">
   <script src="district-data.js" defer></script>
-  <script src="neighbor-geography.js" defer></script>
+  <script src="neighbor-client.js" defer></script>
   <script src="volga-client.js" defer></script>
   <script src="volga-regions.js" defer></script>
+  <script src="landmark-activities.js" defer></script>
   <script src="landmark-regions.js" defer></script>
   <script src="geography.js" defer></script>
   <script src="geography-regions.js" defer></script>
@@ -225,6 +226,8 @@
         </div>
         <div class="map-actions">
           <div class="travel-controls">
+            <button type="button" class="action-button" aria-expanded="false" aria-controls="nearbyList" id="nearbyActivities">Чем заняться рядом</button>
+            <div id="nearbyList" hidden></div>
             <div class="travel-row">
               <label for="destinationSelect">Быстрый переезд</label>
               <div class="destination-picker">
@@ -320,6 +323,7 @@
           <h2 id="settingsHeading">Настройки</h2>
           <button id="closeSettingsButton" class="tool-button panel" type="button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
         </header>
+        <label class="setting-row">Имя в игре <input id="playerNickname" type="text" maxlength="24" autocomplete="nickname" placeholder="Игрок"></label>
         <div class="settings-tabs" role="tablist" aria-label="Разделы настроек">
           <button id="settingsViewTab" type="button" role="tab" aria-selected="true" aria-controls="settingsView">Изображение</button>
           <button id="settingsCarTab" type="button" role="tab" aria-selected="false" aria-controls="settingsCar" tabindex="-1">Транспорт</button>
@@ -464,6 +468,7 @@
       </div>
       <div class="battle-panel-actions">
         <button id="battleReady" type="button" hidden>Готов</button>
+        <button id="battleRematch" type="button" hidden>Реванш на этой арене</button>
         <button id="battleStart" type="button" hidden>Начать матч</button>
         <button id="battlePractice" type="button">Тренировка одному</button>
         <button id="battleLeave" type="button" hidden>Покинуть матч</button>
@@ -474,6 +479,7 @@
         <div><h2>Рюкзак</h2><span id="inventoryWeight"></span></div>
         <button id="inventoryClose" type="button" aria-label="Закрыть инвентарь">Закрыть</button>
       </header>
+      <button id="markShelter" type="button" hidden>Отметить дом как убежище группы</button>
       <p class="inventory-help">Перетащите предмет в ячейку экипировки, быстрого доступа или контейнер. Правая кнопка открывает действия.</p>
       <div class="equipment-slots" aria-label="Оснащение">
         <button id="inventoryHands" type="button"><small>В руках</small><span id="inventoryWeapon"></span></button>

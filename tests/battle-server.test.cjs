@@ -53,6 +53,7 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
     return response.json();
   }
 
+  host.name='Север';
   const created = await state(host, command('battle-create', { format: 'solo' }));
   assert.match(created.battle.code, /^[a-f\d]{8}$/);
   assert.equal(created.battle.phase, 'lobby');
@@ -62,6 +63,7 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   const { code } = created.battle;
   const joined = await state(guest, command('battle-join', { code }));
   assert.equal(joined.battle.code, code);
+  assert.equal(joined.battle.participants.find(p=>p.id===host.id).name,'Север');
   assert.deepEqual(joined.battle.participants.map(({ id }) => id), [host.id, guest.id]);
   const waiting = await state(host, command('battle-start'));
   assert.equal(waiting.battle.phase, 'lobby');
@@ -128,6 +130,16 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   assert.equal(pairMatch.phase, 'active');
   assert.equal(pairMatch.format, 'duo');
   assert.notEqual(pairMatch.yourTeam, (await state(publicGuest)).battle.yourTeam);
+  const replay=await state(host,command('battle-rematch'));
+  assert.equal(replay.battle.code,code);
+  assert.equal(replay.battle.phase,'lobby');
+  await state(guest,command('battle-join',{code}));
+  await state(guest,command('battle-ready'));
+  await state(host,command('battle-ready'));
+  const replayStart=await state(host,command('battle-start'));
+  assert.equal(replayStart.battle.phase,'active');
+  assert.equal(replayStart.battle.arena,result.battle.arena);
+  await state(guest,command('leave'));
   const left = await state(host, command('leave'));
   assert(!left.battle && !left.survival);
 

@@ -44,7 +44,14 @@
       if (actor.id !== world.self.id && !inSight(pose)) continue;
       const ally = !world.battle || world.battle.participants.some(({ id, team }) => id === actor.id && team === world.battle.yourTeam);
       const color = actor.id === world.self.id ? '#52add1' : ally ? '#b4cf78' : '#df9a73';
-      if (actor.health > 0) paintPedestrian(pose, color);
+      if (actor.health > 0) {
+        paintPedestrian(pose, color);
+        if (ally && actor.id !== world.self.id && actor.name) {
+          ctx.save();
+          marker(ctx, pose, actor.name, color);
+          ctx.restore();
+        }
+      }
       else if (!world.battle) marker(ctx, pose, world.phase === 'lost' ? 'Погиб' : 'Нужна аптечка', '#ffd092');
     }
     for (const actor of world.zombies) {

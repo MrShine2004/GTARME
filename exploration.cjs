@@ -28,7 +28,7 @@ module.exports = class Exploration {
       this.replies.set(id, { id: request.id, vehicleId: vehicle?.id || null });
     }
     if (now >= fleet.nextRestock) fleet.tick(players, now);
-    return { ...fleet.snapshot(id, player), exploration: true, exploreAck: this.replies.get(id), npcReactions: [] };
+    return { ...fleet.snapshot(id, player, data.playerScope === "near" ? 1600 : undefined), exploration: true, exploreAck: this.replies.get(id), npcReactions: [] };
   }
 
   spawn(id, player, type, model, now) {

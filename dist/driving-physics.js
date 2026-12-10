@@ -283,7 +283,14 @@
       accel: impact > 4 ? 0 : next.accel, yawRate: next.yawRate * (impact > 4 ? 0.4 : 0.8) }, impact };
   }
 
-  const api = { step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission };
+  function simulationSteps(elapsed, remainder) {
+    // Limit catch-up after a suspended tab. Retain the fraction for the next frame.
+    const accumulated = Math.min(0.25, Math.max(0,elapsed)) + remainder;
+    const steps = Math.floor(accumulated * 120 + 1e-9);
+    return { steps, remainder: Math.max(0,accumulated-steps/120) };
+  }
+
+  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DrivePhysics = api;
 })();

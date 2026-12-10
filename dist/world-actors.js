@@ -234,7 +234,7 @@
     };
     const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || []),
       ...(window.NeighborhoodTransportSites || []), ...(window.UtilityTransportSites || []),
-      ...(window.RiverTransportSites || [])].map((site) => ({
+      ...(window.RiverTransportSites || []), ...(window.LandmarkActivities || []).flatMap(r=>r.sites)].map((site) => ({
       angle: 0, speed: 0, altitude: 0, ...site,
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,

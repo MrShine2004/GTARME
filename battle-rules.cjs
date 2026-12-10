@@ -223,7 +223,7 @@ function startMatch(state, members, now, random = Math.random, chooseArena = are
     .sort((a, b) => a.gap - b.gap)[0]?.id;
   const count = Math.max(2, members.size);
   const preferred = [...members.values()].map((member) => member.preferredSpawn);
-  const arena = state.marks?.length ? markedArena(count, random, state.marks, preferred) :
+  const arena = state.replayArena?.spawns.length >= count ? state.replayArena : state.marks?.length ? markedArena(count, random, state.marks, preferred) :
     chooseArena(count, random, state.region || nearestRegion, preferred);
   if (!arena) return null;
   const seats = Math.min(state.teamSize, Math.ceil(members.size / 2));
@@ -307,7 +307,7 @@ function view(state, members, selfId, now) {
     ...(state.flight && !state.flightComplete ? { flight: state.flight } : {}),
     zoneError: Boolean(state.zoneError),
     spawnSelected: Boolean(members.get(selfId)?.preferredSpawn),
-    participants: [...members].map(([id, member]) => ({
+    participants: [...members].map(([id, member]) => ({ ...(member.name ? {name:member.name} : {}),
       id, ready: state.ready.has(id), team: state.teams.get(id) || null, alive: member.health > 0,
     })),
     yourTeam: state.teams.get(selfId) || null, winner: state.winner,

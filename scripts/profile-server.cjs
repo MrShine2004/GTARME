@@ -122,7 +122,9 @@ async function main() {
       const selected = actors.slice(0, count);
       async function exchange(actor, stats) {
         const packet = actor.packet;
-        const body = JSON.stringify({ ...packet, supplyMap: 1, survivalLayout: actor.layout,
+        const fullMap = !actor.mapTime || performance.now()-actor.mapTime>=1000;
+        if(fullMap) actor.mapTime=performance.now();
+        const body = JSON.stringify({ ...packet, playerScope:fullMap?'map':'near', supplyMap: 1, survivalLayout: actor.layout,
           ...(actor.survival ? { survivalMove: { x: 0.4, y: 0, angle: 0 },
             ...(!actor.joined ? { survivalCommand: { id: 'join', action: 'join', level: actor.difficulty,
               spawn: { x: packet.x, y: packet.y } } } : {}) } : {}) });

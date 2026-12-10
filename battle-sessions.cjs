@@ -11,7 +11,7 @@ const drop = require('./battle-drop.cjs');
 const reconnectMs = 25_000;
 const maxLobbies = 12;
 const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice',
-  'battle-spawn', 'battle-zone'].includes(command?.action);
+  'battle-spawn', 'battle-zone', 'battle-rematch'].includes(command?.action);
 const practiceWaves = [0, 34_000, 74_000];
 
 class BattleSessions {
@@ -80,10 +80,20 @@ class BattleSessions {
     if (!room.battle) return deny('busy');
     const member = room.members.get(id);
     const { battle } = room;
+    if (command.action === 'battle-rematch' && battle.phase === 'finished' && battle.host === id) {
+      room.battle = createState(battle.format,id,now,battle.publicRoom);
+      room.battle.replayArena = battle.arena;
+      room.battle.region = battle.region;
+      room.phase = 'lobby';
+      for (const [who,p] of room.members) room.members.set(who,{id:who, name:p.name, health:3, last:now, battleToken:p.battleToken});
+      if (battle.practiceUntil && room.members.size === 1) this.start(room,now,true);
+      return;
+    }
     if (battle.phase !== 'lobby' || member.battleCommand === command.id) return;
     member.battleCommand = command.id;
     if (command.action === 'battle-spawn' || command.action === 'battle-zone') {
       if (command.action === 'battle-zone' && battle.host !== id) return deny('invalid');
+      if (command.action === 'battle-zone') delete battle.replayArena;
       if (command.action === 'battle-zone' && command.spawn === null) {
         battle.marks = [];
         battle.zoneError = false;

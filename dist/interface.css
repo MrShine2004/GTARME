@@ -195,3 +195,6 @@
   .activity-hint { font-size: .72rem; }
   .map-dialog { --map-sidebar: 212px; }
 }
+
+#nearbyList:not([hidden]) { display:grid; gap:.35rem; max-height:12rem; overflow:auto; }
+#nearbyList button { text-align:left; padding:.45rem .6rem; }

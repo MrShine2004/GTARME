@@ -62,10 +62,50 @@
       queueWork();
     }
 
+    // Reuse a query until one of its four sides crosses a source tile boundary.
+    const grids = [...new Map(manifest.regions.map(({ cellSize, originX = 0, originY = 0 }) =>
+      [[cellSize, originX, originY].join(':'), { cellSize, originX, originY }])).values()];
+    function cachedQuery() {
+      let ranges, files;
+      const keys = ['left', 'right', 'top', 'bottom'];
+      return (box) => {
+        if (ranges && keys.every((key, i) => box[key] >= ranges[i][0] && box[key] < ranges[i][1])) return files;
+        ranges = keys.map((key, i) => {
+          let low = -Infinity, high = Infinity;
+          for (const { cellSize, originX, originY } of grids) {
+            const origin = i < 2 ? originX : originY;
+            const start = origin + Math.floor((box[key] - origin) / cellSize) * cellSize;
+            low = Math.max(low, start);
+            high = Math.min(high, start + cellSize);
+          }
+          return [low, high];
+        });
+        files = window.DriveGeography.filesIn(manifest,box);
+        return files;
+      };
+    }
+    const visibleQuery = cachedQuery(), preloadQuery = cachedQuery();
+    let lastVisible, lastPrefetch;
     function ensure(box, preload = box) {
-      const visible = window.DriveGeography.filesIn(manifest, box);
+      const visible = visibleQuery(box);
+      const prefetch = preload === box ? visible : preloadQuery(preload);
+      if (visible === lastVisible && prefetch === lastPrefetch) {
+        let retry = false;
+        for (const key of needed) {
+          const entry = cache.get(key);
+          if (!entry || entry.state === 'failed' && clock() >= entry.retryAt) {
+            retry = true;
+            break;
+          }
+        }
+        if (!retry) {
+          for (const key of required) if (cache.get(key)?.state !== 'ready') return false;
+          return true;
+        }
+      }
+      lastVisible = visible;
+      lastPrefetch = prefetch;
       const files = visible.filter((file) => !decorative.has(keyOf(file)));
-      const prefetch = preload === box ? [] : window.DriveGeography.filesIn(manifest, preload);
       const wanted = new Map([...files, ...visible, ...prefetch].map((file) => [keyOf(file), file]));
       required = new Set(files.map(keyOf));
       needed = new Set(wanted.keys());

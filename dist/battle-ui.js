@@ -70,7 +70,7 @@
         if (view.winner == null) return 'Матч завершён · ничья';
         if (view.winner.team === view.yourTeam) return 'Победа!';
         return view.teamSize > 1 ? `Матч завершён · победила команда ${view.winner.team}` :
-          `Матч завершён · победитель ${playerName(view.winner.ids[0])}`;
+          `Матч завершён · победитель ${view.participants.find(p => p.id === view.winner.ids[0])?.name || playerName(view.winner.ids[0])}`;
       }
       if (view.phase === 'lobby') return `${view.participants.length} из ${view.limit} мест · минимум 2 игрока`;
       const seconds = Math.max(0, Math.ceil(view.remainingMs / 1000));
@@ -93,6 +93,7 @@
       if (status.textContent !== line) status.textContent = line;
       get('battleEntry').hidden = Boolean(view);
       get('battleMembers').hidden = !inLobby;
+      get('battleRematch').hidden = !(view?.phase === 'finished' && view.host === playerId());
       leave.hidden = !view;
       ready.hidden = !inLobby;
       const readiness = self?.ready ? 'Снять готовность' : 'Готов';
@@ -114,9 +115,9 @@
       const mark = JSON.stringify(players);
       if (mark === signature) return;
       signature = mark;
-      roster.replaceChildren(...players.map(({ id, ready: confirmed, team }) => {
+      roster.replaceChildren(...players.map(({ id, name: nickname, ready: confirmed, team }) => {
         const row = document.createElement('li');
-        const name = id === playerId() ? 'Вы' : playerName(id);
+        const name = id === playerId() ? 'Вы' : nickname || playerName(id);
         const group = view.teamSize > 1 && team != null ? ` · команда ${team}` : '';
         row.textContent = `${name}${group} · ${confirmed ? 'готов' : 'ожидает'}`;
         return row;
@@ -163,6 +164,7 @@
     spawnButton.addEventListener('click', () => pickSpawn?.('spawn'));
     zoneButton.addEventListener('click', () => pickSpawn?.('zone'));
     clearZone.addEventListener('click', () => send('battle-zone', null, null));
+    get('battleRematch').addEventListener('click', () => send('battle-rematch'));
     start.addEventListener('click', () => send('battle-start'));
     practice.addEventListener('click', () => send('battle-practice'));
     leave.addEventListener('click', () => send('leave'));

@@ -259,7 +259,7 @@
   }
   for (const layer of landLayers) for (const geometry of district[layer] || []) indexLand(layer, geometry);
   for (const geometry of district.overviewForests || []) indexLand('forests', geometry, true);
-  for (const geometry of volga?.overviewWater || []) indexLand('water', geometry, true);
+  for (const geometry of [...volga?.overviewWater || [], ...window.NeighborGeography?.overviewWater || []]) indexLand('water', geometry, true);
 
   function drawPath(feature) {
     if (feature.path) return feature.path;
@@ -960,7 +960,7 @@
     });
   }
   const detailChunks = createChunks(window.GeographyRegions);
-  const networkChunks = createChunks({ regions: [...volga?.regions || [], ...locations.manifest('network').regions] });
+  const networkChunks = createChunks({ regions: [...volga?.regions || [], ...window.NeighborGeography?.networkRegions || [], ...locations.manifest('network').regions] });
   let pendingDeparture = null;
   let detailsLoading = false;
 
@@ -1031,6 +1031,12 @@
   const seenShots = new Set();
   const { models: carModels, catalog: carCatalog, normalizeId } = window.DriveCars;
   const races = window.MariElRaces;
+  const nickname = byId('playerNickname');
+  nickname.value = readPreference('hm-player-name') || '';
+  nickname.addEventListener('change', () => {
+    nickname.value = nickname.value.normalize('NFC').replace(/[^\p{L}\p{N}\p{M} _.-]/gu, '').trim().slice(0,24);
+    storePreference('hm-player-name', nickname.value);
+  });
   let selectedCar = 'vaz';
   const driftToggle = byId('driftToggle');
   const driftStatus = byId('driftStatus');
@@ -1093,6 +1099,7 @@
   let muted = readPreference('hm-drive-muted') === 'on';
   let soundPosition = null;
   let soundWalking = 0;
+  let soundElapsed = 0;
   let selectedStart = district.spawn;
   let crossing = null;
   const ferryRoutes = [];
@@ -1348,7 +1355,7 @@
   function requestSurvival(action, code, item, options = {}) {
     if (survivalCommand) return;
     if (battleUI.state && ['join', 'create', 'resume'].includes(action)) return;
-    if (survivalWorld?.battle && survivalWorld.self.health <= 0 && action !== 'leave') return;
+    if (survivalWorld?.battle && survivalWorld.self.health <= 0 && !['leave','battle-rematch'].includes(action)) return;
     if (!survivalWorld && (sharedVehicleId || passenger || vehicleCommand || crossing || races.teleportLocked())) {
       survivalStatus.textContent = 'Выйдите из общего транспорта или завершите гонку.';
       return;
@@ -1547,6 +1554,55 @@
     wanted = Object.hasOwn(wantedLabels, data.wanted?.stage) ? data.wanted : null;
   }
   let transportServices = null;
+  let excursionCommand = null, excursion = {}, nearbySignature;
+  const tours = (window.LandmarkActivities || []).flatMap(region => region.tours);
+  const tourOf = id => tours.find(t => t.id === id);
+  const sendExcursion = (action, tour, to) => { excursionCommand = {id:newPlayerCommandId(),action,tour,to}; };
+  function newPlayerCommandId() { return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+  const nearbyList = byId('nearbyList');
+  function paintNearby() {
+    if (nearbyList.hidden || !mapOpen) return;
+    const actor = activeActor(), place = locations.locate(actor.x,actor.y);
+    const localTours = (window.LandmarkActivities || []).find(r=>r.id===place?.id)?.tours || [];
+    const peers = [...multiplayerPlayers.values()].filter(p=>distance(actor.x,actor.y,p.x,p.y)<8000);
+    const signature = JSON.stringify([place?.id,Math.round(actor.x/10),Math.round(actor.y/10),excursion,peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld]);
+    if (signature===nearbySignature) return;
+    nearbySignature=signature;
+    nearbyList.replaceChildren();
+    function add(label,handler) {
+      const b=document.createElement('button'); b.type='button'; b.textContent=label;
+      b.addEventListener('click',handler); nearbyList.append(b);
+    }
+    function target(label,p) {
+      const meters=Math.round(distance(actor.x,actor.y,p.x,p.y)*metersPerUnit);
+      add(label+' · '+meters+' м',()=>showServicePoint({...p,name:label}));
+    }
+    if (survivalWorld) {
+      if(survivalWorld.shelter) target('Убежище группы',survivalWorld.shelter);
+      else nearbyList.textContent='Войдите в дом и отметьте убежище в рюкзаке.';
+      return;
+    }
+    const current=tourOf(excursion.run?.tour);
+    if(current) {
+      const p=current.points[excursion.run.next];
+      if(p) target(current.name+' · точка '+(excursion.run.next+1)+'/'+current.points.length,p);
+      else nearbyList.append(document.createTextNode('Маршрут пройден · '+current.name));
+      add('Завершить прогулку',()=>sendExcursion('cancel'));
+      for(const peer of peers) add('Позвать · '+races.playerName(peer.id),()=>sendExcursion('invite',current.id,peer.id));
+    }
+    if(excursion.invitation) add('Принять приглашение · '+excursion.invitation.from,()=>sendExcursion('start',excursion.invitation.tour));
+    for(const tour of localTours) if(tour!==current) {
+      const title=tour.types.includes('motorboat')?'На воде':'На велосипеде';
+      add(title+' · '+tour.name+' · '+Math.round(distance(actor.x,actor.y,tour.points[0].x,tour.points[0].y)*metersPerUnit)+' м',()=>{sendExcursion('start',tour.id);showServicePoint({...tour.points[0],name:tour.name});});
+    }
+    const crate=ammoSupplyMap?.points?.filter(p=>distance(actor.x,actor.y,p.x,p.y)<4000).sort((a,b)=>distance(actor.x,actor.y,a.x,a.y)-distance(actor.x,actor.y,b.x,b.y))[0];
+    if(crate && !exploring) target('Снабжение',crate);
+    for (const order of transportServices?.orders || []) target(order.name,order.pickup);
+    for (const line of transportServices?.lines || []) for(const stop of line.stops) if(distance(actor.x,actor.y,stop.x,stop.y)<8000) target('Шаттл · '+stop.name,stop);
+    if (!nearbyList.children.length) nearbyList.textContent='Рядом нет доступных маршрутов.';
+  }
+  byId('nearbyActivities').addEventListener('click',()=>{nearbyList.hidden=!nearbyList.hidden; byId('nearbyActivities').setAttribute('aria-expanded',String(!nearbyList.hidden)); nearbySignature=null; paintNearby();});
+
   let serviceCommand = null;
   let serviceSignature = '';
   const servicesButton = byId('servicesButton');
@@ -1886,6 +1942,7 @@
   function showServicePoint(point) {
     closeServices();
     setMap(true);
+    showRegion(locations.locate(point.x,point.y));
     overviewView.zoom = Math.max(32, overviewView.zoom);
     panMap(point.x, point.y);
     selectedSpawn = teleportLocked() ? null : travelPosition(point, [60, 150, 350]);
@@ -2633,14 +2690,14 @@
     return { lamps, windows };
   }
 
-  function paintScene(dt, sun, direct = 0) {
+  function paintScene(dt, sun, direct = 0, cameraElapsed = dt) {
     headlamps.length = 0;
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
     const center = Math.min(viewportWidth, viewportHeight);
     const focus = activeActor();
     const altitude = focus.altitude || 0;
     const zoom = cameraTargetZoom(center, altitude, camera.mode);
-    const motion = 1 - Math.exp(-dt * 5);
+    const motion = 1 - Math.exp(-cameraElapsed * 5);
     const forward = clamp((focus.speed || 0) * 0.68, -8, 26 + altitude * 0.29);
     camera.zoom += (zoom - camera.zoom) * motion;
     camera.x += (focus.x + Math.cos(focus.angle) * forward - camera.x) * motion;
@@ -2783,6 +2840,7 @@
     }
     const renderTime = worldClock.now(lastFrame || performance.now()) - 85;
     for (const player of multiplayerPlayers.values()) {
+      if (player.marker) continue;
       const pose = player.drawPose || player;
       player.track?.sample(renderTime, pose);
       if (player.health === 0) continue;
@@ -2793,6 +2851,11 @@
       }
       if (player.mode === 'passenger' || pose.x < left - 18 || pose.x > endX + 18 ||
           pose.y < top - 18 || pose.y > endY + 18 || !inSight(pose)) continue;
+      if (player.name) {
+        view.save(); view.font = 'bold 2.4px system-ui'; view.textAlign = 'center';
+        view.strokeStyle = '#172023'; view.lineWidth = 0.65; view.fillStyle = '#fff';
+        view.strokeText(player.name, pose.x, pose.y - 4); view.fillText(player.name, pose.x, pose.y - 4); view.restore();
+      }
       if (player.mode === 'transport') {
         worldActors.drawRemote(view, { ...player, ...pose }, atHeight);
       } else if (player.mode === 'foot') {
@@ -3048,7 +3111,7 @@
   for (const road of roads) {
     if (road.points.length >= 2) path(districtRoads[roadPriority(road)], road.points);
   }
-  for (const road of volga?.overviewRoads || []) path(districtRoads[roadPriority(road)], road.points);
+  for (const road of [...volga?.overviewRoads || [], ...window.NeighborGeography?.overviewRoads || []]) path(districtRoads[roadPriority(road)], road.points);
 
   function addDestinationOption(parent, place, index) {
     const option = document.createElement('option');
@@ -3419,6 +3482,11 @@
       ctx.fillRect(x - 5, y - 4, 10, 8);
       ctx.strokeRect(x - 5, y - 4, 10, 8);
     }
+    const nextTourPoint = !survivalWorld && tourOf(excursion.run?.tour)?.points[excursion.run.next];
+    if(nextTourPoint) {
+      ctx.beginPath(); ctx.arc(left+nextTourPoint.x*scale,top+nextTourPoint.y*scale,7,0,tau);
+      ctx.strokeStyle='#ffda65'; ctx.lineWidth=3; ctx.stroke();
+    }
     if (full) for (const call of policeCalls) {
       const personal = wanted?.call === call.id;
       if (!personal && (call.status === 'unreachable' || call.status === 'busy')) continue;
@@ -3495,6 +3563,10 @@
     ctx.fill();
     ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     if (survivalWorld) {
+      if (survivalWorld.shelter) {
+        const {x,y}=survivalWorld.shelter;
+        ctx.fillStyle='#ffe2a1'; ctx.font='bold 12px system-ui'; ctx.fillText('⌂ Убежище',left+x*scale,top+y*scale);
+      }
       for (const ally of survivalWorld.team) {
         if (ally.id === survivalWorld.self.id || ally.vehicle && ally.vehicle === survivalWorld.self.vehicle) continue;
         if (survivalWorld.battle && !survivalWorld.battle.participants.some(({ id, team }) =>
@@ -3502,6 +3574,7 @@
         const building = ally.inside && survivalWorld.buildings.find(({ id }) => id === ally.inside);
         const point = building ? window.RoomGeometry.toWorld(building, ally.x, ally.y) : ally;
         paintPlayerMapMarker(ctx, left + point.x * scale, top + point.y * scale, ally.angle, '#b4cf78', 4.2);
+        if (full && ally.name) { ctx.font = '600 12px system-ui'; ctx.fillStyle = '#fff'; ctx.fillText(ally.name, left + point.x * scale + 7, top + point.y * scale); }
       }
     }
     for (const player of multiplayerPlayers.values()) {
@@ -4288,6 +4361,7 @@
     if (readTab(resumeTab) === '1' && validProfile(survivalProfile)) {
       requestSurvival('resume', null, null, { profileKey: survivalProfile });
     }
+    let farPlayers = [], farVehicles = [], lastRosterAt = -Infinity, rosterMode;
     let stopped = false;
     let lastPacketAt = performance.now();
     const sync = async () => {
@@ -4301,11 +4375,11 @@
         const parked = personalCar?.pose || car;
         const sent = performance.now();
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          id: multiplayerId, sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
+          id: multiplayerId, name: nickname.value, playerScope: sent - lastRosterAt >= 1000 || rosterMode !== exploring ? "map" : "near", sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
           bodyAck, exploreCollisions: explorationCollision.checked, supplyMap: ammoSupplyMap ? 1 : undefined,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
-          serviceCommand,
+          serviceCommand, excursion:excursionCommand,
           exploring: sentExploration,
           exploreSpawn: sentExploration ? exploreSpawn : null,
           survivalCommand: pendingSurvival,
@@ -4327,6 +4401,16 @@
         if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
         weather.accept(data.weather);
+        const previousExcursion=excursion;
+        excursion=data.excursion || {};
+        if(excursion.ack===excursionCommand?.id || !data.excursion) excursionCommand=null;
+        if(excursion.invitation && excursion.invitation.until!==previousExcursion.invitation?.until)
+          showActivityNotice(excursion.invitation.from+' приглашает на прогулку · карта → Чем заняться рядом');
+        if(excursion.run && excursion.run.next!==previousExcursion.run?.next){
+          const tour=tourOf(excursion.run.tour);
+          if(tour) showActivityNotice(excursion.run.next===tour.points.length?'Маршрут пройден · '+tour.name:'Маршрут · следующая точка на карте');
+        }
+        paintNearby();
         const battle = data.survival?.battle || data.battle;
         const wasBattle = Boolean(battleUI.state);
         const battlePacket = Boolean(battle || wasBattle || pendingSurvival?.action?.startsWith('battle-'));
@@ -4350,6 +4434,7 @@
           }
         }
         if (data.survival || battle) {
+          farPlayers=[]; farVehicles=[]; lastRosterAt=-Infinity;
           panel.classList.toggle('is-online', true);
           panel.classList.remove('is-offline');
           const status = battle ? `${battle.practice ? 'Тренировка' : 'Королевская битва'} · ${battle.arena || 'лобби'}` :
@@ -4363,6 +4448,18 @@
           combatCommand = null;
           if (streetCombat.ack.message) showActivityNotice(streetCombat.ack.message);
         }
+        if (data.farPlayers) {
+          farPlayers = data.farPlayers;
+          farVehicles = (data.vehicles || []).filter(v => distance(v.x,v.y,actor.x,actor.y)>1600);
+          lastRosterAt = sent;
+          rosterMode = exploring;
+        }
+        if (!data.farPlayers && data.vehicles && rosterMode===exploring) {
+          const near = new Set(data.vehicles.map(v=>v.id));
+          data.vehicles.push(...farVehicles.filter(v=>!near.has(v.id) && distance(v.x,v.y,actor.x,actor.y)>1600));
+        }
+        const nearbyIds = new Set(data.players.map(p => p.id));
+        data.players.push(...farPlayers.filter(p => !nearbyIds.has(p.id)));
         const receivedPlayers = new Set();
         for (const player of data.players || []) {
           if (!Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.angle)) continue;
@@ -4383,6 +4480,7 @@
             playerScore = Math.max(0, Number(player.score) || 0);
             continue;
           }
+          if (player.marker) { multiplayerPlayers.set(player.id, player); receivedPlayers.add(player.id); continue; }
           const previous = multiplayerPlayers.get(player.id);
           player.track = previous?.track || window.MotionTrack.create();
           player.drawPose = previous?.drawPose || { x: player.x, y: player.y, angle: player.angle, altitude: player.altitude };
@@ -4457,20 +4555,31 @@
     window.addEventListener('pagehide', () => { stopped = true; window.clearTimeout(multiplayerTimer); }, { once: true });
   }
 
+  let audioUnavailable = false;
+  function prepareAudio() {
+    if (audio || muted || audioUnavailable) return;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (Audio) {
+      try {
+        audio = window.GameAudio.create(new Audio());
+        return;
+      } catch {
+        // The browser may have no usable audio device.
+      }
+    }
+    audioUnavailable = true;
+  }
+
   function unlockAudio() {
     if (muted) return;
-    if (!audio) {
-      const Audio = window.AudioContext || window.webkitAudioContext;
-      if (Audio) {
-        audio = window.GameAudio.create(new Audio());
-      } else muted = true;
-    }
+    prepareAudio();
     if (audio?.context.state === 'suspended') audio.context.resume().catch(() => {});
   }
 
   function toggleSound() {
     muted = !muted;
     storePreference('hm-drive-muted', muted ? 'on' : 'off');
+    if (!muted) audioUnavailable = false;
     unlockAudio();
     if (muted) audio?.silence();
     showSoundState();
@@ -4482,8 +4591,13 @@
     soundButton.textContent = muted ? 'Звук выключен' : 'Звук включён';
   }
 
-  function updateSound(dt, actor) {
-    if (!audio) return;
+  function updateSound(elapsed, actor) {
+    if (audio?.context.state !== 'running') return;
+    soundElapsed += elapsed;
+    // Audio parameters already glide between updates. Keep their automation off the display refresh rate.
+    if (soundElapsed < 1 / 30) return;
+    const dt = soundElapsed;
+    soundElapsed = 0;
     const self = survivalWorld?.self;
     const indoor = Boolean(self?.inside);
     const type = self ? self.vehicle && (actor.type || 'car') :
@@ -4604,7 +4718,7 @@
       : playerMode === 'foot' ? `Пешком · ♥ ${Math.ceil(playerHealth)}${armed}${ammoHint}` : '';
     const leaders = [...multiplayerPlayers.values()].filter((player) => player.score > 0);
     const score = exploring || !playerScore && !leaders.length ? '' : `Счёт: вы ${playerScore}${leaders
-      .sort((a, b) => b.score - a.score).slice(0, 3).map((player, index) => ` · P${index + 1} ${player.score}`).join('')}`;
+      .sort((a, b) => b.score - a.score).slice(0, 3).map((player, index) => ` · ${player.name || races.playerName(player.id)} ${player.score}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
@@ -4623,6 +4737,7 @@
     byId('survivalLobby').hidden = Boolean(survivalWorld);
     byId('survivalLeave').hidden = !survivalWorld;
     updateSurvivalPace();
+    byId('markShelter').hidden = !survivalWorld?.self.inside || Boolean(survivalWorld.battle);
     const nearbyWindow = survivalWorld?.self.health && survivalWorld.nearbyWindow;
     windowButton.hidden = !nearbyWindow;
     if (nearbyWindow) {
@@ -4670,7 +4785,9 @@
     return nearest;
   }
 
+  let physicsRemainder = 0;
   function frame(now) {
+    const elapsed = lastFrame ? clamp((now - lastFrame) / 1000, 0, 0.25) : 1 / 60;
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
     if (survivalWorld) {
@@ -4701,8 +4818,14 @@
       } else if (kind === 'spawn') selectMapStart(clicked, radius, true);
       else if (kind === 'transport') selectTransportStart(clicked);
     }
+    const aheadX = Math.cos(focus.angle || 0) * (focus.speed || 0) * 5;
+    const aheadY = Math.sin(focus.angle || 0) * (focus.speed || 0) * 5;
+    const aheadBox = {
+      left: localBox.left - 650 + Math.min(0,aheadX), right: localBox.right + 650 + Math.max(0,aheadX),
+      top: localBox.top - 650 + Math.min(0,aheadY), bottom: localBox.bottom + 650 + Math.max(0,aheadY),
+    };
     const loading = !pendingDeparture && !pendingMapPoint &&
-      !(mapDetails ? ensureGeography(localBox, mapDetails) : detailAround(focus, reach, 1100 + speed * 3));
+      !(mapDetails ? ensureGeography(localBox, mapDetails) : ensureGeography(localBox, aheadBox));
     if (loading !== detailsLoading) {
       detailsLoading = loading;
       if (loading) showActivityNotice('Загружаем геометрию местности…');
@@ -4710,7 +4833,10 @@
     const paused = mapOpen || settingsOpen || gameMenu.open || races.isDialogOpen() || battleUI.open || battleUI.state?.phase === 'lobby' ||
       (vehicleCommand && vehicleCommand.request.action !== 'takeover') || pendingDeparture || detailsLoading;
     if (!canDrive()) nitroActive = false;
-    if (!paused) {
+    const ticks = window.DrivePhysics.simulationSteps(paused ? 0 : elapsed, paused ? 0 : physicsRemainder);
+    physicsRemainder = ticks.remainder;
+    for (let i=0; i<ticks.steps; i++) {
+      const dt = 1 / 120;
       if (crossing) updateCrossing(dt);
       else {
         if (!networkTraffic) traffic.update(dt, focus.altitude ? car : focus, conditions, playerMode === 'car' ? carModels[selectedCar] : null);
@@ -4731,8 +4857,8 @@
     const { lon, lat } = geoGrid.toGeo(sceneFocus.x, sceneFocus.y);
     const sun = window.WeatherView.daylight(worldTime, lat, lon);
     const lighting = window.WeatherView.lighting(conditions, sun);
-    const scene = paintScene(dt, sun, lighting.direct);
-    updateSound(dt, sceneFocus);
+    const scene = paintScene(dt, sun, lighting.direct, elapsed);
+    updateSound(elapsed, sceneFocus);
     const timeZone = (locations.locate(sceneFocus.x, sceneFocus.y) || locations.primary).timeZone;
     const minute = `${timeZone}:${Math.floor(worldTime / 60000)}`;
     if (displayedMinute !== minute) {
@@ -4777,6 +4903,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target === nickname && event.code !== 'Escape') return;
     if (gameMenu.open) {
       if (event.code === 'Escape') {
         event.preventDefault();
@@ -5245,6 +5372,7 @@
     satelliteSceneCache.clear();
     resize();
   });
+  byId('markShelter').addEventListener('click', () => requestSurvival('shelter'));
   gameMenuButton.addEventListener('click', () => setGameMenu(true));
   closeGameMenu.addEventListener('click', () => setGameMenu(false));
   gameMenu.addEventListener('cancel', (event) => { event.preventDefault(); setGameMenu(false); });
@@ -5398,4 +5526,5 @@
   reset();
   resize();
   requestAnimationFrame(frame);
+  window.requestIdleCallback?.(prepareAudio, { timeout: 500 });
 })();
