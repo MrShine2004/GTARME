@@ -1015,6 +1015,7 @@
   });
   const atmosphere = window.WeatherView.create(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const worldClock = window.WeatherView.clock(Date.now(), performance.now());
+  const remoteClock = window.MotionTrack.presentationClock();
   const timeLabel = byId('worldTime');
   let displayedMinute;
   let playerMode = 'car';
@@ -2853,7 +2854,7 @@
       drawAmmoCrates(bounds, inSight);
       paintStreetPedestrians(bounds, dt, inSight);
     }
-    const renderTime = worldClock.now(lastFrame || performance.now()) - 85;
+    const renderTime = remoteClock.sample(worldClock.now(lastFrame || performance.now()));
     for (const player of multiplayerPlayers.values()) {
       if (player.marker) continue;
       const pose = player.drawPose || player;
@@ -4426,6 +4427,7 @@
         if (sentExploration !== exploring) return;
         if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
+        remoteClock.observe(data.worldTime);
         weather.accept(data.weather);
         const previousExcursion=excursion;
         excursion=data.excursion || {};

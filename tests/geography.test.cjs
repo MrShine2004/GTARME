@@ -575,3 +575,27 @@ test('snapshot motion is even between irregular packets and never blends across 
   track.sample(160, pose);
   close(pose.x, 1000);
 });
+
+test('remote playback absorbs sustained packet gaps without rewinding the player', () => {
+  const motion = require('../dist/motion-track.js');
+  const clock = motion.presentationClock(), track = motion.create(), pose = {};
+  let time = 0, last;
+  for (let frame = 0; frame < 360; frame++) {
+    time += 10;
+    const interval = time < 800 || time >= 2000 ? 30 : 120;
+    if (time % interval === 0) {
+      clock.observe(time);
+      track.add(time, { x: time / 100, y: 1, angle: 0 }, 'car');
+    }
+    const playhead = clock.sample(time);
+    if (last !== undefined) assert(playhead >= last);
+    last = playhead;
+    if (time === 600) close(time - playhead, 85);
+    if (time === 1980) {
+      assert(time - playhead > 150);
+      assert(track.sample(playhead, pose));
+      close(pose.x, playhead / 100);
+    }
+    if (time === 3600) assert(time - playhead < 100);
+  }
+});

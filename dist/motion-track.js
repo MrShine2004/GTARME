@@ -29,7 +29,37 @@
     };
   }
 
-  const api = { create };
+  function presentationClock() {
+    const minimum = 85;
+    let delay = minimum;
+    let packetTime, frameTime, playhead;
+    return {
+      observe(time) {
+        if (!Number.isFinite(time) || time <= packetTime) return;
+        const interval = time - packetTime;
+        packetTime = time;
+        if (!(interval > 0) || interval > 1000) {
+          delay = minimum;
+          return;
+        }
+        const target = Math.max(minimum, Math.min(220, interval * 1.65 + 18));
+        delay += (target - delay) * (target > delay ? 0.4 : 0.06);
+      },
+      sample(now) {
+        const target = now - delay;
+        const elapsed = now - frameTime;
+        frameTime = now;
+        if (!Number.isFinite(playhead) || elapsed > 1000 || elapsed < -100) playhead = target;
+        else if (elapsed > 0) {
+          // Changing the buffer should correct playback gradually, without rewinding a moving player.
+          playhead += Math.max(elapsed * 0.65, Math.min(elapsed * 1.15, target - playhead));
+        }
+        return playhead;
+      },
+    };
+  }
+
+  const api = { create, presentationClock };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MotionTrack = api;
 })(typeof window === 'object' ? window : globalThis);
