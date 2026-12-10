@@ -40,9 +40,9 @@
   const gearControls = byId('gearControls');
   let requestedGear = 0;
   const graphicsProfiles = {
-    performance: { pixelLimit: 1, tileScale: 3, roofDetail: 0, treeDetail: 0, specks: 65, particles: 0.4 },
-    balanced: { pixelLimit: 1.5, tileScale: 5, roofDetail: 1, treeDetail: 1, specks: 210, particles: 1 },
-    detail: { pixelLimit: 2, tileScale: 7, roofDetail: 2, treeDetail: 2, specks: 350, particles: 1.22 },
+    performance: { pixelLimit: 1, tileScale: 3, roofDetail: 0, treeDetail: 0, specks: 65, particles: 0.4, lightLimit: 560 },
+    balanced: { pixelLimit: 1.5, tileScale: 5, roofDetail: 1, treeDetail: 1, specks: 210, particles: 1, lightLimit: 900 },
+    detail: { pixelLimit: 2, tileScale: 7, roofDetail: 2, treeDetail: 2, specks: 350, particles: 1.22, lightLimit: 1050 },
   };
   const storedGraphics = readPreference('hm-drive-graphics');
   let graphics = Object.hasOwn(graphicsProfiles, storedGraphics) ? graphicsProfiles[storedGraphics] : graphicsProfiles.balanced;
@@ -800,7 +800,7 @@
       const gap = distance(focus.x, focus.y, tree.x, tree.y);
       const cover = focusAltitude < height ? clamp((tree.size + clearance - gap) / (clearance + 0.5), 0, 1) : 0;
       const opacity = 1 - 0.78 * cover * cover * (3 - 2 * cover);
-      art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity);
+      art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
     }
     while (next < airborne.length) airborne[next++].paint();
   }
@@ -2520,6 +2520,16 @@
   }
 
   const allVisible = () => true;
+  const buildingLightEdges = new WeakMap();
+
+  function solidBuildingEdges(building, rings = lightRings(building)) {
+    let edges = buildingLightEdges.get(building);
+    if (!edges) {
+      edges = window.WorldSight.walls(rings);
+      buildingLightEdges.set(building, edges);
+    }
+    return edges;
+  }
 
   function updateVisibility(focus) {
     if (exploring || survivalWorld?.battle?.spectator || focus.altitude > 3) return false;
@@ -2555,7 +2565,7 @@
         const openingRoom = ringsWithOpenings.find((room) =>
           window.DriveGeography.containsBuilding(rings, room.door.wallX - room.door.nx * 0.35, room.door.wallY - room.door.ny * 0.35));
         if (openingRoom === ownRoom && ownRoom) continue;
-        edges.push(...walls(rings, openingRoom ? roomOpenings(openingRoom) : []));
+        edges.push(...(openingRoom ? walls(rings, roomOpenings(openingRoom)) : solidBuildingEdges(shape, rings)));
       }
       for (const prop of stationary) {
         edges.push(...walls([rectangle(prop.x, prop.y, 2.08, 0.86, prop.angle)], [], {
@@ -2614,7 +2624,7 @@
   function lightWalls(x, y, range) {
     const box = { left: x - range, right: x + range, top: y - range, bottom: y + range };
     const edges = [];
-    for (const building of localBuildings(box)) edges.push(...window.WorldSight.walls(lightRings(building)));
+    for (const building of localBuildings(box)) edges.push(...solidBuildingEdges(building));
     return edges;
   }
 
@@ -2720,6 +2730,7 @@
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
+        raster: graphics === graphicsProfiles.performance,
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);
       else googleDriving.update(googleType(), imageryCamera);
@@ -2738,17 +2749,21 @@
       view.fillRect(0, 0, canvas.width, canvas.height);
     }
     view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
-    paintSceneTiles(bounds, online || googleOnly);
+    const fullPhoto = photo.some(layer => layer.left <= left && layer.top <= top &&
+      layer.left + layer.width >= endX && layer.top + layer.height >= endY);
+    if (!fullPhoto) paintSceneTiles(bounds, online || googleOnly);
     if (photo.length) {
-      const coverage = new Path2D();
+      const coverage = fullPhoto ? null : new Path2D();
       for (const layer of photo) {
         view.drawImage(layer.image, layer.left, layer.top, layer.width, layer.height);
-        coverage.rect(layer.left, layer.top, layer.width, layer.height);
+        coverage?.rect(layer.left, layer.top, layer.width, layer.height);
       }
-      view.save();
-      view.clip(coverage);
+      if (coverage) {
+        view.save();
+        view.clip(coverage);
+      }
       paintSceneTiles(bounds, true);
-      view.restore();
+      if (coverage) view.restore();
     }
     if (sun) terrainWeather.relief(view, bounds, sun, direct);
     if (sun && terrainContours.checked) terrainWeather.contours(view, bounds);
@@ -3054,8 +3069,18 @@
     }
   }
 
+  const mapSizes = new WeakMap();
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver((entries) => {
+      for (const { target, contentRect } of entries) mapSizes.set(target, contentRect);
+    });
+    observer.observe(miniMap);
+    observer.observe(overview);
+  }
+
   function sizeMap(target, mapRatio) {
-    const box = target.getBoundingClientRect();
+    const measured = mapSizes.get(target);
+    const box = measured?.width > 0 && measured.height > 0 ? measured : target.getBoundingClientRect();
     const mapWidth = Math.max(1, Math.round(box.width));
     const mapHeight = Math.max(1, Math.round(box.height));
     const pixelWidth = Math.round(mapWidth * mapRatio);
@@ -3391,7 +3416,8 @@
     const box = mapExtents(transform, mapWidth, mapHeight);
     const districtView = full && overviewArea === locations.primary && overviewView.zoom <= 4.1;
     if (full && mapOpen) {
-      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio };
+      const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio,
+        raster: graphics === graphicsProfiles.performance };
       if (wantsYandex() && yandexReady) {
         ensureYandexOverview();
         mapSatellite.update(imageryCamera);
@@ -4873,7 +4899,7 @@
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
-            revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}` },
+            revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness, fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });
     }

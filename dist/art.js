@@ -157,15 +157,49 @@
   const springLeaves = ['#3c6149', '#66844c', '#a3bb67'];
   const springBlossom = ['#3c6149', '#66844c', '#e0bdc3'];
   const autumnLeaves = ['#4d3a29', '#845635', '#c89545'];
+  const crowns = new Map();
+  const crownPixels = 112;
+  const crownMargin = 1.24;
+
+  function drawTreeSprite(ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale) {
+    if (detail && size * pixelScale * 2 * crownMargin > crownPixels * 1.3) {
+      drawTree(ctx, x, y, size, variant, season, snow, detail, opacity);
+      return;
+    }
+    const snowLevel = snow <= 0.12 ? 0 : Math.min(0.8, Math.max(0.125, Math.round(snow * 20) / 20));
+    const broad = size > 6;
+    const bare = snow > 0.38;
+    const key = `${variant}:${season}:${snowLevel}:${bare}:${broad}:${detail}`;
+    let sprite = crowns.get(key);
+    if (!sprite) {
+      sprite = document.createElement('canvas');
+      sprite.width = sprite.height = crownPixels;
+      const art = sprite.getContext('2d');
+      const radius = broad ? 8 : 6;
+      const scale = crownPixels / (radius * 2 * crownMargin);
+      art.setTransform(scale, 0, 0, scale, crownPixels / 2, crownPixels / 2);
+      // Retain the threshold for bare deciduous crowns independently of snow colour.
+      drawTree(art, 0, 0, radius, variant, season, snowLevel, detail, 1, bare);
+      if (crowns.size >= 96) crowns.delete(crowns.keys().next().value);
+      crowns.set(key, sprite);
+    }
+    const radius = size * crownMargin;
+    if (opacity < 0.999) {
+      ctx.save();
+      ctx.globalAlpha *= opacity;
+    }
+    ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
+    if (opacity < 0.999) ctx.restore();
+  }
 
   function drawTreeShadow(ctx, x, y, size) {
     oval(ctx, x + size * 0.31, y + size * 0.4, size * 1.04, size * 0.91, 'rgba(12, 28, 35, .32)');
   }
 
-  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1, opacity = 1) {
+  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1, opacity = 1, heavySnow = snow > 0.38) {
     const style = Math.abs(Math.trunc(variant));
     const evergreen = style % 3 === 0;
-    const bare = !evergreen && (season === 'winter' || snow > 0.38);
+    const bare = !evergreen && (season === 'winter' || heavySnow);
     const seasonal = !evergreen && (season === 'spring' ? (style % 5 === 0 ? springBlossom : springLeaves) :
       season === 'autumn' ? autumnLeaves : null);
     const colors = seasonal || treeColors[style % treeColors.length];
@@ -395,5 +429,5 @@
     ctx.restore();
   }
 
-  window.CityArt = { drawBuilding, drawTreeShadow, drawTree, drawCar };
+  window.CityArt = { drawBuilding, drawTreeShadow, drawTree: drawTreeSprite, drawCar };
 })();

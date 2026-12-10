@@ -27,14 +27,16 @@
   function beamPath({ x, y, angle, range, half }, edges, rays = 22) {
     const points = [[x, y]];
     const offsets = Array.from({ length: rays + 1 }, (_, i) => -half + 2 * half * i / rays);
+    const rangeSquared = range * range;
+    function addCorner(px, py) {
+      if (px * px + py * py > rangeSquared) return;
+      const difference = Math.atan2(py, px) - angle;
+      const offset = Math.atan2(Math.sin(difference), Math.cos(difference));
+      if (Math.abs(offset) < half - 0.0003) offsets.push(offset - 0.0002, offset + 0.0002);
+    }
     for (const [ax, ay, dx, dy] of edges) {
-      for (const [px, py] of [[ax, ay], [ax + dx, ay + dy]]) {
-        const difference = Math.atan2(py - y, px - x) - angle;
-        const offset = Math.atan2(Math.sin(difference), Math.cos(difference));
-        if (Math.abs(offset) < half - 0.0003 && (px - x) ** 2 + (py - y) ** 2 <= range ** 2) {
-          offsets.push(offset - 0.0002, offset + 0.0002);
-        }
-      }
+      addCorner(ax - x, ay - y);
+      addCorner(ax + dx - x, ay + dy - y);
     }
     offsets.sort((a, b) => a - b);
     for (const offset of offsets) {
@@ -81,6 +83,7 @@
     const layer = canvas();
     const mask = layer.getContext('2d');
     const lightTextures = new Map();
+    const clipPaths = typeof Path2D === 'function' ? new WeakMap() : null;
 
     function texture(color, half, dispersion) {
       const key = `${color}|${half}|${dispersion}`;
@@ -109,11 +112,17 @@
       const { x, y, range, half = 0, dispersion = 0.5 } = light;
       ctx.save();
       if (polygon) {
-        ctx.beginPath();
-        ctx.moveTo(...polygon[0]);
-        for (let i = 1; i < polygon.length; i++) ctx.lineTo(...polygon[i]);
-        ctx.closePath();
-        ctx.clip();
+        let path = clipPaths?.get(polygon);
+        if (!path) {
+          path = clipPaths ? new Path2D() : ctx;
+          if (!clipPaths) ctx.beginPath();
+          path.moveTo(...polygon[0]);
+          for (let i = 1; i < polygon.length; i++) path.lineTo(...polygon[i]);
+          path.closePath();
+          clipPaths?.set(polygon, path);
+        }
+        if (clipPaths) ctx.clip(path);
+        else ctx.clip();
       }
       ctx.globalAlpha = opacity;
       ctx.translate(x, y);
@@ -124,8 +133,9 @@
 
     let cached;
     function paint(ctx, frame, darkness, fixtureStrength, conditions, headlamps, lateNight, skyStrength = 0) {
-      const { box, width, height, revision } = frame;
-      const factor = Math.min(0.88, 1050 / Math.max(width, height));
+      const { box, width, height, revision, lightLimit = 1050 } = frame;
+      const economical = lightLimit <= 560;
+      const factor = Math.min(0.88, lightLimit / Math.max(width, height));
       const w = Math.max(1, Math.round(width * factor)), h = Math.max(1, Math.round(height * factor));
       if (layer.width !== w || layer.height !== h) { layer.width = w; layer.height = h; }
       const scale = w / (box.right - box.left);
@@ -141,19 +151,19 @@
         }
         const center = (box.left + box.right) / 2, middle = (box.top + box.bottom) / 2;
         const order = (a, b) => (a.x - center) ** 2 + (a.y - middle) ** 2 - (b.x - center) ** 2 - (b.y - middle) ** 2;
-        const lamps = cached.lights.lamps.filter(({ x, y }) => contains(nearby, x, y)).sort(order).slice(0, 36);
+        const lamps = cached.lights.lamps.filter(({ x, y }) => contains(nearby, x, y)).sort(order).slice(0, economical ? 12 : 36);
         const windows = cached.lights.windows.filter(({ x, y, seed, occupancy }) => contains(nearby, x, y) &&
-          seed < occupancy * (lateNight ? 0.3 : 1)).sort(order).slice(0, 50);
+          seed < occupancy * (lateNight ? 0.3 : 1)).sort(order).slice(0, economical ? 18 : 50);
         lights = [...lamps.map((lamp) => ({ light: lamp, color: '255,192,109', power: lamp.power ?? 0.85, point: 'lamp' })),
           ...windows.map((window) => ({ light: window, color: '255,189,115', power: 0.58, point: 'window' }))];
       }
       const fog = clamp(conditions.fogVisual || 0, 0, 1), snow = clamp(conditions.snow || 0, 0, 1);
-      for (const lamp of headlamps.slice(0, 5)) {
+      for (const lamp of headlamps.slice(0, economical ? 3 : 5)) {
         const beam = { ...lamp, range: lamp.range * (1 - fog * 0.52), dispersion: 0.58 };
         const edges = walls(beam.x, beam.y, beam.range);
-        lights.push({ light: beam, color: '255,228,167', power: beam.power * 0.65, polygon: beamPath(beam, edges) });
+        lights.push({ light: beam, color: '255,228,167', power: beam.power * 0.65, polygon: edges.length ? beamPath(beam, edges) : null });
         const core = { ...beam, half: beam.half * 0.62, range: beam.range * 0.94, dispersion: 0.62 };
-        lights.push({ light: core, color: '255,235,193', power: beam.power * 0.9, polygon: beamPath(core, edges, 18) });
+        lights.push({ light: core, color: '255,235,193', power: beam.power * 0.9, polygon: edges.length ? beamPath(core, edges, 18) : null });
       }
       if (!lights.length && !(ambient && skyStrength > 0.015)) {
         ctx.save();
@@ -173,8 +183,11 @@
       for (const entry of lights) {
         const { light, point, power } = entry;
         // The fixed emitters keep their wall-clipped polygons until streamed world geometry changes.
-        if (point && !light.polygon) light.polygon = beamPath({ ...light, angle: light.angle || 0,
-          half: light.half || Math.PI }, walls(light.x, light.y, light.range), point === 'window' ? 10 : 28);
+        if (point && light.polygon === undefined) {
+          const edges = walls(light.x, light.y, light.range);
+          light.polygon = edges.length ? beamPath({ ...light, angle: light.angle || 0,
+            half: light.half || Math.PI }, edges, point === 'window' ? 10 : 28) : null;
+        }
         const strength = point ? fixtureStrength : 1;
         shadeLight(mask, light, clamp(power * strength * (1 + snow * 0.13), 0, 1), '0,0,0', entry.polygon || light.polygon);
       }
@@ -186,8 +199,10 @@
         -box.left * width / (box.right - box.left), -box.top * height / (box.bottom - box.top));
       for (const { light, point, color, power, polygon } of lights) {
         const strength = point ? fixtureStrength : 1;
-        shadeLight(ctx, light, clamp(power * strength * (0.13 + fog * 0.11 + (conditions.wet || 0) * 0.043), 0, 0.28),
-          color, polygon || light.polygon);
+        if (!economical || !point) {
+          shadeLight(ctx, light, clamp(power * strength * (0.13 + fog * 0.11 + (conditions.wet || 0) * 0.043), 0, 0.28),
+            color, polygon || light.polygon);
+        }
         if (!point) continue;
         ctx.fillStyle = `rgba(${color},${clamp(strength * 1.13, 0, 1)})`;
         ctx.strokeStyle = ctx.fillStyle;

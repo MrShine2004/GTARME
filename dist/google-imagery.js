@@ -52,11 +52,13 @@
   };
 
   function create(host, grid, onStatus) {
-    let map, maxZoomService, previous, loadedView, surveyed, detailedAt;
+    let map, activeSlot, maxZoomService, previous, loadedView, surveyed, detailedAt;
+    const renderers = new Map();
     let size, creditInset;
     let active = false, mode = null, loading = false, failed = false;
     let detailedZoom = null, lastSurvey = -Infinity;
     let awaiting = false, timeout = 0;
+    let raster = false, transform;
 
     function setActive(value, stage, message) {
       active = value;
@@ -64,6 +66,11 @@
       host.parentElement?.classList.toggle('google-visible', value);
       if (stage) onStatus(stage, message);
     }
+
+    authListeners.add(() => {
+      failed = true;
+      if (mode) setActive(false, 'auth-error', 'Google Maps отклонил авторизацию. Показан резервный фон.');
+    });
 
     function reset() {
       mode = null;
@@ -81,33 +88,47 @@
       }, 12000);
     }
 
-    async function start(center, zoom) {
+    async function start({ center, zoom, x, y, scale }) {
       if (loading || failed) return;
       loading = true;
-      onStatus('script-loading', 'Подключаем Google Maps…');
+      if (!maxZoomService) onStatus('script-loading', 'Подключаем Google Maps…');
       try {
         const { Map, MaxZoomService, RenderingType } = await load();
         if (!mode || authFailed) return;
-        map = new Map(host, {
-          center, zoom, mapTypeId: mode, renderingType: RenderingType.VECTOR,
-          tilt: 0, heading: 0, isFractionalZoomEnabled: true,
-          disableDefaultUI: true, keyboardShortcuts: false, gestureHandling: 'none',
-          clickableIcons: false, tiltInteractionEnabled: false, headingInteractionEnabled: false,
-        });
+        const rendering = raster ? RenderingType.RASTER : RenderingType.VECTOR;
+        let slot = renderers.get(rendering);
+        if (slot) {
+          slot.element.hidden = false;
+          slot.map.setMapTypeId(mode);
+        } else {
+          const element = document.createElement('div');
+          element.style.width = element.style.height = '100%';
+          host.append(element);
+          const instance = new Map(element, {
+            center, zoom, mapTypeId: mode, renderingType: rendering,
+            tilt: 0, heading: 0, isFractionalZoomEnabled: true,
+            disableDefaultUI: true, keyboardShortcuts: false, gestureHandling: 'none',
+            clickableIcons: false, tiltInteractionEnabled: false, headingInteractionEnabled: false,
+          });
+          slot = { element, map: instance };
+          renderers.set(rendering, slot);
+          instance.addListener('tilesloaded', () => {
+            if (!mode || authFailed || slot !== activeSlot) return;
+            slot.loadedView = loadedView = previous;
+            awaiting = false;
+            clearTimeout(timeout);
+            setActive(true, 'online', 'Сейчас показаны снимки Google Maps.');
+          });
+        }
+        activeSlot = slot;
+        map = slot.map;
         previous = null;
-        maxZoomService = new MaxZoomService();
-        authListeners.add(() => {
-          failed = true;
-          if (mode) setActive(false, 'auth-error', 'Google Maps отклонил авторизацию. Показан резервный фон.');
-        });
-        map.addListener('tilesloaded', () => {
-          if (!mode || authFailed) return;
-          loadedView = previous;
-          awaiting = false;
-          clearTimeout(timeout);
+        loadedView = slot.loadedView;
+        maxZoomService ??= new MaxZoomService();
+        if (loadedView?.type === mode && Math.abs(loadedView.zoom - zoom) < 0.001 &&
+            Math.hypot(x - loadedView.x, y - loadedView.y) * scale < 0.5) {
           setActive(true, 'online', 'Сейчас показаны снимки Google Maps.');
-        });
-        waitForTiles();
+        } else waitForTiles();
       } catch (error) {
         if (mode) {
           failed = true;
@@ -118,8 +139,8 @@
       }
     }
 
-    function update(type, { x, y, scale, width, height }) {
-      if (width < 2 || height < 2 || scale <= 0) return;
+    function update(type, { x, y, scale, width, height, raster: useRaster = false }) {
+      if (failed || width < 2 || height < 2 || scale <= 0) return;
       const view = window.DriveGeography.providerView(grid, mercator, x, y, scale, scale, height / scale);
       const center = { lat: view.center[0], lng: view.center[1] };
       const desiredZoom = Math.max(1, view.zoom);
@@ -136,7 +157,8 @@
         host.style.width = `${w}px`;
         host.style.height = `${h}px`;
       }
-      host.style.transform = `translate(-50%, -50%) scale(${nativeScaleX}, ${nativeScaleY})`;
+      const desiredTransform = `translate(-50%, -50%) scale(${nativeScaleX.toFixed(5)}, ${nativeScaleY.toFixed(5)})`;
+      if (desiredTransform !== transform) host.style.transform = transform = desiredTransform;
       const inset = Math.max(32, Math.ceil(20 * nativeScaleY));
       if (creditInset !== inset) {
         creditInset = inset;
@@ -144,11 +166,19 @@
       }
       const changed = mode !== type;
       mode = type;
+      if (raster !== useRaster && activeSlot) {
+        activeSlot.element.hidden = true;
+        activeSlot = null;
+        map = null;
+        awaiting = false;
+        clearTimeout(timeout);
+        setActive(false, 'tiles-loading', 'Загружаем снимки Google Maps…');
+      }
+      raster = useRaster;
       if (!map) {
-        start(center, zoom);
+        start({ center, zoom, x, y, scale });
         return;
       }
-      if (failed) return;
       if (changed || (previous && Math.hypot(x - previous.x, y - previous.y) * scale > Math.min(width, height) / 2)) {
         const reusable = loadedView?.type === type && Math.abs(loadedView.zoom - zoom) < 0.001 &&
           Math.hypot(x - loadedView.x, y - loadedView.y) * scale < 0.5;
@@ -182,7 +212,7 @@
       }
     }
 
-    return { update, reset, get active() { return active; } };
+    return { update, reset, get active() { return active; }, get renderer() { return map?.getRenderingType?.(); } };
   }
 
   window.GoogleImagery = { create };

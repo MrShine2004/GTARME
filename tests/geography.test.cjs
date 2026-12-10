@@ -258,28 +258,33 @@ test('Yandex keeps the sharpest available tile visible when the game camera zoom
 });
 
 test('Google keeps the native satellite or hybrid view at its local zoom limit', async () => {
-  const events = new Map(), cameras = [], types = [], timers = new Map();
+  const events = new Map(), cameras = [], types = [], renderers = [], timers = new Map();
   let timerId = 0;
   class GoogleMap {
-    constructor(_, { center, zoom, mapTypeId }) { cameras.push({ center, zoom }); types.push(mapTypeId); }
+    constructor(_, { center, zoom, mapTypeId, renderingType }) {
+      cameras.push({ center, zoom });
+      types.push(mapTypeId);
+      renderers.push(renderingType);
+    }
     addListener(event, callback) { events.set(event, callback); }
     moveCamera(camera) { cameras.push(camera); }
     setMapTypeId(type) { types.push(type); }
+    getRenderingType() { return renderers.at(-1); }
   }
   class MaxZoomService {
     getMaxZoomAtLatLng() { return Promise.resolve({ zoom: 19 }); }
   }
   const window = { DriveGeography: geo, google: { maps: {
-    importLibrary: async () => ({ Map: GoogleMap, MaxZoomService, RenderingType: { VECTOR: 'VECTOR' } }),
+    importLibrary: async () => ({ Map: GoogleMap, MaxZoomService, RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } }),
   } } };
-  const document = { createElement: () => ({}), head: { append() { window.gtaGoogleMapsReady(); } } };
+  const document = { createElement: () => ({ style: {} }), head: { append() { window.gtaGoogleMapsReady(); } } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/google-imagery.js'), 'utf8'), {
     window, document, URLSearchParams, AbortSignal, performance,
     fetch: async () => ({ ok: true, json: async () => ({ googleMapsKey: 'test' }) }),
     setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id; },
     clearTimeout(id) { timers.delete(id); },
   });
-  const host = { style: {}, classList: { toggle() {} } };
+  const host = { style: {}, classList: { toggle() {} }, append() {} };
   const layer = window.GoogleImagery.create(host, grid, () => {});
   const view = { ...grid.toWorld(47.8869, 56.6316), scale: 3.2, width: 1200, height: 800 };
   layer.update('satellite', view);
@@ -302,8 +307,17 @@ test('Google keeps the native satellite or hybrid view at its local zoom limit',
   assert.deepEqual(types, ['satellite', 'hybrid']);
   assert(cameras.every(({ zoom }) => zoom <= 19));
 
-  layer.update('hybrid', { ...close, x: close.x + 8 });
-  layer.update('hybrid', { ...close, x: close.x + 16 });
+  const fast = { ...close, raster: true };
+  layer.update('hybrid', fast);
+  await new Promise(setImmediate);
+  layer.update('hybrid', fast);
+  assert.equal(layer.renderer, 'RASTER');
+  assert.equal(cameras.at(-1).zoom, 19);
+  events.get('tilesloaded')();
+  assert(layer.active);
+  assert.deepEqual(renderers, ['VECTOR', 'RASTER']);
+  layer.update('hybrid', { ...fast, x: close.x + 8 });
+  layer.update('hybrid', { ...fast, x: close.x + 16 });
   assert(layer.active, 'panning retains the background while fresh tiles load');
   for (const timeout of timers.values()) timeout();
   assert.equal(layer.active, false, 'prolonged missing tiles still allow the fallback');
