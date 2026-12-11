@@ -85,8 +85,8 @@ function readGround(area, data) {
 }
 
 function writeVehicle(vehicle) {
-  const { id, siteId, type, model, x, y, angle, condition, fuel, ramp, cage, color } = vehicle;
-  return { id, siteId, type, model, x, y, angle, condition, fuel, ramp, cage, color };
+  const { id, siteId, type, model, x, y, angle, condition, fuel, ramp, cage, color, engineOff, headlightsOff } = vehicle;
+  return { id, siteId, type, model, x, y, angle, condition, fuel, ramp, cage, color, engineOff, headlightsOff };
 }
 
 function readVehicle(room, data, now) {
@@ -101,6 +101,7 @@ function readVehicle(room, data, now) {
   const color = typeof data.color === 'string' && /^#[\da-f]{6}$/i.test(data.color) ? data.color : '#a9c6c3';
   return { id, siteId, type, model: type === 'car' ? data.model : undefined, color, context: site.context, siteName: site.name,
     x, y, condition, fuel, angle: data.angle % (Math.PI * 2), ramp: data.ramp === true, cage: data.cage === true,
+    engineOff: data.engineOff === true, headlightsOff: data.headlightsOff === true,
     motion: stopped(), speed: 0, altitude: 0, driver: null, passengers: {}, locked: false, parkedAt: now, drivenAt: 0 };
 }
 

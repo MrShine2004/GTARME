@@ -408,8 +408,8 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
     const live = driver.health > 0 && now - driver.last <= 550;
     const { x, y, brake, manualGear } = live ? driver.move : { x: 0, y: 0, brake: true };
     if (!x && !y) driver.seatBrake = false;
-    const throttle = !brake && !driver.seatBrake && (v.fuel > 0 && v.condition > 0 || manualGear != null && y > 0) ? -y : 0;
-    const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0, turn: x * (v.ramp ? 0.87 : 1),
+    const throttle = !v.engineOff && !brake && !driver.seatBrake && (v.fuel > 0 && v.condition > 0 || manualGear != null && y > 0) ? -y : 0;
+    const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0 || Boolean(v.engineOff && y > 0), turn: x * (v.ramp ? 0.87 : 1),
       metersPerUnit: meters, manualGear, grade: gradeAt };
     const count = Math.ceil(dt / 0.02), step = dt / count;
     let pose = current;

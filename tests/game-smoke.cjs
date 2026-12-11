@@ -420,6 +420,9 @@ const mixer = window.GameAudio.create({
 const soundFrame = { dt: 1 / 60, volume: 1, speed: 8, footSpeed: 0, windSpeed: 10, windLevel: 1, surface: 'pavement' };
 mixer.update({ ...soundFrame, type: 'car' });
 assert(gains[1].value > 0, 'car has an active engine voice');
+mixer.update({ ...soundFrame, type: 'car', engineOff: true });
+assert.equal(gains[1].value, 0, 'a stopped engine is silent while the car coasts');
+assert(gains[3].value > 0, 'coasting retains tyre noise');
 mixer.update({ ...soundFrame, type: 'mountainbike' });
 assert.equal(gains[1].value, 0, 'mountain bike turns the engine voice off');
 assert(gains[3].value > 0, 'mountain bike has its own rolling sound');

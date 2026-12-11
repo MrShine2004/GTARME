@@ -131,6 +131,10 @@ class Fleet {
         player.vehicleCorrection = { vehicleId: vehicle.id, ...pose(result), speed, drift: car ? result.drift : 0 };
       }
     }
+    if (vehicle.type === 'car') {
+      vehicle.engineOff = player.engineOff === true;
+      vehicle.headlightsOff = player.headlightsOff === true;
+    }
     Object.assign(vehicle, pose(result), { speed: Math.hypot(result.speed || 0, result.drift || 0), drivenAt: now, altitude });
   }
 
@@ -139,7 +143,7 @@ class Fleet {
     if (riding) {
       const { vehicle, seat } = riding;
       return { ...player, ...pose(vehicle), mode: 'passenger', vehicleId: vehicle.id, vehicleSpeed: vehicle.speed,
-        transport: vehicle.type, altitude: vehicle.altitude, seat, nitroActive: false };
+        transport: vehicle.type, altitude: vehicle.altitude, seat, engineOff: vehicle.engineOff, nitroActive: false };
     }
     const vehicle = this.drivenBy(id);
     if (!vehicle) return player;

@@ -305,6 +305,7 @@ function view(state, members, selfId, now) {
     region: state.region || null,
     marks: state.marks || [],
     ...(state.flight && !state.flightComplete ? { flight: state.flight } : {}),
+    ...(state.flightComplete && state.flight && now < state.flight.ends ? { aircraft: state.flight } : {}),
     zoneError: Boolean(state.zoneError),
     spawnSelected: Boolean(members.get(selfId)?.preferredSpawn),
     participants: [...members].map(([id, member]) => ({ ...(member.name ? {name:member.name} : {}),

@@ -976,6 +976,7 @@
   }
 
   const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
+  let flashlightOn = false;
   const car = { x: 0, y: 0, angle: 0, ...stoppedCar };
   const pedestrian = { x: 0, y: 0, angle: 0 };
   let exploring = false, exploreSpawn = null;
@@ -1653,7 +1654,7 @@
       selectedCar = normalizeId(vehicle.model);
       carColor = vehicle.color || carColor;
       showCarSelection();
-      Object.assign(car, stoppedCar, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle });
+      Object.assign(car, stoppedCar, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle, engineOff: vehicle.engineOff, headlightsOff: vehicle.headlightsOff });
       playerMode = 'car';
       return;
     }
@@ -1662,10 +1663,10 @@
       if (worldActors.mountShared(vehicle.id)) playerMode = 'transport';
       return;
     }
-    personalCar = { pose: { x: car.x, y: car.y, angle: car.angle }, model: selectedCar, color: carColor };
+    personalCar = { pose: { x: car.x, y: car.y, angle: car.angle, engineOff: car.engineOff, headlightsOff: car.headlightsOff }, model: selectedCar, color: carColor };
     selectedCar = normalizeId(vehicle.model);
     carColor = vehicle.color;
-    Object.assign(car, stoppedCar, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle });
+    Object.assign(car, stoppedCar, { x: vehicle.x, y: vehicle.y, angle: vehicle.angle, engineOff: vehicle.engineOff, headlightsOff: vehicle.headlightsOff });
     showCarSelection();
     carModelInput.disabled = colorInput.disabled = true;
     playerMode = 'car';
@@ -1753,7 +1754,7 @@
         showActivityNotice('Вы едете пассажиром.');
       }
       passenger.track.add(data.worldTime ?? worldClock.now(performance.now()), current, current.driver);
-      Object.assign(passenger, { target: current, altitude: current.altitude, speed: current.speed,
+      Object.assign(passenger, { target: current, altitude: current.altitude, speed: current.speed, engineOff: current.engineOff,
         seat: current.seats.indexOf(multiplayerId), name: vehicleName(current) });
     } else if (passenger && current?.driver === multiplayerId) {
       mountSharedVehicle(current);
@@ -1782,6 +1783,8 @@
   }
 
   function activeActor() {
+    if (survivalWorld?.self.airborne === 'plane' && survivalWorld.battle?.flight) return battlePlane(survivalWorld.battle.flight);
+    if (survivalWorld?.self.airborne) return { ...pedestrian, altitude: Math.min(115, survivalWorld.self.dropHeight) };
     if (survivalWorld?.battle?.spectator) return survivalWorld.battle.spectator;
     if (survivalWorld?.self.vehicle) {
       const vehicle = survivalWorld.vehicles.find(({ id }) => id === survivalWorld.self.vehicle);
@@ -1795,6 +1798,31 @@
   function vehicleName(vehicle) {
     if (vehicle.service?.kind === 'shuttle') return 'Игровой шаттл';
     return vehicle.type === 'car' ? carModels[normalizeId(vehicle.model)].name : window.WorldActors.types[vehicle.type]?.name;
+  }
+
+  function driverControls() {
+    if (survivalWorld) {
+      const { self, vehicles } = survivalWorld;
+      return self.seat === 0 && vehicles.find(vehicle => vehicle.id === self.vehicle && vehicle.type === 'car');
+    }
+    return playerMode === 'car' && !crossing ? car : null;
+  }
+
+  function toggleDriveControl(control) {
+    const vehicle = driverControls();
+    if (vehicle) {
+      if (survivalWorld) requestSurvival(control);
+      else if (control === 'headlights') car.headlightsOff = !car.headlightsOff;
+      else car.engineOff = !car.engineOff;
+    } else if (control === 'headlights' && playerMode === 'foot' && !survivalWorld?.self.airborne) {
+      if (survivalWorld) {
+        if (survivalWorld.self.inventory?.flashlight) requestSurvival('equip', null, 'flashlight');
+        else showActivityNotice('Найдите фонарик в контейнерах.');
+      } else {
+        flashlightOn = !flashlightOn;
+        audio?.play('flashlight');
+      }
+    }
   }
 
   function controlledVehicle() {
@@ -2409,22 +2437,22 @@
 
   function updateCar(dt) {
     const pedal = axis('up', 'down', -stick.y);
-    const brake = action('brake');
+    const brake = action('brake') || Boolean(car.engineOff && pedal < 0);
     const turn = axis('right', 'left', stick.x);
     const model = carModels[selectedCar];
     const anomalous = fleetById.get(sharedVehicleId)?.anomalous;
     const manualGear = manualGearboxInput.checked ? requestedGear : undefined;
-    nitroActive = !anomalous && action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
+    nitroActive = !car.engineOff && !anomalous && action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
       && (manualGear == null || manualGear > 0) && !(brake && car.speed * metersPerUnit < 2);
     nitroCharge = clamp(nitroCharge + (nitroActive ? -34 : 11) * dt, 0, 100);
     const stepCount = Math.ceil(dt / 0.012);
     const stepTime = dt / stepCount;
     const contactAt = (pose) => carContact(pose, model);
     for (let step = 0; step < stepCount; step++) {
-      const next = anomalous ? anomalyMotion(car, pedal, turn, brake, stepTime) : window.DrivePhysics.step(car, model, stepTime, surfaceAt, activeWeather(), {
+      const next = anomalous && !car.engineOff ? anomalyMotion(car, pedal, turn, brake, stepTime) : window.DrivePhysics.step(car, model, stepTime, surfaceAt, activeWeather(), {
         surfaceConditions: groundWeather.at,
         grade: groundGrade,
-        throttle: pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
+        throttle: car.engineOff ? 0 : pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
         assist: exploring ? byId('explorationAssist').value : 'balanced',
         manualGear,
       });
@@ -2701,6 +2729,14 @@
     return { lamps, windows };
   }
 
+  function battlePlane(flight) {
+    const now = worldClock.now(lastFrame || performance.now());
+    const t = clamp((now - flight.started) / (flight.ends - flight.started), 0, 1);
+    return { x: flight.from.x + (flight.to.x - flight.from.x) * t,
+      y: flight.from.y + (flight.to.y - flight.from.y) * t, angle: flight.angle,
+      altitude: Math.min(115, flight.height), transport: 'plane' };
+  }
+
   function paintScene(dt, sun, direct = 0, cameraElapsed = dt) {
     headlamps.length = 0;
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
@@ -2779,8 +2815,13 @@
     const limitedSight = updateVisibility(focus);
     const inSight = limitedSight ? worldSight.contains : allVisible;
     if (survivalWorld) {
+      const flight = survivalWorld.battle?.flight || survivalWorld.battle?.aircraft;
+      if (flight && worldClock.now(lastFrame || performance.now()) <= flight.ends) {
+        window.WorldActors.drawRemote(view, battlePlane(flight), atHeight);
+      }
       const personHeight = (person) => person.altitude ?? (person.airborne ? Infinity : 0);
       window.SurvivalView.exterior(view, survivalWorld, (person, color) => {
+        if (person.airborne === 'plane') return;
         if (person.airborne) atHeight(personHeight(person), () => paintPedestrian(person, color));
         else paintPedestrian(person, color);
       }, (vehicle) => {
@@ -2888,10 +2929,11 @@
     }
     if (playerHealth > 0) {
       if (playerMode === 'foot') {
-        pedestrian.held = streetCombat?.weapon;
+        pedestrian.flashlightOn = flashlightOn;
+        pedestrian.held = flashlightOn ? 'flashlight' : streetCombat?.weapon;
         paintPedestrian(pedestrian, carColor);
       }
-      else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing });
+      else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing && !car.headlightsOff });
     }
     paintOverhead(trees, elevated, focus, altitude);
     if (limitedSight) worldSight.shade(view, bounds);
@@ -2904,7 +2946,7 @@
     view.translate(vehicle.x, vehicle.y);
     view.rotate(vehicle.angle);
     view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
-    const lightsOn = options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35);
+    const lightsOn = !vehicle.headlightsOff && (options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35));
     if (lightsOn && headlightStrength > 0.08) {
       const length = model.lengthM * 0.47 / metersPerUnit;
       headlamps.push({ x: vehicle.x + Math.cos(vehicle.angle) * length, y: vehicle.y + Math.sin(vehicle.angle) * length,
@@ -2967,23 +3009,54 @@
     }
   }
 
+  function addFlashlight(person) {
+    const angle = person.angle;
+    const room = person.inside && survivalWorld?.buildings.find(({ id }) => id === person.inside);
+    const lamp = { x: person.x + Math.cos(angle) * 0.48, y: person.y + Math.sin(angle) * 0.48,
+      angle, range: 24 / metersPerUnit, half: 0.46, power: Math.max(0.55, headlightStrength) };
+    if (room) {
+      const corners = [[0, 0], [room.width, 0], [room.width, room.height], [0, room.height]].map(([x, y]) => {
+        const point = window.RoomGeometry.toWorld(room, x, y);
+        return [point.x, point.y];
+      });
+      lamp.edges = window.WorldSight.walls([corners], roomOpenings(room));
+    }
+    headlamps.push(lamp);
+  }
+
   function paintPedestrian(person, color) {
+    if (person.flashlightOn && !person.airborne && headlightStrength > 0.06) addFlashlight(person);
     if (person.airborne) {
       view.save();
-      view.translate(person.x, person.y);
+      view.translate(person.x, person.y - Math.min((person.altitude || 0) / 23, 6));
       view.rotate(person.angle);
-      view.fillStyle = '#70d5e3';
-      view.beginPath();
+      const size = clamp(10 / camera.zoom, 1.15, 3.2);
+      view.scale(size, size);
+      paintPedestrian({ ...person, x: 0, y: 0, angle: person.airborne === 'fall' ? 0 : Math.PI / 2,
+        airborne: null, held: null, flashlightOn: false, moving: true, gait: 'run', step: 0.7 }, color);
       if (person.airborne === 'chute') {
-        view.arc(0, 0, 2.15, Math.PI / 2, 3 * Math.PI / 2);
+        view.strokeStyle = '#e8eee8';
+        view.lineWidth = 0.045;
+        view.beginPath();
+        for (const edge of [-1, -0.5, 0.5, 1]) {
+          view.moveTo(-0.15, 0);
+          view.lineTo(-1.25, edge * 1.55);
+        }
+        view.stroke();
+        view.fillStyle = '#d7e9ef';
+        view.strokeStyle = '#213d50';
+        view.lineWidth = 0.09;
+        view.beginPath();
+        view.ellipse(-1.28, 0, 0.95, 1.55, 0, Math.PI / 2, Math.PI * 1.5);
+        view.quadraticCurveTo(-0.72, 0, -1.28, 1.55);
         view.closePath();
-      } else {
-        view.moveTo(2, 0);
-        view.lineTo(-1.1, -1.5);
-        view.lineTo(-0.55, 0);
-        view.lineTo(-1.1, 1.5);
+        view.fill();
+        view.stroke();
+        view.strokeStyle = '#d08456';
+        view.beginPath();
+        view.ellipse(-1.3, 0, 0.83, 0.56, 0, Math.PI / 2, Math.PI * 1.5);
+        view.stroke();
       }
-      view.fill();
       view.restore();
       return;
     }
@@ -4402,6 +4475,8 @@
         const parked = personalCar?.pose || car;
         const sent = performance.now();
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          engineOff: playerMode === 'car' && car.engineOff, headlightsOff: playerMode === 'car' && car.headlightsOff,
+          flashlightOn: playerMode === 'foot' && flashlightOn,
           id: multiplayerId, name: nickname.value, playerScope: sent - lastRosterAt >= 1000 || rosterMode !== exploring ? "map" : "near", sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
           bodyAck, exploreCollisions: explorationCollision.checked, supplyMap: ammoSupplyMap ? 1 : undefined,
@@ -4640,7 +4715,7 @@
       const sources = self ? survivalWorld.vehicles.filter((vehicle) => vehicle.driver) : multiplayerPlayers.values();
       for (const source of sources) {
         const engine = self ? source.type : source.mode === 'car' ? 'car' : source.transport;
-        if (!window.GameAudio.motorized(engine) || source.mode === 'passenger') continue;
+        if (source.engineOff || !window.GameAudio.motorized(engine) || source.mode === 'passenger') continue;
         const gap = distance(actor.x, actor.y, source.x, source.y);
         if (gap >= closest) continue;
         closest = gap;
@@ -4648,7 +4723,7 @@
           level: 0.24 * (1 - gap / 28) ** 2 };
       }
     }
-    audio.update({ dt, type, speed, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
+    audio.update({ dt, type, speed, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
       windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
@@ -4658,6 +4733,19 @@
   function updateHud() {
     const { topSpeedKph, gearCount } = carModels[selectedCar];
     const actor = activeActor();
+    const lightButton = byId('lightToggle'), engineButton = byId('engineToggle');
+    const vehicleControls = driverControls();
+    const footLight = playerMode === 'foot' && !survivalWorld?.self.airborne && !survivalWorld?.self.vehicle;
+    lightButton.hidden = !vehicleControls && !footLight;
+    engineButton.hidden = !vehicleControls;
+    const lightLabel = vehicleControls ? 'Фары' : 'Фонарик';
+    lightButton.title = lightLabel + ' (L)';
+    lightButton.setAttribute('aria-label', lightLabel);
+    lightButton.setAttribute('aria-pressed', String(vehicleControls ? !vehicleControls.headlightsOff :
+      survivalWorld ? survivalWorld.self.handItem === 'flashlight' : flashlightOn));
+    engineButton.title = 'Двигатель (K)';
+    engineButton.setAttribute('aria-label', 'Двигатель');
+    engineButton.setAttribute('aria-pressed', String(Boolean(vehicleControls && !vehicleControls.engineOff)));
     const regionName = locations.locate(actor.x, actor.y)?.name || locations.primary.name;
     if (hudRegion.textContent !== regionName) hudRegion.textContent = regionName;
     gameRoot.classList.toggle('is-on-foot', survivalWorld ? !survivalWorld.self.vehicle : playerMode === 'foot');
@@ -5040,6 +5128,10 @@
     if (event.code === 'KeyT' && !event.repeat) rescueToRoad();
     if (event.code === 'KeyF' && !event.repeat) boardFerry();
     if (event.code === 'KeyG' && !event.repeat) setDrift(!driftToggle.checked);
+    if (!event.repeat && !mapOpen && !settingsOpen && inventoryPanel.hidden) {
+      if (event.code === 'KeyL') toggleDriveControl('headlights');
+      if (event.code === 'KeyK') toggleDriveControl('engine');
+    }
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
     if (event.code === 'KeyN' && !event.repeat) toggleMiniMap();
     if (event.code === 'Equal' || event.code === 'NumpadAdd') changeCamera(1);
@@ -5376,6 +5468,8 @@
     updateServices();
   });
   byId('rescueButton').addEventListener('click', rescueToRoad);
+  byId('lightToggle').addEventListener('click', () => { toggleDriveControl('headlights'); canvas.focus(); });
+  byId('engineToggle').addEventListener('click', () => { toggleDriveControl('engine'); canvas.focus(); });
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
   for (const slider of [audioVolume, windVolume, weatherCover, weatherEffects]) {
     const key = 'hm-' + slider.id;

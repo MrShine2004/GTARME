@@ -39,9 +39,9 @@
         angle: actor.angle + (localAngle ? window.RoomGeometry.rotation(room) : 0) };
     };
     for (const actor of world.team) {
-      if (actor.vehicle) continue;
+      if (actor.vehicle || actor.airborne === 'plane') continue;
       const pose = project(renderActor(actor));
-      if (actor.id !== world.self.id && !inSight(pose)) continue;
+      if (actor.id !== world.self.id && !actor.airborne && !inSight(pose)) continue;
       const ally = !world.battle || world.battle.participants.some(({ id, team }) => id === actor.id && team === world.battle.yourTeam);
       const color = actor.id === world.self.id ? '#52add1' : ally ? '#b4cf78' : '#df9a73';
       if (actor.health > 0) {

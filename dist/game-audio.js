@@ -113,11 +113,11 @@
       }
     }
 
-    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote }) {
+    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff }) {
       time += dt;
       aim(master.gain, volume * 0.75);
       const distant = !type && remote;
-      const profile = profiles[type] || (distant ? profiles[remote.type] : null);
+      const profile = engineOff ? null : profiles[type] || (distant ? profiles[remote.type] : null);
       const revs = profile ? limit((distant ? remote.speed : speed) / 32) : 0;
       if (profile) {
         const base = profile[0] * (1 + revs * 1.48 + (throttle && !distant ? 0.17 : 0));

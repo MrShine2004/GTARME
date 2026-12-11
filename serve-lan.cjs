@@ -220,7 +220,7 @@ function activePlayers(exploring = false, viewer, far) {
     }
     const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, policeImpact, ...player } = state;
     active.push({ id, poseTime: updated, ...(exploring ? exploration.fleet : fleet).present(id, player),
-      held: !exploring && player.mode === 'foot' && player.health > 0 ? combat?.weapon : null });
+      held: player.mode === 'foot' && player.health > 0 ? (player.flashlightOn ? 'flashlight' : !exploring ? combat?.weapon : null) : null });
   }
   return active;
 }
@@ -481,7 +481,10 @@ const server = http.createServer((request, response) => {
             sessionToken: data.sessionToken,
             x: data.x, y: data.y, angle: data.angle, color, model,
             carX, carY, carAngle,
-            nitroActive: mode === 'car' && health > 0 && data.nitroActive === true,
+            engineOff: mode === 'car' && data.engineOff === true,
+            headlightsOff: mode === 'car' && data.headlightsOff === true,
+            flashlightOn: mode === 'foot' && health > 0 && data.flashlightOn === true,
+            nitroActive: !data.engineOff && mode === 'car' && health > 0 && data.nitroActive === true,
             mode, transport: mode === 'transport' ? transport : null, transportId: mode === 'transport' ? transportId : '', altitude: mode === 'transport' ? altitude : 0,
             health, score: previous?.score || 0,
             respawnAt: health === 0 ? previous.respawnAt : 0,

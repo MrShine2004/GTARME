@@ -160,7 +160,7 @@
       const fog = clamp(conditions.fogVisual || 0, 0, 1), snow = clamp(conditions.snow || 0, 0, 1);
       for (const lamp of headlamps.slice(0, economical ? 3 : 5)) {
         const beam = { ...lamp, range: lamp.range * (1 - fog * 0.52), dispersion: 0.58 };
-        const edges = walls(beam.x, beam.y, beam.range);
+        const edges = lamp.edges || walls(beam.x, beam.y, beam.range);
         lights.push({ light: beam, color: '255,228,167', power: beam.power * 0.65, polygon: edges.length ? beamPath(beam, edges) : null });
         const core = { ...beam, half: beam.half * 0.62, range: beam.range * 0.94, dispersion: 0.62 };
         lights.push({ light: core, color: '255,235,193', power: beam.power * 0.9, polygon: edges.length ? beamPath(core, edges, 18) : null });

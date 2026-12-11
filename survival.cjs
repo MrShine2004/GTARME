@@ -543,6 +543,14 @@ class Survival {
     if (command.action === 'ride' || member.vehicle && ['use', 'inspect'].includes(command.action)) {
       return transport.interactVehicle(room, member, command.item || 'quick', command.vehicleId, command.seat, now) || 'Рядом нет подходящего транспорта.';
     }
+    if (member.vehicle && ['headlights', 'engine'].includes(command.action)) {
+      const vehicle = transport.riding(room.fleet, member.id);
+      if (vehicle?.driver !== member.id || vehicle.type !== 'car') return 'Управление доступно водителю машины.';
+      const key = command.action === 'engine' ? 'engineOff' : 'headlightsOff';
+      vehicle[key] = !vehicle[key];
+      return command.action === 'engine' ? (vehicle[key] ? 'Двигатель заглушён.' : 'Двигатель запущен.') :
+        (vehicle[key] ? 'Фары выключены.' : 'Фары включены.');
+    }
     if (member.vehicle && !['use-item', 'heal'].includes(command.action)) return 'Сначала выйдите из машины.';
     if (command.action === 'shelter') {
       const house = !room.battle && member.health > 0 && room.area.byBuilding.get(member.inside);
@@ -1074,14 +1082,15 @@ class Survival {
     const entity = (actor) => {
       const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
       const handItem = optics || weapon || null;
-      return { id, name: actor.name, x, y, angle, inside, health, gait, vehicle, seat, handItem, windup: Boolean(actor.swing),
+      return { id, name: actor.name, x, y, angle, inside, health, gait, vehicle, seat, handItem, flashlightOn: optics === 'flashlight' && !vehicle, windup: Boolean(actor.swing),
         ...(actor.drop ? { airborne: actor.drop.stage, altitude: actor.drop.height } : {}), ...(actor.downedUntil ? { downed: true } : {}),
         held: using?.until > room.last ? using.item : handItem, coat, baseLayer,
         outerwear: outerwear(actor), pack: Boolean(actor.pack) };
     };
     const observable = (actor) => actor === viewer || inView(area, viewer, actor) && sees(room, viewer, actor);
     const team = [...room.members.values()].filter((actor) => (!room.battle || actor.health > 0) &&
-      (actor === viewer || !actor.drop && !viewer.drop) && observable(actor));
+      (actor === viewer || (actor.drop && viewer.drop ? distance(actor, viewer) <= 180 :
+        !actor.drop && !viewer.drop && observable(actor))));
     const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
     const revealed = viewer.inside ? [viewer.inside] : area.nearDoors(near(viewer, 9)).filter((building) =>
       observable({ ...doorIn(building), inside: building.id }) || building.windows.some((shutter) =>

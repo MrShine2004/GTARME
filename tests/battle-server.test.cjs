@@ -108,6 +108,12 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   assert.equal(resumed.survival.self.airborne, 'plane');
   assert.notDeepEqual(resumed.survival.mapFocus, guestView.survival.mapFocus);
   assert((await state(host)).battle.participants.some(({ id }) => id === guest.id));
+  const falling = await state(guest, command('jump'));
+  assert.equal(falling.survival.self.airborne, 'fall');
+  const descending = await state(guest, command('parachute'));
+  assert.equal(descending.survival.self.airborne, 'chute');
+  const seenFromPlane = await state(host);
+  assert.equal(seenFromPlane.survival.team.find(actor => actor.id === guest.id)?.airborne, 'chute');
 
   const gone = await state(guest, command('leave'));
   assert(!gone.battle && !gone.survival);
