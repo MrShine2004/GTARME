@@ -122,13 +122,20 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .game.google-visible .mini-map-wrap { display: none; }
 .google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 var(--google-attribution-inset, 32px)); }
 .game.google-visible > .game-canvas {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 48px),
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 20px),
     transparent calc(100% - var(--google-attribution-inset, 32px)));
 }
 .game.google-visible > .vignette {
   clip-path: inset(0 0 var(--google-attribution-inset, 32px));
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 40px),
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 20px),
     transparent calc(100% - var(--google-attribution-inset, 32px)));
+}
+.game.google-visible.google-credit-gap > :is(.game-canvas, .vignette) {
+  --credit-top: calc(100% - var(--google-attribution-inset, 28px));
+  clip-path: polygon(0 0, 100% 0, 100% var(--credit-top),
+    var(--google-credit-right) var(--credit-top), var(--google-credit-right) 100%,
+    var(--google-credit-left) 100%, var(--google-credit-left) var(--credit-top), 0 var(--credit-top));
+  mask-image: none;
 }
 .tool-button[aria-pressed="true"] { color: #ffcf82; }
 .game.google-visible .dashboard, .game.google-visible .driving-tools,

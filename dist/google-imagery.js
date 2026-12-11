@@ -59,11 +59,46 @@
     let detailedZoom = null, lastSurvey = -Infinity;
     let awaiting = false, timeout = 0;
     let raster = false, transform;
+    let creditObserver, creditChildren, creditFrame = 0;
+
+    function measureCredits() {
+      creditFrame = 0;
+      if (host.id !== 'googleWorld' || !activeSlot || !active) return;
+      const parent = host.parentElement;
+      const area = parent.getBoundingClientRect();
+      const credits = [...activeSlot.element.querySelectorAll('a[href], .gm-style-cc')];
+      let left = 0, right = area.width;
+      let leftFound = false, rightFound = false;
+      for (const element of credits) {
+        creditObserver?.observe(element);
+        const bounds = element.getBoundingClientRect();
+        if (!bounds.width || !bounds.height || bounds.bottom < area.bottom - creditInset) continue;
+        if ((bounds.left + bounds.right) / 2 < (area.left + area.right) / 2) {
+          leftFound = true;
+          left = Math.max(left, bounds.right - area.left + 8);
+        } else {
+          rightFound = true;
+          right = Math.min(right, bounds.left - area.left - 8);
+        }
+      }
+      const usable = leftFound && rightFound && right - left > 80;
+      if (usable) {
+        parent.style.setProperty('--google-credit-left', `${Math.ceil(left)}px`);
+        parent.style.setProperty('--google-credit-right', `${Math.floor(right)}px`);
+      }
+      parent.classList.toggle('google-credit-gap', usable);
+    }
+
+    function queueCredits() {
+      if (host.id !== 'googleWorld' || creditFrame) return;
+      creditFrame = requestAnimationFrame(measureCredits);
+    }
 
     function setActive(value, stage, message) {
       active = value;
       host.classList.toggle('is-active', value);
       host.parentElement?.classList.toggle('google-visible', value);
+      if (value) queueCredits();
       if (stage) onStatus(stage, message);
     }
 
@@ -122,6 +157,20 @@
         }
         activeSlot = slot;
         map = slot.map;
+        if (host.id === 'googleWorld' && typeof ResizeObserver === 'function') {
+          creditObserver ??= new ResizeObserver(queueCredits);
+          creditObserver.disconnect();
+          creditObserver.observe(slot.element);
+        }
+        if (host.id === 'googleWorld' && typeof MutationObserver === 'function') {
+          creditChildren ??= new MutationObserver(changes => {
+            const selector = 'a[href], .gm-style-cc';
+            if (changes.some(change => [...change.addedNodes, ...change.removedNodes]
+              .some(node => node.matches?.(selector) || node.querySelector?.(selector)))) queueCredits();
+          });
+          creditChildren.disconnect();
+          creditChildren.observe(slot.element, { childList: true, subtree: true });
+        }
         previous = null;
         loadedView = slot.loadedView;
         maxZoomService ??= new MaxZoomService();
@@ -156,13 +205,16 @@
         size = { w, h };
         host.style.width = `${w}px`;
         host.style.height = `${h}px`;
+        host.parentElement?.classList.remove?.('google-credit-gap');
+        queueCredits();
       }
       const desiredTransform = `translate(-50%, -50%) scale(${nativeScaleX.toFixed(5)}, ${nativeScaleY.toFixed(5)})`;
       if (desiredTransform !== transform) host.style.transform = transform = desiredTransform;
-      const inset = Math.max(32, Math.ceil(20 * nativeScaleY));
+      const inset = Math.max(28, Math.ceil(25 * nativeScaleY));
       if (creditInset !== inset) {
         creditInset = inset;
         host.parentElement?.style?.setProperty('--google-attribution-inset', `${inset}px`);
+        queueCredits();
       }
       const changed = mode !== type;
       mode = type;
