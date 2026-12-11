@@ -121,6 +121,16 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .game:has(#mapPanel[open]) > #googleWorld { opacity: 0; pointer-events: none; }
 .game.google-visible .mini-map-wrap { display: none; }
 .google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 var(--google-attribution-inset, 32px)); }
+.game.google-visible > .game-canvas {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 48px),
+    transparent calc(100% - var(--google-attribution-inset, 32px)));
+}
+.game.google-visible > .vignette {
+  clip-path: inset(0 0 var(--google-attribution-inset, 32px));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 40px),
+    transparent calc(100% - var(--google-attribution-inset, 32px)));
+}
+.tool-button[aria-pressed="true"] { color: #ffcf82; }
 .game.google-visible .dashboard, .game.google-visible .driving-tools,
 .game.google-visible .touch-controls, .game.google-visible .ferry-prompt { margin-bottom: calc(var(--google-attribution-inset, 32px) - 4px); }
 .overview-wrap.google-visible .map-view-tools { bottom: calc(var(--google-attribution-inset, 32px) + 3px); }
