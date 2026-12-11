@@ -443,6 +443,10 @@ test('the visible neighboring regions have real streets and dry spawns', () => {
     const road = area.nearRoads(place, 200).find((segment) => segment.name === street);
     assert(road, street);
     assert.notEqual(area.roadSurface(road.x + road.dx * 0.5, road.y + road.dy * 0.5), 'grass');
+    if (name !== 'Арск') {
+      const box = { left: place.x - 1000, right: place.x + 1000, top: place.y - 1000, bottom: place.y + 1000 };
+      assert(area.nearDoors(box).length > 100, `${name} detailed buildings generate usable entrances`);
+    }
   }
 });
 
