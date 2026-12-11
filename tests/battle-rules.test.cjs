@@ -69,6 +69,18 @@ test('a custom first circle contains every precise map mark or refuses to start'
   assert.equal(impossible.state.phase, 'lobby');
 });
 
+test('a marked arena in Paris uses the local world instead of the Volga presets', () => {
+  const { district } = require('../world-geography.cjs');
+  const paris = district.locations.regions.find(place => place.id === 'paris');
+  const { players, state } = setup();
+  state.marks = [{ x: paris.x, y: paris.y }];
+  for (const id of players.keys()) state.ready.add(id);
+  const arena = startMatch(state, players, 100, () => 0.35);
+  assert(arena);
+  assert(district.locations.locate(arena.initial.x, arena.initial.y) === paris);
+  assert(arena.spawns.every(({ x, y }) => district.locations.locate(x, y) === paris && arena.area.dry(x, y)));
+});
+
 test('ready check, team assignment and lobby DTO do not disclose player coordinates', () => {
   const { players, state, arena } = setup('duo');
   state.ready.add('a');

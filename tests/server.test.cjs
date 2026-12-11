@@ -37,12 +37,13 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   });
 
   const request = (route, options) => fetch(new URL(route, base), { ...options, signal: AbortSignal.timeout(3500) });
-  const health = await request('/healthz');
+  // Cold startup may include indexing freshly installed geographic regions.
+  const startup = AbortSignal.any([t.signal, AbortSignal.timeout(30000)]);
+  const health = await fetch(new URL('/healthz', base), { signal: startup });
   assert.equal(health.status, 200);
   assert.equal(await health.text(), 'ok');
 
   // The process responds to health checks before the game world is ready.
-  const startup = AbortSignal.any([t.signal, AbortSignal.timeout(30000)]);
   let initial;
   while (true) {
     initial = await fetch(new URL('/multiplayer', base), { signal: startup });

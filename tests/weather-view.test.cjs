@@ -319,7 +319,7 @@ test('surface cover is anchored to world coordinates and thaws into slush before
   const drawn = [];
   let stamp;
   const ctx = { save() {}, restore() {}, beginPath() {}, closePath() {}, moveTo(x, y) { stamp = [x, y]; },
-    lineTo() {}, fill() { drawn.push([this.fillStyle, ...stamp]); }, stroke() {} };
+    lineTo() {}, ellipse(x, y) { stamp = [x, y]; }, fill() { drawn.push([this.fillStyle, ...stamp]); }, stroke() {} };
   ground.update(1, 10, 10, { temperature: -7, snow: 1, wet: 1, ice: 0.9 });
   function capture(box) {
     drawn.length = 0;
@@ -345,7 +345,7 @@ test('turning off continuous snow keeps local drifts and physical cover', () => 
   const ground = surface.create({ ground: () => 'grass', clear: () => true, sheltered: () => 1, elevation: () => 50 });
   const painted = new Set();
   const ignore = () => {};
-  const ctx = { save: ignore, restore: ignore, beginPath: ignore, closePath: ignore, moveTo: ignore, lineTo: ignore,
+  const ctx = { save: ignore, restore: ignore, beginPath: ignore, closePath: ignore, moveTo: ignore, lineTo: ignore, ellipse: ignore,
     fill() { painted.add(this.fillStyle); }, stroke: ignore };
   ground.update(1, 0, 0, { temperature: -8, snow: 1 });
   const box = { left: -50, top: -50, right: 50, bottom: 50 };
@@ -353,6 +353,12 @@ test('turning off continuous snow keeps local drifts and physical cover', () => 
   assert(painted.has('#f1f7fb'), 'snow drifts remain visible');
   assert(!painted.has('#e5edef'), 'continuous cover is hidden');
   assert(ground.at(5, 10).snow > 0.15, 'the physical snow state is unchanged');
+  ground.update(600, 0, 0, { temperature: -8, snow: 1, snowDepth: 0.4 });
+  let deepest = 0;
+  for (let x = -20; x <= 20; x++) for (let y = -20; y <= 20; y++) deepest = Math.max(deepest, ground.snowHeightAt(x, y));
+  assert(deepest > 0.5 && deepest <= 1.7, 'sheltered snow banks rise above the regional depth');
+  ground.update(600, 0, 0, { temperature: 12, snow: 0, snowDepth: 0 });
+  assert.equal(ground.snowHeightAt(5, 10), 0, 'snow depth melts away as the weather warms');
 });
 
 test('snow and dampness use joined terrain tiles with less snow on pavement and no cover inside obstacles', () => {

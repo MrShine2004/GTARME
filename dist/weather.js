@@ -11,7 +11,8 @@
     const { temperature_2m: temperature, weather_code: code, wind_speed_10m: wind, wind_direction_10m: direction } = data;
     if (![temperature, code, wind, direction].every(Number.isFinite)) throw new Error('Incomplete weather data');
     const rain = (data.rain || 0) + (data.showers || 0);
-    const snow = cap((data.snow_depth || 0) * 16 + (data.snowfall || 0) * 4);
+    const snowDepth = Number.isFinite(data.snow_depth) ? Math.max(0, data.snow_depth) : null;
+    const snow = cap((snowDepth || 0) * 16 + (data.snowfall || 0) * 4);
     const freezing = [56, 57, 66, 67].includes(code);
     const wet = cap(rain * 2 + (code >= 51 && code <= 67 ? 0.25 : 0) + (code >= 80 && code <= 99 && code < 85 ? 0.3 : 0));
     const ice = freezing ? 0.85 : temperature < 0 ? cap(wet * 0.38) : 0;
@@ -20,7 +21,7 @@
     const fallingSnow = (code >= 71 && code <= 77) || code === 85 || code === 86;
     const fallingRain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
     const cloud = Number.isFinite(data.cloud_cover) ? cap(data.cloud_cover / 100) : code <= 3 ? code / 3 : 0.9;
-    return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, ice, windSpeed: wind,
+    return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, snowDepth, ice, windSpeed: wind,
       rainVisual: cap(rain * 0.9 + (fallingRain ? 0.26 : 0)),
       snowVisual: cap((data.snowfall || 0) * 1.8 + (fallingSnow ? 0.28 : 0)),
       fogVisual: code === 45 || code === 48 ? 0.64 : 0,

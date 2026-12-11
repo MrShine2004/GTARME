@@ -992,7 +992,7 @@
       highCloudVisual: 0.69, stormVisual: 0.92, windSpeed: 9, windX: 8, windY: 4 },
     clearing: { ...plainWeather, label: 'После грозы · исследование', wet: 0.72, cloudVisual: 0.45, lowCloudVisual: 0.16,
       highCloudVisual: 0.61, stormClearing: 0.93, windSpeed: 2.6, windX: 2.6 },
-    snow: { ...plainWeather, label: 'Снег · исследование', temperature: -5, snow: 0.92, snowVisual: 0.64, cloudVisual: 0.6 },
+    snow: { ...plainWeather, label: 'Снег · исследование', temperature: -5, snow: 0.92, snowDepth: 0.27, snowVisual: 0.64, cloudVisual: 0.6 },
     ice: { ...plainWeather, label: 'Гололёд и замёрзшие пруды · исследование',
       temperature: -2, wet: 0.12, ice: 1, waterFreeze: 1, cloudVisual: 0.55 },
   };
@@ -1174,7 +1174,14 @@
       battleUI.setOpen(false);
       setMap(true);
     },
-    request: (action, code, options) => requestSurvival(action, code, null, options),
+    request: (action, code, options) => {
+      if (action === 'battle-create') {
+        const { x, y } = activeActor();
+        const area = locations.locate(x, y);
+        if (area && area !== locations.primary) options = { ...options, spawn: { x, y } };
+      }
+      requestSurvival(action, code, null, options);
+    },
     admit: (action) => {
       if (!multiplayerId) return 'Подключитесь к игровому серверу.';
       if (survivalCommand) return 'Дождитесь ответа сервера.';
@@ -1562,6 +1569,10 @@
   const sendExcursion = (action, tour, to) => { excursionCommand = {id:newPlayerCommandId(),action,tour,to}; };
   function newPlayerCommandId() { return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
   const nearbyList = byId('nearbyList');
+  const trialTime = (ms) => {
+    const tenths = Math.round(ms / 100);
+    return `${Math.floor(tenths / 600)}:${(tenths % 600 / 10).toFixed(1).padStart(4, '0')}`;
+  };
   function paintNearby() {
     if (nearbyList.hidden || !mapOpen) return;
     const actor = activeActor(), place = locations.locate(actor.x,actor.y);
@@ -1584,18 +1595,29 @@
       else nearbyList.textContent='Войдите в дом и отметьте убежище в рюкзаке.';
       return;
     }
+    if (!exploring && !battleUI.state) add('Гонка с друзьями', () => {
+      setMap(false);
+      byId('raceButton').click();
+    });
     const current=tourOf(excursion.run?.tour);
     if(current) {
       const p=current.points[excursion.run.next];
       if(p) target(current.name+' · точка '+(excursion.run.next+1)+'/'+current.points.length,p);
-      else nearbyList.append(document.createTextNode('Маршрут пройден · '+current.name));
+      else if (Number.isFinite(excursion.run.elapsed)) {
+        const best = Number(readPreference('hm-trial-' + current.id)) || excursion.run.elapsed;
+        nearbyList.append(document.createTextNode(`Финиш ${trialTime(excursion.run.elapsed)} · лучший результат ${trialTime(best)}`));
+        add('Повторить заезд', () => {
+          sendExcursion('start', current.id);
+          showServicePoint({ ...current.points[0], name: current.name });
+        });
+      } else nearbyList.append(document.createTextNode('Маршрут пройден · '+current.name));
       add('Завершить прогулку',()=>sendExcursion('cancel'));
       for(const peer of peers) add('Позвать · '+races.playerName(peer.id),()=>sendExcursion('invite',current.id,peer.id));
     }
     if(excursion.invitation) add('Принять приглашение · '+excursion.invitation.from,()=>sendExcursion('start',excursion.invitation.tour));
     for(const tour of localTours) if(tour!==current) {
       const title=tour.types.includes('motorboat')?'На воде':'На велосипеде';
-      add(title+' · '+tour.name+' · '+Math.round(distance(actor.x,actor.y,tour.points[0].x,tour.points[0].y)*metersPerUnit)+' м',()=>{sendExcursion('start',tour.id);showServicePoint({...tour.points[0],name:tour.name});});
+      add('Заезд на время · '+title+' · '+tour.name+' · '+Math.round(distance(actor.x,actor.y,tour.points[0].x,tour.points[0].y)*metersPerUnit)+' м',()=>{sendExcursion('start',tour.id);showServicePoint({...tour.points[0],name:tour.name});});
     }
     const crate=ammoSupplyMap?.points?.filter(p=>distance(actor.x,actor.y,p.x,p.y)<4000).sort((a,b)=>distance(actor.x,actor.y,a.x,a.y)-distance(actor.x,actor.y,b.x,b.y))[0];
     if(crate && !exploring) target('Снабжение',crate);
@@ -2060,6 +2082,10 @@
     }
     if (transportServices?.job) {
       showActivityNotice('Завершите или отмените доставку перед переездом.');
+      return true;
+    }
+    if (Number.isFinite(excursion.run?.started) && !Number.isFinite(excursion.run?.elapsed)) {
+      showActivityNotice('Завершите или отмените заезд на время перед переездом.');
       return true;
     }
     if (passenger || controlledVehicle()?.seats.some((id, seat) => seat > 0 && id)) {
@@ -2826,7 +2852,7 @@
         else paintPedestrian(person, color);
       }, (vehicle) => {
         const pose = { ...vehicle, ...survivalPoses.get(vehicle.id) };
-        if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' });
+        if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' }, atHeight, groundGrade);
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor, inSight);
@@ -2914,7 +2940,7 @@
         view.strokeText(player.name, pose.x, pose.y - 4); view.fillText(player.name, pose.x, pose.y - 4); view.restore();
       }
       if (player.mode === 'transport') {
-        worldActors.drawRemote(view, { ...player, ...pose }, atHeight);
+        worldActors.drawRemote(view, { ...player, ...pose }, atHeight, groundGrade);
       } else if (player.mode === 'foot') {
         paintPedestrian({ ...player, ...pose }, player.color);
       }
@@ -3186,7 +3212,28 @@
   const overviewRoadColors = ['#556762', '#8c907b', '#c4ae88'];
   const districtRoads = overviewRoadColors.map(() => new Path2D());
   const earthToggle = byId('earthToggle');
-  const earthAtlas = window.EarthView.create(byId, district.geoBounds);
+  const atlasPlaces = [
+    { ...locations.primary, ...geoGrid.toGeo(district.spawn.x, district.spawn.y) },
+    ...locations.regions.map(region => ({ ...region, ...geoGrid.toGeo(region.x, region.y) })),
+  ];
+  for (const name of ['Козьмодемьянск', 'Йошкар-Ола', 'Чебоксары', 'Казань', 'Воротынец', 'Яранск']) {
+    const place = settlements.find(entry => entry.name === name);
+    if (place) atlasPlaces.push({ ...place, id: `city-${atlasPlaces.length}`, ...geoGrid.toGeo(place.x, place.y) });
+  }
+  const earthAtlas = window.EarthView.create(byId, district.geoBounds, atlasPlaces, (id) => {
+    const place = atlasPlaces.find(entry => entry.id === id);
+    if (!place) return;
+    const region = locations.regions.find(item => item.id === id) || locations.primary;
+    setEarth(false);
+    showRegion(region);
+    if (id === locations.primary.id) fitDistrict();
+    else {
+      choosePlace(destinations.find(entry => entry.landmarkRegion === id || entry.x === place.x && entry.y === place.y));
+      if (region === locations.primary) Object.assign(overviewView, { x: place.x, y: place.y, zoom: 36 });
+    }
+    redrawOverview();
+    (travelButton.disabled ? byId('mapRegion') : travelButton).focus();
+  });
   let earthOpen = false;
   let queuedMapDraw = false;
   let lastNetworkMapDraw = 0;
@@ -4218,7 +4265,7 @@
     earthToggle.setAttribute('aria-pressed', String(open));
     earthToggle.textContent = open ? 'Карта Поволжья' : 'Вся Земля';
     byId('mapHeading').textContent = open ? 'Атлас Земли' : overviewArea === locations.primary ? 'Карта Поволжья' : overviewArea.name;
-    byId('mapSubtitle').textContent = open ? 'Спутниковый обзор и одиночный обзорный полёт' : '';
+    byId('mapSubtitle').textContent = open ? 'Выберите игровое место на глобусе или в списке' : '';
     if (open) {
       overviewImageryView = null;
       pendingMapPoint = null;
@@ -4508,10 +4555,15 @@
         excursion=data.excursion || {};
         if(excursion.ack===excursionCommand?.id || !data.excursion) excursionCommand=null;
         if(excursion.invitation && excursion.invitation.until!==previousExcursion.invitation?.until)
-          showActivityNotice(excursion.invitation.from+' приглашает на прогулку · карта → Чем заняться рядом');
+          showActivityNotice(excursion.invitation.from+' приглашает на прогулку · карта → Местные маршруты');
         if(excursion.run && excursion.run.next!==previousExcursion.run?.next){
           const tour=tourOf(excursion.run.tour);
-          if(tour) showActivityNotice(excursion.run.next===tour.points.length?'Маршрут пройден · '+tour.name:'Маршрут · следующая точка на карте');
+          if (tour && Number.isFinite(excursion.run.elapsed)) {
+            const key = 'hm-trial-' + tour.id;
+            const best = Number(readPreference(key)) || Infinity;
+            if (excursion.run.elapsed < best) storePreference(key, String(excursion.run.elapsed));
+            showActivityNotice(`Финиш · ${trialTime(excursion.run.elapsed)}${excursion.run.elapsed < best ? ' · личный рекорд' : ''}`);
+          } else if (tour) showActivityNotice('Следующая контрольная точка отмечена на карте');
         }
         paintNearby();
         const battle = data.survival?.battle || data.battle;
@@ -4800,7 +4852,15 @@
     const surfaces = [...new Set(car.contact)].map((surface) => surfaceNames[surface]);
     const elevation = groundHeight(actor.x, actor.y);
     const currentSurface = playerMode === 'car' ? surfaces.join(' / ') : utility ? surfaceNames[surfaceAt(actor.x, actor.y)] : '';
-    byId('surfaceStatus').textContent = [currentSurface, elevation === null ? '' : `${Math.round(elevation + (actor.altitude || 0))} м над ур. моря`]
+    const snow = actor.altitude > 2 ? 0 : groundWeather.snowHeightAt(actor.x, actor.y);
+    const slope = elevation !== null && (playerMode === 'car' || drivingSurvival || utility) && groundGrade(actor.x, actor.y);
+    const tilt = slope && window.EnvironmentView.vehicleTilt(slope, actor.angle);
+    const grade = tilt && Math.round(Math.tan(tilt.pitch) * 100);
+    const bank = tilt && Math.round(tilt.roll * 180 / Math.PI);
+    byId('surfaceStatus').textContent = [currentSurface, elevation === null ? '' : `${Math.round(elevation + (actor.altitude || 0))} м над ур. моря`,
+      Math.abs(grade) >= 2 ? `${grade > 0 ? 'подъём' : 'спуск'} ${Math.abs(grade)}%` : '',
+      Math.abs(bank) >= 2 ? `крен ${Math.abs(bank)}° ${bank > 0 ? 'влево' : 'вправо'}` : '',
+      snow >= 0.04 ? `${snow >= 0.35 ? 'сугроб' : 'снег'} ≈${Math.round(snow * 100)} см` : '']
       .filter(Boolean).join(' · ');
     driftStatus.hidden = !driftToggle.checked || playerMode !== 'car';
     if (!driftStatus.hidden) driftStatus.textContent = `Дрифт · ${Math.floor(driftChain)} · рекорд ${driftBest}`;

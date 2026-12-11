@@ -82,7 +82,8 @@ test('two riders share a navigable Sydney harbour outing, join by invitation and
   const boat=fleet.spawn(site,0);
   const p={x:site.shoreX,y:site.shoreY,angle:0,mode:'foot',health:3,name:'Вера'};
   const players=new Map([['a',p],['b',{...p,name:'Лев'}]]);
-  const sync=(id,cmd)=>tours.sync(id,players.get(id),cmd,fleet,players,100);
+  let now = 100;
+  const sync=(id,cmd)=>tours.sync(id,players.get(id),cmd,fleet,players,now);
   sync('b');
   assert.equal(sync('a',{id:'1',action:'start',tour:route.id}).run.next,0);
   sync('a',{id:'2',action:'invite',to:'b'});
@@ -94,10 +95,13 @@ test('two riders share a navigable Sydney harbour outing, join by invitation and
   assert.equal(boat.driver,'a');
   assert.equal(fleet.byPassenger.get('b').vehicle.id,boat.id);
   for (const [i,point] of route.points.entries()) {
+    now += 1000;
     assert(isWater(point.x,point.y));
     Object.assign(boat,point);
     for(const id of players.keys())assert.equal(sync(id).run.next,i+1);
   }
+  assert.equal(sync('a').run.elapsed, (route.points.length - 1) * 1000);
+  assert.equal(sync('b').run.elapsed, sync('a').run.elapsed);
 });
 
 test('dispatch and delivery can pass a directed junction without reversing onto its ramps', () => {

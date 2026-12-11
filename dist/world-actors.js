@@ -67,7 +67,7 @@
     ctx.stroke();
   }
 
-  function drawTransport(ctx, state, ridden, atHeight) {
+  function drawTransport(ctx, state, ridden, atHeight, gradeAt) {
     const type = state.type || state.transport;
     if (!types[type] || isNpc(type)) return;
     const altitude = Math.max(0, state.altitude || 0);
@@ -79,15 +79,25 @@
       airborne(type) ? 1.5 : utility ? 1.18 : hull?.length ? hull.width : 0.36, '#18272878');
     ctx.restore();
     if (atHeight && altitude > 0) atHeight(altitude, () => drawTransportBody(ctx, state, type, altitude, ridden));
-    else drawTransportBody(ctx, state, type, altitude, ridden);
+    else {
+      const slope = !airborne(type) && !hull && gradeAt?.(state.x, state.y);
+      const tilt = slope && window.EnvironmentView?.vehicleTilt(slope, state.angle || 0);
+      drawTransportBody(ctx, state, type, altitude, ridden, tilt);
+    }
   }
 
-  function drawTransportBody(ctx, state, type, altitude, ridden) {
+  function drawTransportBody(ctx, state, type, altitude, ridden, tilt) {
     const color = types[type].color;
     const utility = Boolean(types[type].axle);
     ctx.save();
     ctx.translate(state.x, state.y - Math.min(altitude / 23, 6));
     ctx.rotate(state.angle || 0);
+    if (tilt) {
+      const pitch = Math.max(-0.4, Math.min(0.4, tilt.pitch * 3));
+      const roll = Math.max(-0.4, Math.min(0.4, tilt.roll * 3));
+      ctx.transform(Math.cos(pitch), 0, -Math.sin(pitch) * Math.sin(roll), Math.cos(roll),
+        -pitch * 0.8, -roll * 0.75);
+    }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#183035';
@@ -758,10 +768,10 @@
         if ((isNpc(site.type) || site.npcDriver) && !inSight(item)) continue;
         if (isNpc(site.type)) { if (!site.shared) drawNpc(ctx, item); }
         else if (site.type === 'car') drawSharedCar?.(item);
-        else drawTransport(ctx, item, Boolean(site.npcDriver), atHeight);
+        else drawTransport(ctx, item, Boolean(site.npcDriver), atHeight, gradeAt);
         if (!site.traffic || site.npcDriver && nearby?.id === site.id) drawSiteLabel(ctx, item);
       }
-      if (active && within(active, view, 18)) drawTransport(ctx, active, true, atHeight);
+      if (active && within(active, view, 18)) drawTransport(ctx, active, true, atHeight, gradeAt);
     }
 
     function drawMap(ctx, transform, size, full) {
@@ -804,8 +814,8 @@
     };
   }
 
-  function drawRemote(ctx, state, atHeight) {
-    drawTransport(ctx, { ...state, type: state.transport }, true, atHeight);
+  function drawRemote(ctx, state, atHeight, gradeAt) {
+    drawTransport(ctx, { ...state, type: state.transport }, true, atHeight, gradeAt);
   }
 
   window.WorldActors = Object.freeze({ create, types, drawRemote });

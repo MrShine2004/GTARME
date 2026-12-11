@@ -45,6 +45,11 @@ class BattleSessions {
     do { code = randomBytes(4).toString('hex'); } while (rooms.has(code));
     const battle = createState(format, id, now, publicRoom);
     battle.region = region;
+    if (command.action === 'battle-create' && Number.isFinite(command.spawn?.x) && Number.isFinite(command.spawn?.y)) {
+      const { x, y } = command.spawn;
+      const place = district.locations.locate(x, y);
+      if (place && place !== district.locations.primary) battle.marks = [{ x, y }];
+    }
     const room = { code, battle, phase: 'lobby', members: new Map(), lastActive: now, last: now };
     rooms.set(code, room);
     return room;

@@ -26,14 +26,15 @@
     canvas = typeof document === 'undefined' ? null : () => document.createElement('canvas') }) {
     const patches = new Map(), regions = new Map(), terrainTiles = new Map();
     const unfinished = new Map();
-    let current = { wet: 0, snow: 0, ice: 0, melt: 0 };
+    let current = { wet: 0, snow: 0, ice: 0, melt: 0, depth: 0 };
 
     function update(dt, x, y, weather) {
       const key = `${Math.floor(x / 8500)}:${Math.floor(y / 8500)}`;
       if (!Number.isFinite(weather.temperature)) return;
       if (!regions.has(key)) {
         if (regions.size >= 24) regions.delete(regions.keys().next().value);
-        regions.set(key, { wet: weather.wet || 0, snow: weather.snow || 0, ice: weather.ice || 0, melt: 0 });
+        regions.set(key, { wet: weather.wet || 0, snow: weather.snow || 0, ice: weather.ice || 0, melt: 0,
+          depth: weather.snowDepth ?? (weather.snow || 0) * 0.06 });
       }
       current = regions.get(key);
       const { temperature } = weather;
@@ -41,10 +42,11 @@
       const targetSnow = (weather.snow || 0) * (melting ? Math.max(0.16, 1 - temperature / 12) : 1);
       const targetMelt = melting ? cap(current.snow * (0.45 + temperature * 0.11)) : 0;
       const target = { snow: targetSnow, melt: targetMelt,
+        depth: (weather.snowDepth ?? (weather.snow || 0) * 0.06) * (melting ? Math.max(0.16, 1 - temperature / 12) : 1),
         wet: cap((weather.wet || 0) + targetMelt * 0.7),
         ice: cap((weather.ice || 0) + (temperature < -0.8 ? current.wet * 0.29 : 0)) };
       for (const kind in target) {
-        const period = kind === 'snow' ? (melting ? 40 : 26) : kind === 'wet' && target.wet < current.wet ? 42 : 12;
+        const period = kind === 'snow' || kind === 'depth' ? (melting ? 40 : 26) : kind === 'wet' && target.wet < current.wet ? 42 : 12;
         current[kind] += (target[kind] - current[kind]) * (1 - Math.exp(-dt / period));
       }
     }
@@ -83,6 +85,27 @@
         ice: cap(current.ice * (0.48 + relief * 0.65) - r * 0.23),
         slush: cap(current.melt * (paved ? 1 : 0.67) + current.melt * relief * 0.37 - r * 0.19),
       };
+    }
+
+    function driftHeight(p, drift) {
+      return Math.min(1.7, current.depth * (1 + drift * (2 + 2.5 * p.lee)));
+    }
+
+    function snowHeightAt(x, y) {
+      if (current.depth < 0.015 || !clear(x, y)) return 0;
+      const material = ground(x, y);
+      const pavement = material === 'asphalt' || material === 'stone';
+      let height = current.depth * (pavement ? 0.22 : 0.84);
+      const col = Math.floor(x / step), row = Math.floor(y / step);
+      for (let i = col - 1; i <= col + 1; i++) for (let j = row - 1; j <= row + 1; j++) {
+        const p = get(i, j);
+        const gap = Math.hypot(x - p.x, (y - p.y) / p.aspect);
+        if (p.paved || gap >= p.radius * 0.53) continue;
+        const drift = layers(p).drift;
+        if (drift > 0.055) height = Math.max(height,
+          driftHeight(p, drift) * (1 - 0.72 * (gap / (p.radius * 0.53)) ** 2));
+      }
+      return height;
     }
 
     function at(x, y) {
@@ -202,14 +225,24 @@
             if (state[kind] < 0.055) continue;
             const intensity = kind === 'damp' || kind === 'cover' ? coverIntensity : 1;
             if (!intensity) continue;
+            const radius = size * p.radius;
+            const mound = kind === 'drift' ? driftHeight(p, state.drift) : 0;
+            if (mound > 0.08) {
+              ctx.save();
+              ctx.fillStyle = '#678291';
+              ctx.globalAlpha = Math.min(0.65, 0.18 + mound * 0.32);
+              ctx.beginPath();
+              ctx.ellipse(p.x + mound * 0.45, p.y + mound * 0.65, radius, radius * p.aspect, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
             ctx.globalAlpha = cap(state[kind] * strength) * intensity;
             ctx.fillStyle = color;
-            const radius = size * p.radius;
             ctx.beginPath();
             for (let angle = 0; angle < 12; angle++) {
               const scale = 0.78 + 0.22 * random(i, j, 36 + angle);
               const t = angle * Math.PI / 6;
-              const x = p.x + Math.cos(t) * radius * scale, y = p.y + Math.sin(t) * radius * scale * p.aspect;
+              const x = p.x + Math.cos(t) * radius * scale, y = p.y + Math.sin(t) * radius * scale * p.aspect - mound * 0.42;
               if (angle) ctx.lineTo(x, y);
               else ctx.moveTo(x, y);
             }
@@ -249,7 +282,7 @@
       regions.clear();
       current = { wet: 0, snow: 0, ice: 0, melt: 0 };
     }
-    return { update, at, paint, invalidate, resetClimate };
+    return { update, at, snowHeightAt, paint, invalidate, resetClimate };
   }
   return { create, elevationAt };
 });

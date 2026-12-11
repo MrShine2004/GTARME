@@ -33,13 +33,34 @@
     return cells;
   }
 
-  function create(get, coverage) {
+  function create(get, coverage, destinations = [], openDestination = () => {}) {
     const canvas = get('earthCanvas');
     const area = get('earthAtlas');
     const ctx = canvas.getContext('2d');
     const status = get('earthStatus');
     const flightButton = get('earthFlight');
     const flightControls = get('earthFlightControls');
+    const destination = get('earthDestination');
+    const openButton = get('earthOpenDestination');
+    if (destination) {
+      for (const { id, name } of [{ id: '', name: 'Игровые локации' }, ...destinations]) {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = name;
+        destination.append(option);
+      }
+      destination.addEventListener('change', () => {
+        openButton.disabled = !destination.value;
+        const place = destinations.find(({ id }) => id === destination.value);
+        if (place) {
+          setFlight(false);
+          Object.assign(view, { lon: place.lon, lat: place.lat, zoom: 2 });
+          selected = place;
+          redraw();
+        }
+      });
+      openButton.addEventListener('click', () => { if (destination.value) openDestination(destination.value); });
+    }
     const view = { lon: 0, lat: 0, zoom: 1 };
     const tiles = new Map();
     let base, selected, regionMarker, flight, drag, queued = false, lastFlight = 0, shownAt = 0;
@@ -145,6 +166,21 @@
       ctx.strokeText('Игровая карта', regionX + regionW / 2 + 7, regionY + 4);
       ctx.fillStyle = '#ffdbab';
       ctx.fillText('Игровая карта', regionX + regionW / 2 + 7, regionY + 4);
+      for (const place of destinations) {
+        const x = xAt(place.lon), y = yAt(place.lat);
+        if (x < 0 || x > width || y < 0 || y > height) continue;
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffcb93';
+        ctx.fill();
+        ctx.strokeStyle = '#18313d';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        if (view.zoom >= 2 || selected === place) {
+          ctx.fillStyle = '#fff2df';
+          ctx.fillText(place.name, x + 7, y - 6);
+        }
+      }
       const point = flight || selected || regionMarker;
       ctx.save();
       ctx.translate(xAt(point.lon), yAt(point.lat));
@@ -245,7 +281,18 @@
         const { width, height, left, top, scale } = transform();
         const lon = view.lon + (event.clientX - left - width / 2) / scale;
         const lat = view.lat - (event.clientY - top - height / 2) / scale;
-        if (lat >= -90 && lat <= 90) selected = { lon: wrap(lon), lat };
+        if (lat >= -90 && lat <= 90) {
+          let nearest, limit = 12;
+          for (const place of destinations) {
+            const gap = Math.hypot(wrap(place.lon - lon), place.lat - lat) * scale;
+            if (gap < limit) { limit = gap; nearest = place; }
+          }
+          selected = nearest || { lon: wrap(lon), lat };
+          if (destination) {
+            destination.value = nearest?.id || '';
+            openButton.disabled = !nearest;
+          }
+        }
         redraw();
       }
       drag = null;

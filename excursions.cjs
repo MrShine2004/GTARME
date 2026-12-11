@@ -31,7 +31,11 @@ class Excursions {
     const run=member.run, tour=tours.get(run?.tour);
     if(tour && run.next<tour.points.length){
       const ride = fleet.drivenBy(id) || fleet.byPassenger.get(id)?.vehicle;
-      if(ride && tour.types.includes(ride.type) && distance(ride,tour.points[run.next])<18) run.next++;
+      if (ride && tour.types.includes(ride.type) && distance(ride, tour.points[run.next]) < 18) {
+        run.started ??= now;
+        run.next++;
+        if (run.next === tour.points.length) run.elapsed = now - run.started;
+      }
     }
     return {run:member.run,invitation:member.invitation,ack:member.ack};
   }

@@ -300,16 +300,20 @@
       polygon(ctx, [-14, -3.8, -27, -2.5, -22, 0, -27, 2.5, -14, 3.8], flame);
     }
 
-    const pitch = Math.max(-0.28, Math.min(0.28, (options.tilt?.pitch || 0) * 2.6));
-    const roll = Math.max(-0.28, Math.min(0.28, (options.tilt?.roll || 0) * 2.6));
+    const pitch = Math.max(-0.42, Math.min(0.42, (options.tilt?.pitch || 0) * 3.2));
+    const roll = Math.max(-0.42, Math.min(0.42, (options.tilt?.roll || 0) * 3.2));
+    if (Math.abs(pitch) + Math.abs(roll) > 0.024) {
+      // Expose the downhill side between the tyre plane and the projected roof.
+      polygon(ctx, [-15, -6.9, 15, -6.9, 15, 6.9, -15, 6.9], carPalette(options.color).shadow);
+    }
     ctx.fillStyle = '#171c23';
     const tireLength = offroad ? 6.1 : 5.4;
     for (const wheel of [-axle, axle]) {
       ctx.fillRect(wheel - tireLength / 2, -8, tireLength, 2.65);
       ctx.fillRect(wheel - tireLength / 2, 5.35, tireLength, 2.65);
     }
-    ctx.transform(1 - Math.abs(pitch) * 0.33, pitch * 0.20, roll * 0.25, 1 - Math.abs(roll) * 0.22,
-      -pitch * 11, -roll * 9);
+    ctx.transform(Math.cos(pitch), 0, -Math.sin(pitch) * Math.sin(roll), Math.cos(roll),
+      -pitch * 14, -roll * 12);
 
     const paint = ctx.createLinearGradient(0, -7, 0, 7);
     const colors = carPalette(options.color);
