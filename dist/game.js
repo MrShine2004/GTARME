@@ -3820,9 +3820,10 @@
       focus.y + offsetY * (1 / oldScale - 1 / nextScale));
   }
 
-  function travelPosition(place, radii = [135, 320, 780, 1500], vehicleRoad = false) {
-    if (place.landing) return place.landing;
-    if (placePriority(place) === 0 && distance(place.x, place.y, district.spawn.x, district.spawn.y) < 3500) return district.spawn;
+  function travelPosition(place, radii = [135, 320, 780, 1500], vehicleRoad = false, fits = () => true) {
+    if (place.landing && fits(place.landing)) return place.landing;
+    if (placePriority(place) === 0 && distance(place.x, place.y, district.spawn.x, district.spawn.y) < 3500 &&
+        fits(district.spawn)) return district.spawn;
     for (const radius of radii) {
       const candidates = [...lineworkIn({
         left: place.x - radius, top: place.y - radius, right: place.x + radius, bottom: place.y + radius,
@@ -3837,7 +3838,8 @@
           const x = segment.x + segment.dx * t;
           const y = segment.y + segment.dy * t;
           const angle = Math.atan2(segment.dy, segment.dx);
-          if (dry(x, y) && !blocked(x, y, angle)) return { x, y, angle };
+          const point = { x, y, angle };
+          if (dry(x, y) && !blocked(x, y, angle) && fits(point)) return point;
         }
       }
     }
@@ -4062,14 +4064,15 @@
     }
     pendingDeparture = null;
     if (!clearMapStart(position)) {
-      const safe = travelPosition(position, [35, 100, 250]);
-      if (!safe || !clearMapStart(safe)) {
+      const safe = travelPosition(position, [35, 100, 250], false, clearMapStart);
+      if (!safe) {
         travelStatus.textContent = 'Поблизости нет свободной точки старта.';
         return;
       }
       position = safe;
     }
     selectedStart = position;
+    travelStatus.textContent = '';
     reset(position);
     setMap(false);
     updateHud();
@@ -4141,7 +4144,8 @@
 
   function departToPlace(place) {
     pendingDeparture = null;
-    const position = (place.landmarkRegion && travelPosition(place, undefined, true)) || travelPosition(place) ||
+    const position = (place.landmarkRegion && travelPosition(place, undefined, true, clearMapStart)) ||
+      travelPosition(place, undefined, false, clearMapStart) ||
       (dry(place.x, place.y) ? { ...place, angle: car.angle, ground: true } : null);
     if (!position) {
       travelStatus.textContent = 'Рядом с этим местом не нашлось дороги для старта.';
