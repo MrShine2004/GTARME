@@ -435,3 +435,12 @@ test('falling snow differs from snow cover, and rain, snow and fog reach the ren
   assert.equal(draw(conditions(48)).fog, 1);
   assert.equal(draw(conditions(63, { rain: 1 }), true).drops, 0);
 });
+test('landform sampling distinguishes gullies, crests and a uniform slope', () => {
+  const { landform } = require('../dist/environment-view.js');
+  assert(landform(x => x * x / 1000, 0, 0).eastProfile < -10);
+  assert(landform((x, y) => 100 - (x * x + y * y) / 1000, 0, 0).northProfile > 10);
+  const slope = landform(x => 100 + x / 8, 0, 0);
+  assert.equal(slope.eastProfile, 0);
+  assert(slope.shade > 0.08);
+  assert.equal(landform(x => x < 0 ? null : 100, 0, 0), null);
+});

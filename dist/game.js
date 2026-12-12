@@ -2829,9 +2829,10 @@
       if (coverage) view.restore();
     }
     if (sun) terrainWeather.relief(view, bounds, sun, direct);
-    if (sun && terrainContours.checked) terrainWeather.contours(view, bounds);
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
+    terrainWeather.form(view, bounds);
+    if (terrainContours.checked) terrainWeather.contours(view, bounds);
     const trees = visibleTrees(bounds, online || googleOnly || photo.length > 0);
     view.save();
     for (const { x, y, size } of trees) art.drawTreeShadow(view, x, y, size);
@@ -4857,7 +4858,13 @@
     const tilt = slope && window.EnvironmentView.vehicleTilt(slope, actor.angle);
     const grade = tilt && Math.round(Math.tan(tilt.pitch) * 100);
     const bank = tilt && Math.round(tilt.roll * 180 / Math.PI);
+    const form = actor.altitude > 2 ? null : window.EnvironmentView.landform(groundHeight, actor.x, actor.y, metersPerUnit);
+    const profiles = form ? [form.eastProfile, form.northProfile] : [0, 0];
+    const terrainLabel = Math.min(...profiles) < -5 && Math.max(...profiles) < 2 ? 'низина' :
+      Math.max(...profiles) > 5 && Math.min(...profiles) > -2 ? 'гребень' :
+      Math.abs(form?.shade || 0) > 0.045 || Math.abs(grade) >= 5 || Math.abs(bank) >= 3 ? 'склон' : '';
     byId('surfaceStatus').textContent = [currentSurface, elevation === null ? '' : `${Math.round(elevation + (actor.altitude || 0))} м над ур. моря`,
+      terrainLabel,
       Math.abs(grade) >= 2 ? `${grade > 0 ? 'подъём' : 'спуск'} ${Math.abs(grade)}%` : '',
       Math.abs(bank) >= 2 ? `крен ${Math.abs(bank)}° ${bank > 0 ? 'влево' : 'вправо'}` : '',
       snow >= 0.04 ? `${snow >= 0.35 ? 'сугроб' : 'снег'} ≈${Math.round(snow * 100)} см` : '']

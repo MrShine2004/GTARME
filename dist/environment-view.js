@@ -14,6 +14,18 @@
     return { pitch: Math.atan(slope.x * cos + slope.y * sin), roll: Math.atan(-slope.x * sin + slope.y * cos) };
   }
 
+  function landform(height, x, y, metersPerUnit = 1) {
+    const radius = 130 / metersPerUnit;
+    const center = height(x, y), west = height(x - radius, y), east = height(x + radius, y);
+    const north = height(x, y - radius), south = height(x, y + radius);
+    if ([center, west, east, north, south].some(z => !Number.isFinite(z))) return null;
+    return {
+      shade: ((east - west) + (south - north)) / (260 * Math.SQRT2),
+      eastProfile: center - (east + west) / 2,
+      northProfile: center - (north + south) / 2,
+    };
+  }
+
   function contours(height, bounds, step) {
     const lines = [];
     const columns = Math.ceil((bounds.right - bounds.left) / step), rows = Math.ceil((bounds.bottom - bounds.top) / step);
@@ -89,6 +101,15 @@
       const alpha = Math.min(120, Math.abs(shade) * 560);
       return shade > 0 ? [238, 215, 164, alpha] : [15, 27, 44, alpha];
     });
+    const form = patch(canvas, 65 / metersPerUnit, (x, y) => {
+      const sample = landform(height, x, y, metersPerUnit);
+      if (!sample) return null;
+      const profile = (sample.eastProfile + sample.northProfile) / 2;
+      const contrast = sample.shade * 420 + clamp(profile * 9, -72, 72);
+      if (Math.abs(contrast) < 3) return null;
+      return contrast > 0 ? [245, 231, 206, Math.min(115, contrast)] :
+        [25, 38, 57, Math.min(145, -contrast)];
+    });
     const sky = patch(canvas, 600 / metersPerUnit, (x, y) => {
       const spread = 850 / metersPerUnit;
       const local = urbanAmbient(radiance(x, y));
@@ -99,6 +120,7 @@
     });
 
     return {
+      form(ctx, box) { form(ctx, box, 0.83, 0); },
       relief(ctx, box, sun, opacity) {
         const horizontal = Math.cos(clamp(sun.altitude, 0, 90) * Math.PI / 180);
         const x = Math.round(sun.east * horizontal * 24), y = Math.round(-sun.north * horizontal * 24);
@@ -133,5 +155,5 @@
     };
   }
 
-  return { create, radianceGlow, urbanAmbient, contours, vehicleTilt };
+  return { create, radianceGlow, urbanAmbient, contours, vehicleTilt, landform };
 });
