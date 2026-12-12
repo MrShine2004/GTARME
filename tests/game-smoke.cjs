@@ -461,6 +461,11 @@ for (const weapon of newWeapons) {
   silhouettes.add(JSON.stringify(parts));
 }
 assert.equal(silhouettes.size, newWeapons.length, 'new weapons use distinct silhouettes');
+game.setSurvivalForControls({ id: 'local', visionMode: 'thermal' });
+paintCalls = [];
+game.paintPedestrian({ id: 'visible', x: 0, y: 0, angle: 0, health: 2, zombie: true }, '#52add1');
+assert(paintCalls.some(({ key, fill }) => key === 'fill' && fill === '#ffae49'), 'the thermal optic renders visible infected as warm silhouettes');
+game.setSurvivalForControls({ gait: 'walk' });
 const beforeBolt = gains.length;
 mixer.play('reload-bolt');
 assert(gains.length > beforeBolt, 'the crossbow has its own reload cue');
@@ -497,15 +502,15 @@ getInventory('inventoryContext').hidden = true;
 const inventoryActions = [];
 const preferences = new Map([
   ['hm-inventory-order', JSON.stringify([null, null, null, null, null, null, null, null, null, 'bandage'])],
-  ['hm-inventory-quick', JSON.stringify(['flashlight', 'thermos', 'bandage', 'raincoat', 'backpack'])],
+  ['hm-inventory-quick', JSON.stringify(['nightVision', 'thermos', 'bandage', 'raincoat', 'backpack'])],
 ]);
 const inventory = window.GameInventory.create({
   get: getInventory, request: (type, item) => inventoryActions.push([type, item]),
   read: (key) => preferences.get(key), write: (key, value) => preferences.set(key, value),
 });
 const inventoryPlayer = {
-  health: 3, handItem: 'flashlight', outerwear: 'raincoat', pack: true, slots: 10,
-  inventory: { snacks: 1, thermos: 1, bandage: 1, raincoat: 1, crowbar: 1, flashlight: 1, backpack: 1 },
+  health: 3, handItem: 'nightVision', outerwear: 'raincoat', pack: true, slots: 10,
+  inventory: { snacks: 1, thermos: 1, bandage: 1, raincoat: 1, crowbar: 1, nightVision: 1, backpack: 1 },
 };
 const backpackGrid = getInventory('inventoryGrid');
 const label = (element) => element.attributes.get('aria-label');
@@ -513,7 +518,7 @@ inventory.render({ self: inventoryPlayer });
 assert.equal(backpackGrid.children.length, 10, 'the backpack opens two additional inventory slots');
 assert.equal(label(backpackGrid.children[9]), 'Бинт, 1', 'the expanded slot keeps its saved assignment');
 for (let slot = 0; slot < 5; slot++) inventory.shortcut(slot);
-assert.deepEqual(inventoryActions.splice(0), [['equip', 'flashlight'], ['use-item', 'thermos'], ['use-item', 'bandage'],
+assert.deepEqual(inventoryActions.splice(0), [['equip', 'nightVision'], ['use-item', 'thermos'], ['use-item', 'bandage'],
   ['equip', 'raincoat'], ['equip', 'backpack']]);
 
 inventory.render({ self: { ...inventoryPlayer, pack: false, slots: 8 } });

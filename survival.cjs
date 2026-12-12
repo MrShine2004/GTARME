@@ -92,12 +92,12 @@ function bestSpare(member, item) {
 
 function equip(member, item, action) {
   const definition = items[item];
-  if (definition.weapon || definition.optics || definition.light) {
+  if (definition.weapon || definition.optics) {
     const active = member.weapon === item || member.optics === item;
     if (action === 'equip' && active || action === 'unequip' && !active) return 'Снаряжение уже в нужном состоянии.';
     member.weapon = !active && definition.weapon ? item : null;
     if (member.weapon && definition.copies && !member.gear[item]?.condition) bestSpare(member, item);
-    member.optics = !active && (definition.optics || definition.light) ? item : null;
+    member.optics = !active && definition.optics ? item : null;
     member.reload = null;
     return active ? 'Предмет убран.' : `${definition.label}: в руках.`;
   }
@@ -221,7 +221,7 @@ function sees(room, a, b) {
   const { area } = room;
   if (a.inside === b.inside) {
     const light = b.visibility ?? a.visibility ?? room.visibility;
-    const ambient = 62 * light * viewOptics(a);
+    const ambient = ambientSight(a, light);
     const beam = viewBeam(a);
     const reach = beam > ambient && Math.cos(Math.atan2(b.y - a.y, b.x - a.x) - a.angle) >= 0.82 ? beam : ambient;
     return distance(a, b) <= (a.inside ? 18 : reach) && visible(area, a, b);
@@ -237,8 +237,18 @@ function viewOptics(actor) {
   return items[actor.optics]?.optics || (actor.weapon === 'sniper' ? 1.65 : 1);
 }
 
+function viewMode(actor) {
+  return actor.health > 0 && !actor.vehicle && !actor.drop ? items[actor.optics]?.vision : undefined;
+}
+
+function ambientSight(actor, light) {
+  const mode = viewMode(actor);
+  if (mode === 'thermal') return 57;
+  return 62 * (mode === 'night' ? Math.max(0.82, light) : light) * viewOptics(actor);
+}
+
 function viewBeam(actor) {
-  return !actor.inside && actor.optics && actor.health > 0 && !actor.vehicle ? items[actor.optics]?.light || 0 : 0;
+  return actor.flashlightOn && actor.health > 0 && !actor.vehicle && !actor.drop ? actor.inside ? 24 : 49 : 0;
 }
 
 function nearestWindow(room, actor) {
@@ -263,7 +273,7 @@ function inView(area, viewer, target) {
   const from = coordinates(area, viewer), to = coordinates(area, target);
   if (distance(from, to) < 3 || !Number.isFinite(viewer.angle)) return true;
   const direction = Math.atan2(to.y - from.y, to.x - from.x);
-  return Math.cos(direction - viewer.angle) >= (viewOptics(viewer) > 1 ? 0.78 : -0.28);
+  return Math.cos(direction - viewer.angle) >= (viewMode(viewer) || viewOptics(viewer) > 1 ? 0.78 : -0.28);
 }
 
 function move(area, actor, dx, dy, outside = area.dry) {
@@ -540,6 +550,11 @@ class Survival {
     if (member.downedUntil) return 'Вы сбиты. Напарник может помочь.';
     if (member.reviving && !['use', 'inspect'].includes(command.action)) delete member.reviving;
     if (member.health <= 0) return 'Дождитесь помощи напарника.';
+    if (command.action === 'flashlight' && !member.vehicle) {
+      member.flashlightOn = !member.flashlightOn;
+      emit(room, member, 'flashlight', now);
+      return member.flashlightOn ? 'Фонарик включён.' : 'Фонарик выключен.';
+    }
     if (command.action === 'ride' || member.vehicle && ['use', 'inspect'].includes(command.action)) {
       return transport.interactVehicle(room, member, command.item || 'quick', command.vehicleId, command.seat, now) || 'Рядом нет подходящего транспорта.';
     }
@@ -1077,14 +1092,14 @@ class Survival {
     const { origin } = area;
     const viewer = this.observer(room, self);
     const at = coordinates(area, viewer);
-    const sight = viewer.inside ? 18 : 62 * (viewer.visibility ?? room.visibility) * viewOptics(viewer);
+    const sight = viewer.inside ? 18 : ambientSight(viewer, viewer.visibility ?? room.visibility);
     const beamSight = viewBeam(viewer);
     const entity = (actor) => {
       const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
       const handItem = optics || weapon || null;
-      return { id, name: actor.name, x, y, angle, inside, health, gait, vehicle, seat, handItem, flashlightOn: optics === 'flashlight' && !vehicle, windup: Boolean(actor.swing),
+      return { id, name: actor.name, x, y, angle, inside, health, gait, vehicle, seat, handItem, flashlightOn: Boolean(viewBeam(actor)), windup: Boolean(actor.swing),
         ...(actor.drop ? { airborne: actor.drop.stage, altitude: actor.drop.height } : {}), ...(actor.downedUntil ? { downed: true } : {}),
-        held: using?.until > room.last ? using.item : handItem, coat, baseLayer,
+        held: using?.until > room.last ? using.item : handItem || (viewBeam(actor) ? 'flashlight' : null), coat, baseLayer,
         outerwear: outerwear(actor), pack: Boolean(actor.pack) };
     };
     const observable = (actor) => actor === viewer || inView(area, viewer, actor) && sees(room, viewer, actor);
@@ -1126,7 +1141,7 @@ class Survival {
         sight, beamSight, ...(self.drop ? { dropHeight: self.drop.height } : {}),
         ...(self.downedUntil ? { bleedTime: Math.max(0, self.downedUntil - room.last) } : {}),
         ...(self.reviving ? { reviveTime: Math.max(0, self.reviving.until - room.last) } : {}),
-        optics: viewOptics(self) > 1,
+        optics: Boolean(viewMode(self)) || viewOptics(self) > 1, visionMode: viewer === self ? viewMode(self) : undefined,
         weight: weight(self), ...carry(self), weapon: self.weapon,
         equipment: Object.fromEntries(Object.entries(self.gear || {}).map(([item, gear]) => {
           const spares = self.spareGear?.[item];

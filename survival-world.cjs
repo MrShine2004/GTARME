@@ -30,10 +30,10 @@ const profiles = {
 // [Preferred container index, rarity divisor, item, stack size].
 const additionalLoot = new Map([
   [profiles.home, [[0, 5, 'snacks', 1], [1, 11, 'thermos', 1], [1, 13, 'raincoat', 1],
-    [2, 17, 'flashlight', 1], [1, 37, 'backpack', 1]]],
-  [profiles.work, [[0, 5, 'crowbar', 1], [1, 8, 'flashlight', 1], [2, 11, 'raincoat', 1]]],
+    [2, 71, 'nightVision', 1], [1, 37, 'backpack', 1]]],
+  [profiles.work, [[0, 5, 'crowbar', 1], [1, 47, 'nightVision', 1], [2, 11, 'raincoat', 1], [2, 79, 'thermalVision', 1]]],
   [profiles.shops, [[0, 3, 'snacks', 2], [1, 7, 'thermos', 1], [1, 5, 'raincoat', 1],
-    [2, 10, 'backpack', 1], [2, 13, 'flashlight', 1]]],
+    [2, 10, 'backpack', 1], [2, 37, 'nightVision', 1], [2, 61, 'thermalVision', 1]]],
   [profiles.clinic, [[0, 2, 'bandage', 2], [1, 7, 'thermos', 1]]],
 ]);
 

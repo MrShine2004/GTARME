@@ -114,6 +114,7 @@ function writeCharacters(room) {
     const at = vehicle && exitFor(room.area, room.fleet, vehicle) || member;
     return { profile: member.profile, x: at.x, y: at.y, angle: at.angle, inside: member.inside, last: member.last,
       health: member.health, needs: member.needs, weapon: member.weapon, coat: member.coat, baseLayer: member.baseLayer, optics: member.optics,
+      flashlightOn: Boolean(member.flashlightOn),
       outerwear: outerwear(member), pack: carry(member) === items.backpack.carry,
       items: Object.fromEntries(Object.keys(items).filter((item) => member[item] > 0).map((item) => [item, member[item]])),
       gear: member.gear, spareGear: member.spareGear };
@@ -153,8 +154,9 @@ function readCharacter(area, data, now) {
   member.outerwear = data.outerwear === 'raincoat' && member.raincoat ? 'raincoat' : null;
   member.coat = !member.outerwear && data.coat === true && member.jacket > 0;
   member.baseLayer = data.baseLayer === true;
-  const optic = data.optics === 'binoculars' || data.optics === 'flashlight' ? data.optics : null;
+  const optic = typeof data.optics === 'string' && Object.hasOwn(items, data.optics) && items[data.optics].optics ? data.optics : null;
   member.optics = optic && !member.weapon && member[optic] ? optic : null;
+  member.flashlightOn = data.flashlightOn === true || data.optics === 'flashlight';
   return member;
 }
 

@@ -9,7 +9,7 @@ const loot = [
   { shotgun: 1, shells: 6 }, { kits: 1, food: 1 }, { backpack: 1, bandage: 1 },
   { crossbow: 1, bolts: 5 }, { knife: 1, bandage: 2 }, { rifleRounds: 9, kits: 1 },
   { carbine: 1, rifleRounds: 12 }, { pumpShotgun: 1, shells: 7 }, { sniper: 1, rifleRounds: 7 },
-  { flashlight: 1, water: 1 }, { shells: 6, bandage: 1 }, { pistol: 1, ammo: 12 },
+  { nightVision: 1, water: 1 }, { shells: 6, bandage: 1 }, { pistol: 1, ammo: 12 }, { thermalVision: 1, bandage: 1 },
 ];
 
 function contents(seed, key) {

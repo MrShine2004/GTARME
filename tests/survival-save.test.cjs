@@ -361,11 +361,12 @@ test('an equipped backpack safely retains a heavier ten-slot load and worn gear 
   send(service, 'owner', 'create', { profileKey });
   const room = service.membership.get('owner');
   const actor = room.members.get('owner');
-  Object.assign(actor, { backpack: 1, boards: 5 });
+  Object.assign(actor, { backpack: 1, boards: 4 });
   assert.equal(send(service, 'owner', 'equip', { item: 'backpack' }).self.capacity, 12);
-  Object.assign(actor, { raincoat: 1, flashlight: 1, bandage: 1, snacks: 1, thermos: 1, jacket: 1, ammo: 8, food: 1 });
+  Object.assign(actor, { raincoat: 1, nightVision: 1, bandage: 1, snacks: 1, thermos: 1, jacket: 1, ammo: 8, food: 3 });
   send(service, 'owner', 'equip', { item: 'raincoat' });
-  send(service, 'owner', 'equip', { item: 'flashlight' });
+  send(service, 'owner', 'equip', { item: 'nightVision' });
+  send(service, 'owner', 'flashlight');
   const overloaded = send(service, 'owner', 'unequip', { item: 'backpack' }).self;
   assert.match(overloaded.ack.message, /переложите/);
   assert.equal(overloaded.slots, 10);
@@ -377,7 +378,8 @@ test('an equipped backpack safely retains a heavier ten-slot load and worn gear 
   const resumed = send(new Survival(undefined, { save: open() }), 'restored', 'resume', { profileKey }).self;
   assert.deepEqual(resumed.inventory, overloaded.inventory);
   assert.equal(resumed.outerwear, 'raincoat');
-  assert.equal(resumed.handItem, 'flashlight');
+  assert.equal(resumed.handItem, 'nightVision');
+  assert.equal(resumed.flashlightOn, true);
   assert.equal(resumed.capacity, 12);
   assert.equal(resumed.slots, 10);
 });

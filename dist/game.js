@@ -1836,11 +1836,9 @@
       if (survivalWorld) requestSurvival(control);
       else if (control === 'headlights') car.headlightsOff = !car.headlightsOff;
       else car.engineOff = !car.engineOff;
-    } else if (control === 'headlights' && playerMode === 'foot' && !survivalWorld?.self.airborne) {
-      if (survivalWorld) {
-        if (survivalWorld.self.inventory?.flashlight) requestSurvival('equip', null, 'flashlight');
-        else showActivityNotice('Найдите фонарик в контейнерах.');
-      } else {
+    } else if (control === 'headlights' && playerMode === 'foot' && !survivalWorld?.self.airborne && !survivalWorld?.self.vehicle) {
+      if (survivalWorld) requestSurvival('flashlight');
+      else if (playerHealth > 0) {
         flashlightOn = !flashlightOn;
         audio?.play('flashlight');
       }
@@ -2957,7 +2955,7 @@
     if (playerHealth > 0) {
       if (playerMode === 'foot') {
         pedestrian.flashlightOn = flashlightOn;
-        pedestrian.held = flashlightOn ? 'flashlight' : streetCombat?.weapon;
+        pedestrian.held = streetCombat?.weapon || (flashlightOn ? 'flashlight' : null);
         paintPedestrian(pedestrian, carColor);
       }
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing && !car.headlightsOff });
@@ -2988,6 +2986,8 @@
   // Each rectangle is painted in the character's facing direction, from the hand forward.
   const heldItemSprites = {
     binoculars: [['#23272c', 0.35, -0.19, 0.32, 0.13], ['#23272c', 0.35, 0.06, 0.32, 0.13]],
+    nightVision: [['#344634', 0.36, -0.17, 0.32, 0.34], ['#97deb7', 0.62, -0.11, 0.08, 0.22]],
+    thermalVision: [['#30333c', 0.35, -0.12, 0.34, 0.24], ['#d77b4f', 0.60, -0.07, 0.11, 0.14]],
     flashlight: [['#23272c', 0.34, -0.085, 0.32, 0.17], ['#f8de98', 0.60, -0.11, 0.08, 0.22]],
     pistol: [['#414c50', 0.42, -0.095, 0.25, 0.13]],
     revolver: [['#624938', 0.40, -0.07, 0.17, 0.16], ['#8a9697', 0.53, -0.10, 0.13, 0.19],
@@ -3040,7 +3040,7 @@
     const angle = person.angle;
     const room = person.inside && survivalWorld?.buildings.find(({ id }) => id === person.inside);
     const lamp = { x: person.x + Math.cos(angle) * 0.48, y: person.y + Math.sin(angle) * 0.48,
-      angle, range: 24 / metersPerUnit, half: 0.46, power: Math.max(0.55, headlightStrength) };
+      angle, range: (room ? 24 : 49) / metersPerUnit, half: 0.60, power: Math.max(0.55, headlightStrength) };
     if (room) {
       const corners = [[0, 0], [room.width, 0], [room.width, room.height], [0, room.height]].map(([x, y]) => {
         const point = window.RoomGeometry.toWorld(room, x, y);
@@ -3088,6 +3088,7 @@
       return;
     }
     if (person.downed) color = '#d68f72';
+    const warmTarget = survivalWorld?.self.visionMode === 'thermal' && person.health > 0 && person.id !== survivalWorld.self.id;
     const streetRole = Object.hasOwn(streetColors, person.role) ? person.role : null;
     const down = streetRole && (person.phase === 'down' || person.health === 0);
     view.save();
@@ -3105,7 +3106,7 @@
     const variant = streetRole ? (person.look || 0) : String(person.id || color).split('')
       .reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
     const gait = person.moving && !down ? Math.sin(person.step || 0) * (person.gait === 'run' ? 0.25 : 0.16) : 0;
-    view.strokeStyle = person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
+    view.strokeStyle = warmTarget ? '#fa6436' : person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
     view.lineWidth = 0.16;
     view.lineCap = 'round';
     view.beginPath();
@@ -3121,7 +3122,8 @@
       view.fillStyle = '#798460';
       view.fillRect(-0.43, -0.13, 0.12, 0.26);
     }
-    view.fillStyle = person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : raincoat ? '#8d9d6c' : color;
+    view.fillStyle = warmTarget ? '#ffae49' :
+      person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : raincoat ? '#8d9d6c' : color;
     view.beginPath();
     view.ellipse(-0.07, 0, raincoat || person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
     view.fill();
@@ -3136,14 +3138,14 @@
       }
     }
     const hands = person.held ? 0.48 : person.zombie ? 0.31 : 0.02;
-    view.strokeStyle = person.zombie ? '#9d9a72' : '#caa482';
+    view.strokeStyle = warmTarget ? '#ffd982' : person.zombie ? '#9d9a72' : '#caa482';
     view.beginPath();
     view.moveTo(-0.04, -0.19);
     view.lineTo(hands + gait * 0.45, -0.32);
     view.moveTo(-0.04, 0.19);
     view.lineTo(hands - gait * 0.45, 0.32);
     view.stroke();
-    view.fillStyle = person.zombie ? '#a3ab7b' : ['#e7c29b', '#c3956d', '#bc8761'][variant % 3];
+    view.fillStyle = warmTarget ? '#fff5cb' : person.zombie ? '#a3ab7b' : ['#e7c29b', '#c3956d', '#bc8761'][variant % 3];
     view.beginPath();
     view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
     view.fill();
@@ -4792,14 +4794,15 @@
     const actor = activeActor();
     const lightButton = byId('lightToggle'), engineButton = byId('engineToggle');
     const vehicleControls = driverControls();
-    const footLight = playerMode === 'foot' && !survivalWorld?.self.airborne && !survivalWorld?.self.vehicle;
+    const footLight = playerMode === 'foot' && (survivalWorld?.self.health ?? playerHealth) > 0 &&
+      !survivalWorld?.self.airborne && !survivalWorld?.self.vehicle;
     lightButton.hidden = !vehicleControls && !footLight;
     engineButton.hidden = !vehicleControls;
     const lightLabel = vehicleControls ? 'Фары' : 'Фонарик';
     lightButton.title = lightLabel + ' (L)';
     lightButton.setAttribute('aria-label', lightLabel);
     lightButton.setAttribute('aria-pressed', String(vehicleControls ? !vehicleControls.headlightsOff :
-      survivalWorld ? survivalWorld.self.handItem === 'flashlight' : flashlightOn));
+      survivalWorld ? survivalWorld.self.flashlightOn : flashlightOn));
     engineButton.title = 'Двигатель (K)';
     engineButton.setAttribute('aria-label', 'Двигатель');
     engineButton.setAttribute('aria-pressed', String(Boolean(vehicleControls && !vehicleControls.engineOff)));
@@ -5054,6 +5057,7 @@
       timeLabel.dateTime = new Date(worldTime).toISOString();
     }
     if (!mapOpen) {
+      const visionMode = survivalWorld?.self.visionMode;
       const moon = sun.night > 0 ? window.WeatherView.moonlight(worldTime, lat, lon).intensity : 0;
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
         Number(weatherEffects.value) / 100, graphics.particles, moon, (ctx, darkness, fixtures, urbanGlow) => {
@@ -5061,8 +5065,16 @@
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
-          darkness, fixtures, conditions, headlamps, localHour < 5, urbanGlow);
+          darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
+          fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });
+      if (visionMode) {
+        view.save();
+        view.setTransform(ratio, 0, 0, ratio, 0, 0);
+        view.fillStyle = visionMode === 'night' ? 'rgba(77,170,102,0.18)' : 'rgba(38,59,103,0.25)';
+        view.fillRect(0, 0, viewportWidth, viewportHeight);
+        view.restore();
+      }
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
     if (now - lastMap > 78 || !lastMap) {

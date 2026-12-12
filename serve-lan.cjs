@@ -220,7 +220,7 @@ function activePlayers(exploring = false, viewer, far) {
     }
     const { updated, respawnAt, sessionToken, exploring: mode, combat, vehicleCorrection, policeImpact, ...player } = state;
     active.push({ id, poseTime: updated, ...(exploring ? exploration.fleet : fleet).present(id, player),
-      held: player.mode === 'foot' && player.health > 0 ? (player.flashlightOn ? 'flashlight' : !exploring ? combat?.weapon : null) : null });
+      held: player.mode === 'foot' && player.health > 0 ? ((!exploring && combat?.weapon) || (player.flashlightOn ? 'flashlight' : null)) : null });
   }
   return active;
 }

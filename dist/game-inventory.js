@@ -8,7 +8,7 @@
 
   function equipmentSlot(item) {
     const definition = itemData[item];
-    if (definition?.weapon || definition?.optics || definition?.light) return 'hands';
+    if (definition?.weapon || definition?.optics) return 'hands';
     if (definition?.equipment === 'outerwear') return 'clothes';
     if (definition?.equipment === 'pack') return 'pack';
     return null;

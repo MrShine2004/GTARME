@@ -573,20 +573,52 @@ test('a flashlight adds a forward beam in darkness while retaining ambient side 
   send('create');
   const room = service.membership.get('observer');
   const observer = room.members.get('observer');
-  Object.assign(observer, { flashlight: 1, visibility: 0.50, angle: 0 });
+  Object.assign(observer, { knife: 1, visibility: 0.50, angle: 0 });
+  send('equip', { item: 'knife' });
   let blocked = false;
   room.area = { ...room.area, wall: () => blocked ? 15 : null };
   const zombie = (id, dx, dy) => ({ id, x: observer.x + dx, y: observer.y + dy, inside: null, angle: 0, health: 2 });
   room.zombies = [zombie(71, 43, 0), zombie(72, 0, 43), zombie(73, 0, 15)];
   assert.deepEqual(service.snapshot(room, observer).zombies.map(({ id }) => id), [73]);
-  const equipped = send('equip', { item: 'flashlight' });
-  assert.equal(equipped.self.handItem, 'flashlight');
+  const equipped = send('flashlight');
+  assert.equal(equipped.self.handItem, 'knife');
+  assert.equal(equipped.self.flashlightOn, true);
+  assert(!('flashlight' in equipped.self.inventory));
   assert.equal(equipped.self.sight, 31);
   assert(equipped.self.beamSight > equipped.self.sight);
   assert.equal(equipped.self.optics, false);
   assert.deepEqual(equipped.zombies.map(({ id }) => id), [71, 73]);
+  assert.equal(send('flashlight').self.flashlightOn, false);
+  send('flashlight');
   blocked = true;
   assert(!service.snapshot(room, observer).zombies.length);
+});
+
+test('night optics and thermal optics are separate loot and never reveal actors behind a wall', () => {
+  const service = new Survival();
+  let serial = 0;
+  const send = (action, item) => service.sync('observer', {
+    survivalCommand: { id: String(++serial), action, item },
+  }, 30000, true);
+  send('create');
+  const room = service.membership.get('observer');
+  const observer = room.members.get('observer');
+  Object.assign(observer, { visibility: 0.32, angle: 0, nightVision: 1 });
+  let blocked = false;
+  room.area = { ...room.area, wall: () => blocked ? 12 : null };
+  room.zombies = [{ id: 76, health: 2, angle: 0, x: observer.x + 45, y: observer.y, inside: null }];
+  assert.equal(send('equip', 'thermalVision').self.visionMode, undefined);
+  assert.equal(service.snapshot(room, observer).zombies.length, 0);
+  const night = send('equip', 'nightVision');
+  assert.equal(night.self.visionMode, 'night');
+  assert.equal(night.zombies.length, 1);
+  observer.thermalVision = 1;
+  const thermal = send('equip', 'thermalVision');
+  assert.equal(thermal.self.visionMode, 'thermal');
+  assert.equal(thermal.zombies.length, 1);
+  blocked = true;
+  assert.equal(service.snapshot(room, observer).zombies.length, 0);
+  assert.equal(send('unequip', 'thermalVision').self.visionMode, undefined);
 });
 
 test('an equipped crowbar removes barricade boards with wear and a cooldown', () => {
