@@ -24,6 +24,12 @@
     return mix(slush, Math.min(material.grip, 0.12), part('ice'));
   }
 
+  function snowResistance(depth, clearance, flotation = 1) {
+    if (!(depth > 0)) return 0;
+    const penetration = depth / Math.max(0.06, clearance * flotation);
+    return 0.026 * clamp(penetration, 0, 1) + 0.115 * clamp((penetration - 0.72) / 2.4, 0, 1);
+  }
+
   const ratios = {
     4: [3.67, 2.10, 1.36, 1],
     5: [3.67, 2.10, 1.36, 1, 0.82],
@@ -99,11 +105,14 @@
         const surface = segmentSurface(x, y);
         contact.push(surface);
         const material = surfaces[surface] || surfaces.grass;
-        const conditions = input.surfaceConditions?.(x, y) || weather;
+        const conditions = input.surfaceConditions?.(x, y, surface) || weather;
         let grip = gripFor(surface, conditions);
         if (input.assist === 'arcade') grip = Math.max(grip, material.grip * 0.8);
         const allTerrain = clamp((model.groundClearanceM - 0.14) * 4, 0, 0.44);
         if (material.drag >= 0.03) grip *= 1 + allTerrain * 0.43;
+        const depth = surface === 'lakeIce' ? 0 : conditions.snowDepth;
+        const snowLoad = snowResistance(depth, model.groundClearanceM);
+        grip *= 1 - snowLoad * 1.8;
         if (!front && (input.brake || input.drift && Math.abs(input.turn) > 0.1 && speed > 7)) grip *= input.brake ? 0.54 : 0.73;
         const limit = normalLoad * grip;
         const vx = speed - yaw * dy;
@@ -113,12 +122,12 @@
         const rough = Math.max(0, material.drag - 0.02) * (Math.abs(longitudinal) / 19) ** 2;
         const snowDrag = clamp(conditions.snow || 0, 0, 1) * (1 - clamp(conditions.ice || 0, 0, 1) * 0.65) *
           (material.drag >= 0.03 ? 0.026 : 0.012);
-        const rolling = (material.drag + rough) * (1 - allTerrain * 0.5) + snowDrag +
+        const rolling = (material.drag + rough) * (1 - allTerrain * 0.5) + snowDrag + snowLoad +
           (conditions.wet || 0) * material.drag * 0.22;
         let fx = -normalLoad * rolling * clamp(longitudinal / 0.45, -1, 1);
         if (powered && !braking && (throttle > 0 || throttle < 0 && speed > -8)) {
           const driveLimit = limit * (assisted ? 0.93 - Math.abs(input.turn) * 0.16 : 1.08);
-          fx += clamp(throttle * drivingForce * powerShare * (throttle < 0 ? 0.62 : 1), -driveLimit, driveLimit);
+          fx += clamp(throttle * drivingForce * powerShare * (throttle < 0 ? 0.88 : 1), -driveLimit, driveLimit);
         }
         if (braking || input.brake && !front) {
           const brakeForce = limit * (braking ? (front ? (assisted ? 0.94 : 1.1) : 0.88) : 0.91);
@@ -290,7 +299,7 @@
     return { steps, remainder: Math.max(0,accumulated-steps/120) };
   }
 
-  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission };
+  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission, snowResistance };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DrivePhysics = api;
 })();

@@ -56,6 +56,29 @@ test('the VAZ-2107 starts normally on snow and still struggles on exposed ice', 
   assert(runVaz(frozen, 26).speed * 3.6 > 30);
 });
 
+test('snow depth changes acceleration, cornering and braking at independent wheel contacts', () => {
+  const { step, snowResistance } = window.DrivePhysics;
+  const snow = snowDepth => ({ temperature: -5, snow: 0.6, snowDepth });
+  const shallow = () => snow(0.055), deep = () => snow(0.52);
+  const run = (surfaceConditions, initialSpeed, throttle, turn = 0, duration = 1.8) => {
+    const pose = { x: 0, y: 0, angle: 0, speed: initialSpeed, drift: 0, yawRate: 0, steering: 0, accel: 0 };
+    for (let i = 0; i < duration * 100; i++) {
+      Object.assign(pose, step(pose, window.DriveCars.models.vaz2107, 0.01, () => 'asphalt', {},
+        { throttle, turn, metersPerUnit: 1, assist: 'realistic', surfaceConditions }));
+      if (initialSpeed > 0 && throttle < 0 && pose.speed < 0.15) break;
+    }
+    return pose;
+  };
+  assert(run(shallow, 0, 1).speed > run(deep, 0, 1).speed);
+  assert(run(deep, 0, -1).speed < -0.5);
+  assert(run(deep, 9, -1).x > run(shallow, 9, -1).x);
+  assert(run(shallow, 10, 0, 0.8, 0.65).angle > run(deep, 10, 0, 0.8, 0.65).angle);
+  const left = run((x, y) => y < 0 ? deep() : shallow(), 7, 0);
+  const right = run((x, y) => y > 0 ? deep() : shallow(), 7, 0);
+  assert(left.angle < -0.01 && right.angle > 0.01);
+  assert(snowResistance(0.4, 0.22) < snowResistance(0.4, 0.14));
+});
+
 test('arcade snaps to the steering input without turning a stationary car', () => {
   const weather = { snow: 1 };
   const basic = runVaz(weather, 0.15, { turn: 1 }, { speed: 8 });

@@ -4,9 +4,10 @@ const { createHash } = require('node:crypto');
 const Fleet = require('./fleet.cjs');
 const { emit } = require('./survival-sound.cjs');
 const { district } = require('./world-geography.cjs');
-const { gradeAt } = require('./world-environment.cjs');
+const { gradeAt, heightAt } = require('./world-environment.cjs');
 const { models } = require('./dist/car-models.js');
 const physics = require('./dist/driving-physics.js');
+const surfaceWeather = require('./dist/surface-weather.js');
 const { moveBody } = require('./dist/vehicle-contacts.js');
 const { containsBuilding } = require('./dist/geography.js');
 const { boardingRange, capacity, exitPositions } = require('./dist/vehicle-seats.js');
@@ -15,6 +16,23 @@ const parking = [...require('./dist/neighborhood-transport.js'), ...require('./d
 
 const meters = district.metersPerUnit || 1;
 const neutral = { wet: 0, snow: 0, ice: 0 };
+const groundWeatherByArea = new WeakMap();
+
+function weatherSurfaceFor(area) {
+  let surface = groundWeatherByArea.get(area);
+  if (!surface) {
+    surface = surfaceWeather.create({
+      ground: (x, y) => surfaceAt(area, x, y),
+      clear: area.dry,
+      elevation: heightAt,
+      sheltered: (x, y) => area.nearbyShapes?.({ left: x - 5, right: x + 5, top: y - 5, bottom: y + 5 })
+        .some(({ bounds }) => x >= bounds.left - 5 && x <= bounds.right + 5 &&
+          y >= bounds.top - 5 && y <= bounds.bottom + 5) ? 1 : 0.18,
+    });
+    groundWeatherByArea.set(area, surface);
+  }
+  return surface;
+}
 const van = { massKg: 2020, lengthM: 5.4, widthM: 2.0, wheelbaseM: 3.2, trackM: 1.67, drive: 'rwd',
   powerKw: 77, torqueNm: 230, topSpeedKph: 110, zeroTo100Seconds: 24, groundClearanceM: 0.18 };
 const localCars = {
@@ -389,11 +407,18 @@ function runOver(room, vehicle, model, from, to, now, onImpact) {
 function tickTransport(room, conditions, now, dt, localConditions = () => conditions, onImpact = () => {}) {
   if (!dt) return;
   const { area, fleet, members } = room;
+  const updatedClimate = new Set();
   for (const v of fleet.byDriver.values()) {
     const driver = members.get(v.driver);
     if (!driver) continue;
     const local = localConditions(v);
     const weather = local ? { ...neutral, ...local } : neutral;
+    const groundWeather = Number.isFinite(weather.temperature) ? weatherSurfaceFor(area) : null;
+    if (groundWeather) {
+      const zone = surfaceWeather.regionKey(v.x, v.y);
+      groundWeather.update(updatedClimate.has(zone) ? 0 : dt, v.x, v.y, weather);
+      updatedClimate.add(zone);
+    }
     if (area.permitsIce) {
       if (area.dry(v.x, v.y)) v.lastIceShore = { x: v.x, y: v.y, angle: v.angle };
       else if (v.lastIceShore && !area.permitsIce(v.x, v.y, weather, 3)) {
@@ -410,7 +435,7 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
     if (!x && !y) driver.seatBrake = false;
     const throttle = !v.engineOff && !brake && !driver.seatBrake && (v.fuel > 0 && v.condition > 0 || manualGear != null && y > 0) ? -y : 0;
     const input = { throttle, brake: brake || driver.seatBrake || v.condition <= 0 || Boolean(v.engineOff && y > 0), turn: x * (v.ramp ? 0.87 : 1),
-      metersPerUnit: meters, manualGear, grade: gradeAt };
+      metersPerUnit: meters, manualGear, grade: gradeAt, surfaceConditions: groundWeather?.at };
     const count = Math.ceil(dt / 0.02), step = dt / count;
     let pose = current;
     let collision;

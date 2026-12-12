@@ -22,6 +22,8 @@
       (values[i + data.columns] * (1 - t) + values[i + data.columns + 1] * t) * s;
   }
 
+  const regionKey = (x, y) => `${Math.floor(x / 8500)}:${Math.floor(y / 8500)}`;
+
   function create({ ground, clear, sheltered, elevation, workBudgetMs = 0, clock = () => performance.now(),
     canvas = typeof document === 'undefined' ? null : () => document.createElement('canvas') }) {
     const patches = new Map(), regions = new Map(), terrainTiles = new Map();
@@ -29,7 +31,7 @@
     let current = { wet: 0, snow: 0, ice: 0, melt: 0, depth: 0 };
 
     function update(dt, x, y, weather) {
-      const key = `${Math.floor(x / 8500)}:${Math.floor(y / 8500)}`;
+      const key = regionKey(x, y);
       if (!Number.isFinite(weather.temperature)) return;
       if (!regions.has(key)) {
         if (regions.size >= 24) regions.delete(regions.keys().next().value);
@@ -90,29 +92,22 @@
     function driftHeight(p, drift) {
       return Math.min(1.7, current.depth * (1 + drift * (2 + 2.5 * p.lee)));
     }
+    const hasDrift = (p) => !p.paved && p.r <= 0.32;
 
     function snowHeightAt(x, y) {
       if (current.depth < 0.015 || !clear(x, y)) return 0;
-      const material = ground(x, y);
-      const pavement = material === 'asphalt' || material === 'stone';
-      let height = current.depth * (pavement ? 0.22 : 0.84);
-      const col = Math.floor(x / step), row = Math.floor(y / step);
-      for (let i = col - 1; i <= col + 1; i++) for (let j = row - 1; j <= row + 1; j++) {
-        const p = get(i, j);
-        const gap = Math.hypot(x - p.x, (y - p.y) / p.aspect);
-        if (p.paved || gap >= p.radius * 0.53) continue;
-        const drift = layers(p).drift;
-        if (drift > 0.055) height = Math.max(height,
-          driftHeight(p, drift) * (1 - 0.72 * (gap / (p.radius * 0.53)) ** 2));
-      }
-      return height;
+      return at(x, y).snowDepth;
     }
 
-    function at(x, y) {
-      if (current.wet + current.snow + current.ice + current.melt < 0.015) return { wet: 0, snow: 0, ice: 0, slush: 0 };
-      const material = ground(x, y);
+    function at(x, y, material) {
+      if (current.wet + current.snow + current.ice + current.melt < 0.015 && current.depth < 0.015) {
+        return { wet: 0, snow: 0, ice: 0, slush: 0, snowDepth: 0 };
+      }
+      material ??= ground(x, y);
       const paved = material === 'asphalt' || material === 'stone';
-      const result = { wet: current.wet * 0.36, snow: current.snow * (paved ? 0.15 : 0.37), ice: current.ice * 0.25, slush: 0 };
+      const depth = material === 'lakeIce' || current.depth < 0.015 ? 0 : current.depth;
+      const result = { wet: current.wet * 0.36, snow: current.snow * (paved ? 0.15 : 0.37),
+        ice: current.ice * 0.25, slush: 0, snowDepth: depth * (paved ? 0.22 : 0.84) };
       const ix = Math.floor(x / step), iy = Math.floor(y / step);
       for (let i = ix - 1; i <= ix + 1; i++) for (let j = iy - 1; j <= iy + 1; j++) {
         const p = get(i, j);
@@ -121,6 +116,9 @@
         const state = layers(p);
         result.wet = Math.max(result.wet, state.damp, reach < 0.69 ? cap(state.puddle * 2.3 + state.damp) : 0);
         result.snow = Math.max(result.snow, state.cover, reach < 0.53 ? cap(state.drift + state.cover) : 0);
+        if (depth && !paved && hasDrift(p) && reach < 0.53 && state.drift > 0.055) {
+          result.snowDepth = Math.max(result.snowDepth, driftHeight(p, state.drift) * (1 - 0.72 * (reach / 0.53) ** 2));
+        }
         if (reach < 0.83) result.ice = Math.max(result.ice, state.ice);
         if (reach < 0.8) result.slush = Math.max(result.slush, state.slush);
       }
@@ -221,7 +219,7 @@
           if (p.radius <= 0.75) continue;
           const state = layers(p);
           for (const [kind, size, color, strength] of shapes) {
-            if (canvas && (kind === 'damp' || kind === 'cover' || kind === 'drift' && (p.paved || p.r > 0.32))) continue;
+            if (kind === 'drift' && !hasDrift(p) || canvas && (kind === 'damp' || kind === 'cover')) continue;
             if (state[kind] < 0.055) continue;
             const intensity = kind === 'damp' || kind === 'cover' ? coverIntensity : 1;
             if (!intensity) continue;
@@ -284,5 +282,5 @@
     }
     return { update, at, snowHeightAt, paint, invalidate, resetClimate };
   }
-  return { create, elevationAt };
+  return { create, elevationAt, regionKey };
 });

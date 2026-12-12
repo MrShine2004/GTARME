@@ -32,4 +32,8 @@ if __name__ == '__main__':
         "JSON.stringify(require('./dist/landmark-regions.js').layout(require('./dist/volga-regions.js').extent).regions)"],
         encoding='utf-8'))
     grids = [build(region, source) for region in regions]
-    Path('dist/landmark-elevation.js').write_text('window.LandmarkElevation = ' + json.dumps(grids, separators=(',', ':')) + ';\n', encoding='utf-8')
+    Path('dist/landmark-elevation.js').write_text(
+        '((data) => {\n'
+        "  if (typeof module === 'object' && module.exports) module.exports = data;\n"
+        '  else window.LandmarkElevation = data;\n'
+        '})(\n' + json.dumps(grids, separators=(',', ':')) + '\n);\n', encoding='utf-8')

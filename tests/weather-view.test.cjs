@@ -355,7 +355,11 @@ test('turning off continuous snow keeps local drifts and physical cover', () => 
   assert(ground.at(5, 10).snow > 0.15, 'the physical snow state is unchanged');
   ground.update(600, 0, 0, { temperature: -8, snow: 1, snowDepth: 0.4 });
   let deepest = 0;
-  for (let x = -20; x <= 20; x++) for (let y = -20; y <= 20; y++) deepest = Math.max(deepest, ground.snowHeightAt(x, y));
+  for (let x = -20; x <= 20; x++) for (let y = -20; y <= 20; y++) {
+    const depth = ground.snowHeightAt(x, y);
+    assert.equal(depth, ground.at(x, y).snowDepth);
+    deepest = Math.max(deepest, depth);
+  }
   assert(deepest > 0.5 && deepest <= 1.7, 'sheltered snow banks rise above the regional depth');
   ground.update(600, 0, 0, { temperature: 12, snow: 0, snowDepth: 0 });
   assert.equal(ground.snowHeightAt(5, 10), 0, 'snow depth melts away as the weather warms');
