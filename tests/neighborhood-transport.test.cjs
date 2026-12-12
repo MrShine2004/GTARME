@@ -8,11 +8,12 @@ const Fleet = require('../fleet.cjs');
 const { shotBlocked } = require('../building-geometry.cjs');
 const sites = require('../dist/neighborhood-transport.js');
 const utilitySites = require('../dist/utility-transport.js');
+const { WinterTransport } = require('../dist/winter-transport.js');
 
 function mount(type, surface, conditions = {}, blocked = () => false) {
   const site = { type, id: 'shared', name: 'Test', x: 200, y: 200, angle: 0 };
   const element = () => ({ append() {}, addEventListener() {}, setAttribute() {} });
-  const window = {};
+  const window = { WinterTransport, DrivePhysics: require('../dist/driving-physics.js') };
   vm.runInNewContext(fs.readFileSync(require.resolve('../dist/world-actors.js'), 'utf8'), {
     window, document: { createElement: element, querySelector: element },
   });
@@ -20,7 +21,7 @@ function mount(type, surface, conditions = {}, blocked = () => false) {
   const actors = window.WorldActors.create({
     district: { width: 1000, height: 1000, spawn: { x: 12, y: 12, angle: 0 } },
     blocked, onNotice() {}, action: (name) => keys.includes(name), surfaceAt: () => surface,
-    weather: () => conditions,
+    weather: () => conditions, snowDepthAt: () => conditions.snowDepth || 0,
   });
   actors.setFleet([site]);
   assert(actors.mountShared(site.id));
@@ -68,6 +69,24 @@ test('utility vehicles have terrain-specific handling and can back away from a w
     drive(2, 'down');
     assert(actors.active.speed < 0);
     assert(actors.active.x < stop - 1);
+    drive(3, 'brake');
+    assert(actors.exit({}));
+  }
+});
+
+test('snowmobile reaches trail speed and tracked carrier keeps traction in deep snow', () => {
+  const trail = { snow: 0.9, snowDepth: 0.16 };
+  const deep = { snow: 0.9, snowDepth: 0.85 };
+  assert(ride('snowmobile', 'grass', trail) > ride('snowmobile', 'asphalt', {}) * 2);
+  assert(ride('snowcat', 'grass', deep) > ride('tractor', 'grass', deep) * 1.8);
+  for (const type of Object.keys(WinterTransport.types)) {
+    const { actors, drive } = mount(type, 'grass', deep, x => x >= 220);
+    drive(6, 'up');
+    const stop = actors.active.x;
+    assert.equal(actors.active.speed, 0);
+    drive(2, 'down');
+    assert(actors.active.x < stop - 1);
+    assert(actors.active.speed < 0);
     drive(3, 'brake');
     assert(actors.exit({}));
   }

@@ -1638,7 +1638,7 @@
   const worldActors = window.WorldActors.create({
     district, action, blocked: pedestrianBlocked, isWater: (x, y) => !dry(x, y) && frozenWaterAt(x, y) < 2,
     onNotice: showActivityNotice, surfaceAt, gradeAt: groundGrade,
-    weather: activeWeather,
+    weather: activeWeather, snowDepthAt: groundWeather.snowHeightAt,
     driveAssist: () => exploring ? byId('explorationAssist').value : 'balanced',
     manualGear: () => manualGearboxInput.checked ? requestedGear : null,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
@@ -5696,7 +5696,7 @@
     explorationVehicle.append(choice);
   }
   for (const [type, spec] of Object.entries(window.WorldActors.types)) {
-    if (type === 'car' || !['bicycle','mountainbike','scooter','motorcycle','van','tractor','plane','helicopter','skis','jetski','motorboat','kayak'].includes(type)) continue;
+    if (!spec.controls) continue;
     const choice = document.createElement('option');
     choice.value = type;
     choice.textContent = spec.name;

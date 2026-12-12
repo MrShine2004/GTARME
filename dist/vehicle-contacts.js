@@ -9,6 +9,7 @@
     bicycle: shape(1.75, 0.55, 88), mountainbike: shape(1.8, 0.68, 92), scooter: shape(1.84, 0.7, 173),
     motorcycle: shape(2.16, 0.8, 213), van: shape(5.4, 2, 2020), tractor: shape(4.2, 1.98, 3900),
     plane: shape(7.3, 9.5, 990), helicopter: shape(7.2, 2.1, 1100), skis: shape(1.82, 0.55, 80),
+    snowmobile: shape(3.1, 1.24, 305), snowcat: shape(4.0, 2.18, 2450),
     jetski: shape(3, 1.16, 330), motorboat: shape(4.4, 1.64, 550), kayak: shape(3.4, 0.72, 103),
   };
   const dimensions = (vehicle) => vehicle.type && vehicle.type !== 'car'

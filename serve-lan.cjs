@@ -175,7 +175,7 @@ const carModels = new Set([
   'sport', 'suv', 'taxi',
 ]);
 const transportTypes = new Set(['bicycle', 'mountainbike', 'scooter', 'motorcycle', 'van', 'tractor',
-  'plane', 'helicopter', 'skis', 'jetski', 'motorboat', 'kayak']);
+  'plane', 'helicopter', 'skis', 'jetski', 'motorboat', 'kayak', ...Object.keys(require('./dist/winter-transport.js').WinterTransport.types)]);
 
 // --- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ---
 function ipv4Bits(address) {

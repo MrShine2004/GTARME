@@ -4,15 +4,17 @@ const { randomUUID } = require('node:crypto');
 const { capacity, boardingRange, exitPositions } = require('./dist/vehicle-seats.js');
 const { dimensions, trafficContact } = require('./dist/vehicle-contacts.js');
 const { resolveMotion } = require('./dist/driving-physics.js');
+const { WinterTransport } = require('./dist/winter-transport.js');
 const defaults = require('./fleet-sites.json');
 const { extent } = require('./dist/volga-regions.js');
 const locations = require('./dist/landmark-regions.js').layout(extent);
 const allSites = [...defaults.sites, ...require('./dist/water-transport.js'), ...require('./dist/neighborhood-transport.js'),
-  ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js'), ...require('./dist/landmark-activities.js').flatMap(region => region.sites)];
+  ...require('./dist/utility-transport.js'), ...require('./dist/river-transport.js'), ...WinterTransport.sites,
+  ...require('./dist/landmark-activities.js').flatMap(region => region.sites)];
 const caps = { car: 24, bicycle: 16, scooter: 10, motorcycle: 12, van: 8, tractor: 6,
-  mountainbike: 12, skis: 14, plane: 10, helicopter: 10, jetski: 12, motorboat: 12, kayak: 12 };
+  mountainbike: 12, skis: 14, plane: 10, helicopter: 10, jetski: 12, motorboat: 12, kayak: 12, snowmobile: 6, snowcat: 4 };
 const localRanges = { car: 2500, bicycle: 1800, scooter: 1500, motorcycle: 2000, van: 2200, tractor: 2900,
-  jetski: 2300, motorboat: 2300, kayak: 1900 };
+  jetski: 2300, motorboat: 2300, kayak: 1900, snowmobile: 3200, snowcat: 3200 };
 const carModels = ['vaz2107', 'rio', 'niva', 'solaris', 'logan', 'corolla', 'focus', 'vaz', 'polo', 'duster'];
 const colors = ['#72584a', '#4a696b', '#a9a092', '#8b6e64'];
 const airborne = (type) => type === 'plane' || type === 'helicopter';
@@ -22,6 +24,7 @@ const pose = ({ x, y, angle }) => ({ x, y, angle });
 const localReserve = new Set(['car', 'bicycle', 'mountainbike', 'scooter', 'motorcycle', 'van', 'tractor', 'jetski', 'motorboat', 'kayak']);
 const parkedAtSite = (vehicle, site) => site && distance(vehicle, site) <= (watercraft(vehicle) ? 8 : 35);
 const maxSiteVehicles = 56;
+const maxWinterVehicles = 6;
 
 class Fleet {
   constructor({ sites = allSites, width = locations.width, height = locations.height, idleMs = 180000, exitClear = () => true } = {}) {
@@ -258,9 +261,16 @@ class Fleet {
     }
     // Give small groups a chance to get a vehicle before stocking larger groups.
     demand.sort((a, b) => a.region.length - b.region.length);
-    let siteBudget = maxSiteVehicles - [...this.vehicles.values()].filter((vehicle) => this.siteById.has(vehicle.siteId)).length;
+    let siteBudget = maxSiteVehicles, winterBudget = maxWinterVehicles;
+    for (const vehicle of this.vehicles.values()) {
+      if (!this.siteById.has(vehicle.siteId)) continue;
+      if (WinterTransport.types[vehicle.type]) winterBudget--;
+      else siteBudget--;
+    }
     for (const { type, cap, range, region } of demand) {
-      if (siteBudget <= 0) break;
+      const winter = Boolean(WinterTransport.types[type]);
+      const budget = winter ? winterBudget : siteBudget;
+      if (budget <= 0) continue;
       const nearby = (point) => region.reduce((best, player) => Math.min(best, distance(point, player)), Infinity);
       const live = [...this.vehicles.values()].filter((vehicle) => vehicle.type === type);
       const candidates = this.sitesByType.get(type)
@@ -273,18 +283,20 @@ class Fleet {
       const base = localReserve.has(type) || airborne(type) ? 2 : 1;
       const target = Math.min(airborne(type) ? 6 : 12, Math.max(base, cluster) +
         Math.floor(region.length / (airborne(type) ? 5 : 2)));
-      let deficit = Math.min(target - stock, cap - live.length, siteBudget, 72 - this.vehicles.size);
+      let deficit = Math.min(target - stock, cap - live.length, budget, 72 - this.vehicles.size);
       if (deficit <= 0) continue;
       candidates
         .sort((a, b) => a.distance + Number(a.used) * 150 - b.distance - Number(b.used) * 150);
       for (const { site } of candidates) {
         const clearance = airborne(type) ? 75 : 10;
         if (!this.cooldown.has(site.id) && !this.npc?.reservesSite?.(site) &&
+            (!winter || this.exitClear(site)) &&
             ![...this.vehicles.values()].some((vehicle) => distance(vehicle, site) < clearance) &&
             ![...this.personal.values()].some((vehicle) => vehicle.materialized && distance(vehicle, site) < clearance) &&
             !everyone.some((player) => distance(player, site) < 2)) {
           this.spawn(site, now);
-          siteBudget--;
+          if (winter) winterBudget--;
+          else siteBudget--;
           if (!--deficit) break;
         }
       }

@@ -21,6 +21,7 @@
     helicopter: { name: 'Вертолёт', icon: 'ВТ', color: '#97e1e2',
       controls: 'Shift подъём · пробел снижение · W/S полёт · S толкать назад на земле · A/D курс' },
     skis: { name: 'Лыжи', icon: 'Л', color: '#e0eef4', speed: 6.5, accel: 2.5, turn: 2.35, controls: 'W вперёд · S назад · A/D поворот · пробел тормоз · T восстановиться' },
+    ...window.WinterTransport?.types,
     jetski: { name: 'Гидроцикл', icon: 'Гц', color: '#70cbdf', speed: 15.5, accel: 4.7, turn: 1.85,
       water: { width: 0.62, reverse: 3.1, brake: 8, coast: 2.2, boost: true },
       controls: 'W вперёд · S задний ход · A/D руль · пробел тормоз' },
@@ -122,6 +123,22 @@
       line(ctx, -3.75, 0, 3.75, 0, 0.24, blade);
       line(ctx, 0, -3.75, 0, 3.75, 0.21, blade);
       oval(ctx, 0, 0, 0.25, 0.25, color);
+    } else if (type === 'snowmobile') {
+      for (const side of [-1, 1]) {
+        line(ctx, 0.48, side * 0.49, 1.65, side * 0.55, 0.16, '#293d43');
+        line(ctx, 1.4, side * 0.55, 1.65, side * 0.55, 0.09, '#d7e8eb');
+      }
+      polygon(ctx, [[1.14, 0], [0.62, -0.46], [-1.34, -0.36], [-1.34, 0.36], [0.62, 0.46]], color);
+      oval(ctx, -0.56, 0, 0.66, 0.3, '#202d36');
+      line(ctx, 0.15, -0.33, 0.15, 0.33, 0.1, '#283d43');
+    } else if (type === 'snowcat') {
+      for (const side of [-1, 1]) {
+        line(ctx, -1.84, side * 0.85, 1.68, side * 0.85, 0.53, '#28363b');
+        for (let x = -1.8; x < 1.7; x += 0.33) line(ctx, x, side * 0.64, x, side * 1.05, 0.07, '#617175');
+      }
+      polygon(ctx, [[1.83, -0.68], [-1.82, -0.64], [-1.92, 0.64], [1.83, 0.68]], color);
+      polygon(ctx, [[0.56, -0.61], [1.66, -0.53], [1.66, 0.53], [0.56, 0.61]], '#487084');
+      polygon(ctx, [[-0.18, -0.55], [-1.62, -0.56], [-1.62, 0.56], [-0.18, 0.55]], '#bd9a45');
     } else if (type === 'skis') {
       line(ctx, -0.97, -0.34, 1.11, -0.34, 0.21, '#dbeaf4');
       line(ctx, -0.97, 0.34, 1.11, 0.34, 0.21, '#dbeaf4');
@@ -235,7 +252,7 @@
   }
 
   function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, gradeAt, weather, canInteract = () => true,
-    onClaim, drawSharedCar, driveAssist = () => 'balanced', manualGear = () => null }) {
+    onClaim, drawSharedCar, driveAssist = () => 'balanced', manualGear = () => null, snowDepthAt = () => 0 }) {
     const spawn = district.spawn;
     const fallback = {
       id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
@@ -244,7 +261,8 @@
     };
     const sites = [fallback, ...(window.WorldActorSites || []), ...(window.WaterTransportSites || []),
       ...(window.NeighborhoodTransportSites || []), ...(window.UtilityTransportSites || []),
-      ...(window.RiverTransportSites || []), ...(window.LandmarkActivities || []).flatMap(r=>r.sites)].map((site) => ({
+      ...(window.RiverTransportSites || []), ...(window.WinterTransport?.sites || []),
+      ...(window.LandmarkActivities || []).flatMap(r=>r.sites)].map((site) => ({
       angle: 0, speed: 0, altitude: 0, ...site,
       checked: false, available: true,
       controls: types[site.type]?.controls, siteName: site.name, name: types[site.type]?.name || site.name,
@@ -451,12 +469,26 @@
 
     function groundMultipliers(vehicle) {
       const conditions = weather?.();
-      const axle = types[vehicle.type].axle || (vehicle.type === 'skis' ? 0 : 0.55);
+      const { clearance, flotation, axle: chassisAxle } = types[vehicle.type];
+      const axle = chassisAxle || (vehicle.type === 'skis' ? 0 : 0.55);
       const x = Math.cos(vehicle.angle) * axle;
       const y = Math.sin(vehicle.angle) * axle;
-      const front = gripAt(vehicle.type, surfaceAt?.(vehicle.x + x, vehicle.y + y), conditions);
+      const sample = (px, py) => {
+        const material = surfaceAt?.(px, py);
+        const base = gripAt(vehicle.type, material, conditions);
+        if (!flotation && (vehicle.type === 'skis' || !(conditions?.snowDepth > 0.015 || conditions?.snow > 0.015))) return base;
+        const depth = snowDepthAt(px, py);
+        if (!depth && !flotation) return base;
+        const load = window.DrivePhysics.snowResistance(depth, clearance || (chassisAxle ? 0.23 : 0.13), flotation);
+        if (!flotation) return [base[0] * (1 - 4.2 * load), base[1] * (1 - 1.8 * load)];
+        if (material === 'lakeIce') return vehicle.type === 'snowmobile' ? [0.55, 0.40] : [0.73, 0.58];
+        const cover = clamp(depth / 0.13, 0, 1);
+        return vehicle.type === 'snowmobile' ? [(0.23 + cover * 0.77) * (1 - 2 * load), (0.50 + cover * 0.46) * (1 - load)] :
+          [0.87 * (1 - 2.7 * load), 0.98 * (1 - 1.4 * load)];
+      };
+      const front = sample(vehicle.x + x, vehicle.y + y);
       if (!axle) return front;
-      const rear = gripAt(vehicle.type, surfaceAt?.(vehicle.x - x, vehicle.y - y), conditions);
+      const rear = sample(vehicle.x - x, vehicle.y - y);
       return [(front[0] + rear[0]) / 2, (front[1] + rear[1]) / 2];
     }
 
@@ -624,7 +656,7 @@
         const stopping = brake || (box ? down : down && (!drive.reverse || vehicle.speed > 0) || up && vehicle.speed < 0);
         const accelerating = up && (!box || direction && vehicle.speed * direction >= -0.2) || !box && down;
         const rate = stopping ? (drive.braking || 7) * (arcade ? Math.max(0.7, grip) : grip) * response :
-          accelerating ? drive.accel * (box?.drive ?? 1) * response : 1.5;
+          accelerating ? drive.accel * (box?.drive ?? 1) * response * clamp(speedFactor * 1.5, 0.34, 1) : 1.5;
         vehicle.speed = approach(vehicle.speed, target, (stopping ? rate : gradeRate(vehicle, target, rate)) * dt);
         const steering = drive.paving ? clamp(Math.abs(vehicle.speed) / 1.4, 0, 1) / (1 + vehicle.speed ** 2 / 370) :
           clamp(Math.abs(vehicle.speed) / 1.4, 0, 1);

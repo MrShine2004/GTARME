@@ -7,6 +7,8 @@ const path = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { sites } = require('../fleet-sites.json');
+const { WinterTransport } = require('../dist/winter-transport.js');
+const { exitPositions } = require('../dist/vehicle-seats.js');
 
 test('Node routes, shared vehicles, and cooperative survival for multiple clients', { timeout: 100000 }, async (t) => {
   const env = { ...process.env };
@@ -133,11 +135,12 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   const seats = (await snapshot(rider)).vehicles.find((v) => v.id === shuttle.id).seats;
   assert.deepEqual(seats.slice(1, 3), [rider.id, companion.id]);
 
-  for (const type of ['scooter', 'motorcycle', 'tractor', 'van', 'motorboat', 'kayak']) {
-    const mapped = mappedTransport.find((site) => site.type === type);
+  for (const type of ['snowmobile', 'snowcat', 'scooter', 'motorcycle', 'tractor', 'van', 'motorboat', 'kayak']) {
+    const mapped = [...WinterTransport.sites, ...mappedTransport].find((site) => site.type === type);
     const pose = { mode: 'foot', x: mapped.shoreX ?? mapped.x + 3, y: mapped.shoreY ?? mapped.y, angle: mapped.angle };
-    const rider = { ...first, ...pose };
-    const witness = { ...second, ...pose };
+    const winter = Boolean(WinterTransport.types[type]);
+    const rider = { ...(winter ? player(500) : first), ...pose, exploring: winter };
+    const witness = { ...(winter ? player(510) : second), ...pose, exploring: winter };
     await snapshot(rider);
     let shared;
     for (let retry = 0; retry < 10 && !shared; retry++) {
@@ -151,12 +154,27 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     assert.deepEqual(responses.map((s) => s.vehicleAck.status).sort(), ['claimed', 'unavailable']);
     const driver = responses[0].vehicleAck.status === 'claimed' ? rider : witness;
     const observer = driver === rider ? witness : rider;
+    if (winter) {
+      const ridden = await snapshot({ ...observer, vehicleCommand: { ...command('board'), seat: 1 } });
+      assert.equal(ridden.vehicleAck.status, 'boarded');
+      assert.equal(ridden.vehicles.find((v) => v.id === shared.id).seats[1], observer.id);
+    }
     const moving = { ...driver, x: mapped.x + 15 * Math.cos(mapped.angle), y: mapped.y + 15 * Math.sin(mapped.angle),
       mode: 'transport', transport: type, vehicleId: shared.id };
     await snapshot(moving);
     const view = await snapshot(observer);
     assert.equal(view.players.find((v) => v.id === driver.id).transport, type);
     assert.equal(view.vehicles.find((v) => v.id === shared.id).x, moving.x);
+    if (winter) {
+      assert.equal(view.players.find((v) => v.id === observer.id).x, moving.x);
+      await snapshot(moving);
+      const { isWater } = require('../world-geography.cjs');
+      const { buildingAt } = require('../building-geometry.cjs');
+      const exit = exitPositions(moving).find(({ x, y }) => !isWater(x, y) && !buildingAt(x, y));
+      const dismounted = await snapshot({ ...observer, mode: 'passenger', vehicleId: shared.id,
+        vehicleCommand: { ...command('release'), exit } });
+      assert.equal(dismounted.vehicleAck.status, 'released');
+    }
     const released = await snapshot({ ...driver, vehicleCommand: command('release') });
     assert.equal(released.vehicleAck.status, 'released');
     assert.equal((await snapshot(observer)).vehicles.find((v) => v.id === shared.id).driver, null);

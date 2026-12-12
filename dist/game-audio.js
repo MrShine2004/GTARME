@@ -2,6 +2,7 @@
   'use strict';
   const profiles = {
     car: [31, 118, 0.070], van: [26, 102, 0.078], tractor: [22, 92, 0.078],
+    snowmobile: [42, 155, 0.049], snowcat: [21, 86, 0.066],
     scooter: [54, 184, 0.052], motorcycle: [43, 164, 0.062],
     plane: [48, 230, 0.066], helicopter: [26, 190, 0.072],
     jetski: [42, 155, 0.061], motorboat: [35, 130, 0.063],

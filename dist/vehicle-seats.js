@@ -6,7 +6,7 @@
 
   const capacities = Object.freeze({
     car: 5, bicycle: 1, mountainbike: 1, scooter: 2, motorcycle: 2, van: 3, tractor: 1,
-    skis: 1, plane: 2, helicopter: 4, jetski: 2, motorboat: 4, kayak: 2,
+    skis: 1, plane: 2, helicopter: 4, jetski: 2, motorboat: 4, kayak: 2, snowmobile: 2, snowcat: 3,
   });
 
   function capacity(vehicle) {
