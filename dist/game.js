@@ -424,7 +424,7 @@
   }
 
   function createTerrainPattern(colors, seed) {
-    const size = 256;
+    const size = graphics === graphicsProfiles.performance ? 128 : 256;
     const texture = document.createElement('canvas');
     texture.width = size;
     texture.height = size;
@@ -433,10 +433,11 @@
     const shades = colors.map((color) => [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16)));
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const broad = valueNoise(x, y, 4, seed) * 0.42;
-        const medium = valueNoise(x, y, 16, seed + 13) * 0.28;
-        const small = valueNoise(x, y, 64, seed + 29) * 0.20;
-        const grain = valueNoise(x, y, 256, seed + 47) * 0.10;
+        const u = x * 256 / size, v = y * 256 / size;
+        const broad = valueNoise(u, v, 4, seed) * 0.42;
+        const medium = valueNoise(u, v, 16, seed + 13) * 0.28;
+        const small = valueNoise(u, v, 64, seed + 29) * 0.20;
+        const grain = valueNoise(u, v, 256, seed + 47) * 0.10;
         const value = broad + medium + small + grain;
         const shade = value < 0.5 ? 0 : 1;
         const amount = Math.min(0.58, Math.abs(value - 0.5) * 2.05);
@@ -1355,7 +1356,7 @@
         'Группа погибла. Можно выйти в меню и начать новую сессию.' :
         'Вы без сознания. Напарник рядом может поднять вас аптечкой.';
     }
-    if (!self) return setInventory(false);
+    if (!self) { if (!inventoryPanel.hidden) setInventory(false); return; }
     if (inventoryPanel.hidden) return;
     const carried = Object.entries(self.inventory);
     const outerwear = survivalItems[self.outerwear]?.label;
@@ -3223,8 +3224,9 @@
   const spawnStatus = byId('spawnStatus');
   let overviewArea = locations.primary;
   const overviewView = { x: overviewArea.right / 2, y: overviewArea.bottom / 2, zoom: 1 };
+  const names = new Intl.Collator('ru');
   const destinations = settlements.filter((place) => place.name && Number.isFinite(place.x) && Number.isFinite(place.y))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    .sort((a, b) => names.compare(a.name, b.name));
   const placesOnMap = [...destinations].sort((a, b) => placePriority(a) - placePriority(b));
   const drawnPlaces = [];
   const overviewRoadColors = ['#556762', '#8c907b', '#c4ae88'];
@@ -3284,7 +3286,37 @@
     parent.append(option);
   }
 
-  destinations.forEach((place, index) => addDestinationOption(destinationSelect, place, index));
+  // Keep the native mobile picker small even with many thousands of settlements.
+  const destinationFilter = byId('destinationFilter');
+  const results = byId('destinationResults');
+  const searchable = text => text.trim().toLowerCase().replaceAll('ё', 'е');
+  const placeIndex = new Map(destinations.map((place, index) => [place, index]));
+  const searchNames = destinations.map(place => searchable(place.name));
+  const popular = placesOnMap.slice(0, 60).map(place => placeIndex.get(place));
+  let listed = new Set();
+  function filterPlaces(selected) {
+    const query = searchable(destinationFilter.value);
+    const matches = [];
+    if (query) {
+      for (let i = 0; i < searchNames.length; i++) {
+        const pos = searchNames[i].indexOf(query);
+        if (pos >= 0) matches.push({ index: i, rank: searchNames[i] === query ? -1 : pos });
+      }
+      matches.sort((a,b) => a.rank-b.rank);
+    }
+    const ids = query ? matches.slice(0,60).map(m => m.index) : popular;
+    listed = new Set(selected === undefined ? ids : [selected, ...ids.slice(0,59)]);
+    results.replaceChildren();
+    for (const id of listed) addDestinationOption(results, destinations[id], id);
+    results.label = query ? 'Найдено ' + matches.length + (matches.length > 60 ? ' · уточните запрос' : '') : 'Крупные населённые пункты';
+  }
+  filterPlaces();
+  destinationFilter.addEventListener('input', () => {
+    filterPlaces();
+    choosePlace(null);
+    travelStatus.textContent = destinationFilter.value ? results.label : '';
+    redrawOverview();
+  });
   const mapGroups = new Map();
   for (const region of locations.regions) {
     let group = mapGroups.get(region.group);
@@ -3302,6 +3334,10 @@
   }
 
   function choosePlace(place) {
+    if (placeIndex.has(place) && !listed.has(placeIndex.get(place))) {
+      destinationFilter.value = '';
+      filterPlaces(placeIndex.get(place));
+    }
     destinationSelect.value = place ? String(destinations.indexOf(place)) : '';
     travelButton.disabled = !place;
     travelStatus.textContent = '';
@@ -3373,30 +3409,72 @@
     return chosen;
   }
 
+  // One transparent, progressively drawn overview for the primary region.
+  // Local maps and collisions keep the original rings at full precision.
+  let districtBase;
+  function paintDistrictBase(ctx) {
+    const { left, top, right, bottom } = locations.primary;
+    if (!districtBase) {
+      const canvas = document.createElement('canvas');
+      const scale = (compactTouch ? 1536 : 2304) / Math.max(right-left, bottom-top);
+      canvas.width = Math.ceil((right-left)*scale);
+      canvas.height = Math.ceil((bottom-top)*scale);
+      const pen = canvas.getContext('2d');
+      pen.setTransform(scale, 0, 0, scale, -left*scale, -top*scale);
+      function* draw() {
+        for (const layer of ['forests', 'water']) {
+          pen.fillStyle = layer === 'water' ? '#285361' : '#304839';
+          for (const feature of land[layer]) {
+            const b = feature.bounds;
+            if (Math.max(b.right-b.left,b.bottom-b.top)*scale < 0.6) continue;
+            const outline = new Path2D();
+            for (const ring of feature.rings) {
+              let [x,y] = ring[0];
+              outline.moveTo(x,y);
+              for (let i=1; i<ring.length; i++) {
+                if (i % 256 === 0) yield;
+                const point = ring[i];
+                if ((Math.abs(point[0]-x)+Math.abs(point[1]-y))*scale < 0.37) continue;
+                x = point[0]; y = point[1];
+                outline.lineTo(x,y);
+              }
+              outline.closePath();
+            }
+            pen.fill(outline, 'evenodd');
+            yield;
+          }
+        }
+      }
+      districtBase = { canvas, tasks: draw() };
+    }
+    const { canvas, tasks } = districtBase;
+    if (tasks) {
+      const deadline = performance.now() + 3;
+      do {
+        if (tasks.next().done) { districtBase.tasks = null; break; }
+      } while (performance.now() < deadline);
+      if (districtBase.tasks) redrawOverview();
+    }
+    ctx.drawImage(canvas, left, top, right-left, bottom-top);
+  }
+
   function paintMapGround(ctx, box, scale, districtView) {
     const region = districtView ? locations.primary : locations.locate((box.left + box.right) / 2, (box.top + box.bottom) / 2);
     ctx.fillStyle = region?.ground === 'sand' ? '#a58a61' : '#273733';
     ctx.fillRect(0, 0, width, height);
     paintRaster(ctx, landCover, box.left, box.top, box.right, box.bottom);
-    const features = districtView ? null : [...landIn(box.left, box.top, box.right, box.bottom)];
+    if (districtView) return paintDistrictBase(ctx);
+    const features = [...landIn(box.left, box.top, box.right, box.bottom)];
     const styles = { fields: '#4c4f35', forests: '#304839', parks: '#36523d', water: '#285361' };
-    const layers = districtView ? ['forests', 'water'] : ['fields', 'forests', 'parks', 'water'];
-    for (const layer of layers) {
+    for (const layer of ['fields', 'forests', 'parks', 'water']) {
       ctx.fillStyle = styles[layer];
-      const geometries = features ? features.filter((feature) => feature.layer === layer) : land[layer];
-      for (const feature of geometries) {
-        const b = feature.bounds;
-        if (districtView && (b.right - b.left) * scale < 0.75 && (b.bottom - b.top) * scale < 0.75) continue;
-        ctx.fill(drawPath(feature), 'evenodd');
-      }
+      for (const feature of features) if (feature.layer === layer) ctx.fill(drawPath(feature), 'evenodd');
     }
-    if (features) {
-      ctx.strokeStyle = '#3c6570';
-      for (const feature of features) {
-        if (feature.layer !== 'streams') continue;
-        ctx.lineWidth = Math.max(feature.width, 0.6 / scale);
-        ctx.stroke(drawPath(feature));
-      }
+    ctx.strokeStyle = '#3c6570';
+    for (const feature of features) {
+      if (feature.layer !== 'streams') continue;
+      ctx.lineWidth = Math.max(feature.width, 0.6 / scale);
+      ctx.stroke(drawPath(feature));
     }
   }
 
@@ -3486,7 +3564,7 @@
       ctx.beginPath();
       ctx.arc(x, y, important ? 3.2 : 2.1, 0, tau);
       ctx.fill();
-      if (placesOnMap.includes(place)) drawnPlaces.push({ place, x, y, labelX, labelY, labelWidth: label ? labelWidth : 0 });
+      if (placeIndex.has(place)) drawnPlaces.push({ place, x, y, labelX, labelY, labelWidth: label ? labelWidth : 0 });
       if (!label) continue;
       used.push({ start: labelX, end: labelX + labelWidth, y: labelY });
       ctx.lineWidth = 3.3;
@@ -3546,14 +3624,14 @@
   }
 
   function paintMap(target, full) {
-    const mapRatio = deviceRatio();
+    const mapRatio = compactTouch && !full ? Math.min(1.25, deviceRatio()) : deviceRatio();
     const { mapWidth, mapHeight } = sizeMap(target, mapRatio);
     const ctx = target.getContext('2d');
     const transform = mapTransform(mapWidth, mapHeight, full);
     const { scale, left, top } = transform;
     if (scale <= 0) return;
     const box = mapExtents(transform, mapWidth, mapHeight);
-    const districtView = full && overviewArea === locations.primary && overviewView.zoom <= 4.1;
+    const districtView = full && overviewArea === locations.primary && (overviewView.zoom <= 4.1 || scale < 0.009);
     if (full && mapOpen) {
       const imageryCamera = { x: overviewView.x, y: overviewView.y, scale, width: mapWidth, height: mapHeight, pixelRatio: mapRatio,
         raster: graphics === graphicsProfiles.performance };
@@ -4713,7 +4791,7 @@
         const status = exploring ? `Исследование · игроков: ${multiplayerPlayers.size + 1}` :
           multiplayerPlayers.size ? `В сети: ${multiplayerPlayers.size + 1} игрока` : 'В сети · вы один';
         if (label.textContent !== status) label.textContent = status;
-        if (mapOpen && lastPacketAt - lastNetworkMapDraw > 80) {
+        if (mapOpen && lastPacketAt - lastNetworkMapDraw > (compactTouch ? 220 : 100)) {
           lastNetworkMapDraw = lastPacketAt;
           redrawOverview();
         }
@@ -4999,6 +5077,7 @@
   }
 
   let physicsRemainder = 0;
+  let lastCoveredFrame = -Infinity;
   function frame(now) {
     const elapsed = lastFrame ? clamp((now - lastFrame) / 1000, 0, 0.25) : 1 / 60;
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
@@ -5066,9 +5145,25 @@
         }
       }
     }
-    if (earthOpen) {
+    // Retain the last composited scene under modal windows. The world clock,
+    // input, network tracks and streaming continue even with the map open.
+    const covered = mapOpen || settingsOpen || gameMenu.open;
+    if (mapOpen && !earthOpen && overviewImageryView && !googleOnly && imageryMode !== 'vector') {
+      localImagery.update([overviewImageryView]);
+    }
+    if (covered) {
+      if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
+      if (now - lastCoveredFrame >= 150) {
+        lastCoveredFrame = now;
+        updateSound(elapsed, activeActor());
+        updateHud();
+      }
       requestAnimationFrame(frame);
       return;
+    }
+    if (lastCoveredFrame !== -Infinity) {
+      lastCoveredFrame = -Infinity;
+      lastMap = 0;
     }
     const sceneFocus = activeActor();
     const worldTime = viewTime(now, sceneFocus);
@@ -5104,7 +5199,7 @@
         view.restore();
       }
     }
-    if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
+
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
@@ -5133,7 +5228,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target === nickname && event.code !== 'Escape') return;
+    if ((event.target === nickname || event.target === destinationFilter) && event.code !== 'Escape') return;
     if (gameMenu.open) {
       if (event.code === 'Escape') {
         event.preventDefault();

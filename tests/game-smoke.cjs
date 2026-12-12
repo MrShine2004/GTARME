@@ -338,6 +338,10 @@ assert([...imageDraws].some((filename) => filename.startsWith('worldcover-mari-e
   'fit-to-map imagery loads the other end of the republic independently of the player');
 const target=game.destinations.find((p)=>p.name==='Микряково');
 assert(target);
+assert(elements.destinationResults.children.length <= 60);
+elements.destinationFilter.value='микрЯково';
+elements.destinationFilter.dispatch('input');
+assert.equal(elements.destinationResults.children[0].textContent,target.name);
 elements.destinationSelect.value=String(game.destinations.indexOf(target));elements.destinationSelect.dispatch('change');
 assert.equal(elements.travelButton.disabled,false);
 elements.travelButton.dispatch('click');run(3);

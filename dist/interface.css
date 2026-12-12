@@ -198,3 +198,5 @@
 
 #nearbyList:not([hidden]) { display:grid; gap:.35rem; max-height:12rem; overflow:auto; }
 #nearbyList button { text-align:left; padding:.45rem .6rem; }
+
+.travel-row #destinationFilter { grid-column: 1 / -1; }

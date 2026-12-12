@@ -112,6 +112,11 @@ async function openPage(port, origin, sources, name) {
     urlPattern: `*/${filename}`, requestStage: 'Response',
   })) });
   await page.command('Page.bringToFront');
+  if (process.env.GTA_PROFILE_TOUCH) {
+    await page.command('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+    await page.command('Emulation.setTouchEmulationEnabled', { enabled: true });
+  }
+  if (process.env.GTA_SESSION) await page.command('Emulation.setCPUThrottlingRate', { rate: 4 });
   await page.command('Page.navigate', { url: origin });
   await until(() => page.evaluate('Boolean(window.driveDebug?.id && driveDebug.loaded)'));
   return page;
@@ -142,6 +147,33 @@ async function measure(page, peer, { provider, rate, quality, duration, mobile }
   if (expected !== 'vector') await until(() => page.evaluate(`driveDebug.imagery === '${expected}'`), 15_000).catch(() => {});
   if (peer) await peer.evaluate('driveDebug.restart(38, 1.2); driveDebug.hold(true)');
   await sleep(350);
+  if (process.env.GTA_SESSION) {
+    for (const phase of ['idle','walk','menu','map','drive']) {
+      const row = await page.evaluate(`new Promise(resolve => {
+        const start = performance.now(), spans = [], poses = [];
+        let last = start;
+        window.frameCosts = {}; driveDebug.scenario('${phase}');
+        function frame() {
+          const now = performance.now();
+          spans.push(now-last); last = now;
+          poses.push(driveDebug.pose());
+          if (now-start < ${duration}) return requestAnimationFrame(frame);
+          const first = poses[0], end = poses.at(-1);
+          const dist = (a,b,i) => Math.hypot(a[i]-b[i], a[i+1]-b[i+1]);
+          const p = n => Math.round(spans.sort((a,b)=>a-b)[Math.floor(n*(spans.length-1))]);
+          resolve({ costs:frameCosts, mode:end[5], imagery:driveDebug.imagery, frames:spans.length,
+            firstFrame:Math.round(spans[0]), p50:p(.5), p95:p(.95), worst:p(1),
+            over50:spans.filter(x=>x>50).length, travel:+dist(first,end,3).toFixed(2),
+            cameraMaxPx:+Math.max(...poses.map((a,i)=>dist(a,poses[i-1]||a,0)*a[2])).toFixed(2),
+            long:driveProfile.long.filter(e=>e.at>=start).sort((a,b)=>b.ms-a.ms).slice(0,1) });
+        }
+        requestAnimationFrame(frame);
+      })`);
+      console.log(JSON.stringify({ provider, phase, ...row }));
+    }
+    await page.evaluate('driveDebug.hold(false)');
+    return { errors:page.errors };
+  }
   const capture = process.env.GTA_DRIVE_PROFILE && rate > 1;
   if (capture) {
     await page.command('Profiler.enable');
@@ -230,7 +262,7 @@ async function main() {
   const chrome = await launchChrome('1280,850');
   const server = spawn(process.execPath, ['--env-file-if-exists=.env', 'serve-lan.cjs', '127.0.0.1', '0'], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MAP_PROFILE: 'standard', GOOGLE_MAPS_PERMITTED: 'true',
-      SURVIVAL_SAVE_FILE: '', GAME_TRAFFIC_DENSITY: '0' },
+      SURVIVAL_SAVE_FILE: '', GAME_TRAFFIC_DENSITY: process.env.GTA_SESSION ? '1' : '0' },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
   });
   let first, second, peerChrome;
@@ -244,10 +276,20 @@ async function main() {
     const sourceOf = (filename) => revision
       ? execFileSync('git', ['show', `${revision}:dist/${filename}`], { encoding: 'utf8' })
       : readFile(path.join('dist', filename), 'utf8');
-    const game = (await sourceOf('game.js')).replace(/\}\)\(\);\s*$/, `
+    let game = (await sourceOf('game.js')).replace(/\}\)\(\);\s*$/, `
       // Start on a straight mapped stretch of Likhatcheva Street in Kozmodemyansk.
       const profileStart = { ...car, x: 59660, y: 112523.95, angle: 0.54533 };
       window.driveDebug = {
+        scenario(name) {
+          if (mapOpen) setMap(false);
+          if (gameMenu.open) setGameMenu(false);
+          keys.clear();
+          if (name === 'walk') { toggleVehicleMode(); keys.add('KeyD'); }
+          if (name === 'menu') setGameMenu(true);
+          if (name === 'map') setMap(true);
+          if (name === 'drive') { playerMode = 'car'; keys.add('KeyW'); }
+        },
+        pose() { const a = activeActor(); return [camera.x, camera.y, camera.zoom, a.x, a.y, playerMode]; },
         get id() { return multiplayerId; },
         get loaded() { return !detailsLoading; },
         get googleRenderer() { return googleDriving.renderer; },
@@ -263,9 +305,23 @@ async function main() {
         hold(value) { if (value) keys.add('KeyW'); else keys.delete('KeyW'); },
       };
     })();`);
+    if (process.env.GTA_SESSION) {
+      game = game.replace('window.driveDebug = {', `
+        window.frameCosts = {};
+        const timed = (key, fn) => function(...args) {
+          const start = performance.now();
+          try { return fn.apply(this,args); }
+          finally {
+            const ms = performance.now()-start;
+            frameCosts[key] = Math.max(frameCosts[key] || 0, Math.round(ms));
+          }
+        };
+        ${['setMap','paintMap','paintMapGround','paintMapRoads','paintPlaceLabels','paintScene','updateHud','makeSceneTile','updateVisibility','ensureGeography','updateCar','animateSurvivors','mapTerrain.relief','nightScene.paint','groundWeather.paint','terrainWeather.form','googleDriving.update'].map(name=>name+" = timed('"+name+"',"+name+");").join('\n')}
+        window.driveDebug = {`);
+    }
     const sources = new Map([['game.js', Buffer.from(game).toString('base64')]]);
     if (revision) {
-      for (const asset of ['art.js', 'google-imagery.js', 'night-scene.js', 'motion-track.js']) {
+      for (const asset of ['art.js', 'google-imagery.js', 'night-scene.js', 'motion-track.js', 'yandex-imagery.js', 'geo-chunks.js', 'driving-physics.js']) {
         sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
       }
     }
@@ -275,7 +331,9 @@ async function main() {
         const [provider, cpu, quality, clients, screen] = spec.split(':');
         return { provider, rate: Number(cpu), quality, clients: Number(clients), mobile: screen === 'mobile', duration };
       });
+    const start = Date.now();
     first = await openPage(chrome.port, origin, sources, 'Profile-1');
+    if (process.env.GTA_SESSION) console.log({ readyMs: Date.now()-start });
     for (const scenario of scenarios) {
       if (!second && scenario.clients === 2) {
         peerChrome = await launchChrome('850,530');

@@ -240,10 +240,11 @@
             <button type="button" class="action-button" aria-expanded="false" aria-controls="nearbyList" id="nearbyActivities">Местные маршруты</button>
             <div id="nearbyList" hidden></div>
             <div class="travel-row">
-              <label for="destinationSelect">Быстрый переезд</label>
+              <input type="search" id="destinationFilter" placeholder="Поиск места" aria-label="Поиск населённого пункта" autocomplete="off">
               <div class="destination-picker">
-                <select id="destinationSelect">
+                <select id="destinationSelect" aria-label="Быстрый переезд">
                   <option value="">Выберите населённый пункт</option>
+                <optgroup id="destinationResults" label="Населённые пункты"></optgroup>
                 <optgroup id="ferryDestinations" label="Паромные причалы" hidden></optgroup>
                 </select>
               </div>
