@@ -484,6 +484,12 @@
   let imageryMode = 'auto';
   const googleOnly = window.DriveMapConfig?.googleOnly === true;
   let overviewImageryView = null;
+  let worldFallbackAt = 0, overviewFallbackAt = 0;
+  // Do not decode a second provider in parallel on a phone. Cached images
+  // remain drawable and the vector background is available immediately.
+  function fallbackDue(now, deadline) {
+    return imageryMode === 'archive' || !compactTouch || now >= deadline;
+  }
   const localImagery = window.LocalImagery.create(geoGrid, [
     ...(terrain?.satellite ? [{
       id: 'gornomariysky-summer', season: 'summer', crs: 'EPSG:4326',
@@ -2812,13 +2818,6 @@
     const endX = left + canvas.width / zoomRatio;
     const endY = top + canvas.height / zoomRatio;
     const bounds = { left, top, right: endX, bottom: endY };
-    if (!googleOnly && imageryMode !== 'vector') {
-      const margin = 384;
-      const views = [{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
-        network: !mapOpen && !drivingSatellite.active && !googleDriving.active }];
-      if (mapOpen && overviewImageryView) views.push(overviewImageryView);
-      localImagery.update(views);
-    }
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
@@ -2828,6 +2827,11 @@
       else googleDriving.update(googleType(), imageryCamera);
     }
     const online = drivingSatellite.active || googleDriving.active;
+    if (!online && !googleOnly && imageryMode !== 'vector' && fallbackDue(performance.now(), worldFallbackAt)) {
+      const margin = 384;
+      localImagery.update([{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
+        network: !mapOpen }]);
+    }
     const photo = !googleOnly && imageryMode !== 'vector' && !online ? localImagery.ready({ box: bounds }) : [];
     const localSource = photo.findLast(({ left, top, width, height }) =>
       camera.x >= left && camera.x < left + width && camera.y >= top && camera.y < top + height)?.source;
@@ -4322,6 +4326,7 @@
   function setMap(nextOpen) {
     if (mapOpen === nextOpen || (nextOpen && settingsOpen)) return;
     mapOpen = nextOpen;
+    if (mapOpen) overviewFallbackAt = performance.now() + 1800;
     if (!nextOpen && earthOpen) setEarth(false);
     earthToggle.hidden = Boolean(choosingBattleSpawn || choosingSurvivalSpawn || races.isPicking());
     keys.clear();
@@ -4557,6 +4562,7 @@
   }
 
   function syncImagerySettings() {
+    worldFallbackAt = performance.now() + 1800;
     drivingSatellite.reset();
     mapSatellite.reset();
     googleDriving.reset();
@@ -5164,7 +5170,8 @@
     // Retain the last composited scene under modal windows. The world clock,
     // input, network tracks and streaming continue even with the map open.
     const covered = mapOpen || settingsOpen || gameMenu.open;
-    if (mapOpen && !earthOpen && overviewImageryView && !googleOnly && imageryMode !== 'vector') {
+    if (mapOpen && !earthOpen && overviewImageryView?.network && !googleOnly && imageryMode !== 'vector' &&
+        fallbackDue(now, overviewFallbackAt)) {
       localImagery.update([overviewImageryView]);
     }
     if (covered) {
