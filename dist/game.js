@@ -46,6 +46,11 @@
   };
   const storedGraphics = readPreference('hm-drive-graphics');
   const compactTouch = (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+  const calmCamera = byId('calmCamera');
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const calmPreference = readPreference('hm-calm-camera');
+  calmCamera.checked = calmPreference == null ? compactTouch || reducedMotion : calmPreference === 'on';
+  calmCamera.addEventListener('change', () => storePreference('hm-calm-camera', calmCamera.checked ? 'on' : 'off'));
   const defaultGraphics = compactTouch ? 'performance' : 'balanced';
   let graphics = graphicsProfiles[Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : defaultGraphics];
   const deviceRatio = () => Math.min(2, window.devicePixelRatio || 1);
@@ -1018,7 +1023,7 @@
     weatherStatus.textContent = conditions.label;
     weatherStatus.title = conditions.windSpeed ? `Ветер ${Math.round(conditions.windSpeed)} м/с · Open-Meteo` : 'Погода от Open-Meteo';
   });
-  const atmosphere = window.WeatherView.create(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const atmosphere = window.WeatherView.create(reducedMotion);
   const worldClock = window.WeatherView.clock(Date.now(), performance.now());
   const timeLabel = byId('worldTime');
   let displayedMinute;
@@ -1171,6 +1176,7 @@
   const survivalVehicleTracks = new Map();
   const heardSurvival = new Set();
   const survivorMotion = new Map();
+  let survivalPlayback;
   const survivalButton = byId('survivalButton');
   const survivalMenu = byId('survivalMenu');
   const survivalStatus = byId('survivalStatus');
@@ -1487,6 +1493,8 @@
     if (pending?.action === 'inspect' && state.self.ack?.id === pending.id && state.container) setInventory(true);
     inventoryUI.render(survivalWorld);
     const stamp = state.simulationTime ?? worldClock.now(performance.now());
+    if (entering) survivalPlayback = window.MotionTrack.presentationClock(185, 66);
+    survivalPlayback.observe(stamp, worldClock.now(performance.now()));
     const people = [...state.team.filter((actor) => actor.id !== state.self.id), ...state.zombies, state.self];
     const visibleIds = new Set(people.map(({ id }) => id));
     for (const id of survivorMotion.keys()) if (!visibleIds.has(id)) survivorMotion.delete(id);
@@ -1519,15 +1527,15 @@
   }
 
   function animateSurvivors(now, dt) {
-    const time = worldClock.now(now);
+    const time = survivalPlayback.sample(worldClock.now(now));
     for (const actor of survivorMotion.values()) {
       const { x, y } = actor;
-      actor.track.sample(time - (actor.id === survivalWorld.self.id ? 45 : 85), actor);
+      actor.track.sample(time, actor);
       const moved = distance(x, y, actor.x, actor.y);
       actor.step += moved < 4 ? moved * 4.8 : 0;
       actor.speed = moved < 4 ? moved / Math.max(dt, 0.001) : 0;
     }
-    for (const [id, pose] of survivalPoses) survivalVehicleTracks.get(id)?.sample(time - 70, pose);
+    for (const [id, pose] of survivalPoses) survivalVehicleTracks.get(id)?.sample(time, pose);
     const self = survivalWorld.self;
     if (!self.vehicle) {
       const pose = survivorMotion.get(self.id) || self;
@@ -1784,11 +1792,14 @@
       if (!passenger || passenger.id !== current.id) {
         clearSharedVehicle();
         worldActors.travel();
-        passenger = { id: current.id, x: current.x, y: current.y, angle: current.angle, type: current.type, track: window.MotionTrack.create() };
+        passenger = { id: current.id, x: current.x, y: current.y, angle: current.angle, type: current.type, playback: window.MotionTrack.presentationClock(), track: window.MotionTrack.create() };
         playerMode = 'passenger';
         showActivityNotice('Вы едете пассажиром.');
       }
-      passenger.track.add(data.worldTime ?? worldClock.now(performance.now()), current, current.driver);
+      const received = worldClock.now(performance.now());
+      const stamp = data.worldTime ?? received;
+      passenger.playback.observe(stamp, received);
+      passenger.track.add(stamp, current, current.driver);
       Object.assign(passenger, { target: current, altitude: current.altitude, speed: current.speed, engineOff: current.engineOff,
         seat: current.seats.indexOf(multiplayerId), name: vehicleName(current) });
     } else if (passenger && current?.driver === multiplayerId) {
@@ -2783,9 +2794,14 @@
     const focus = activeActor();
     const altitude = focus.altitude || 0;
     const zoom = cameraTargetZoom(center, altitude, camera.mode);
-    const motion = 1 - Math.exp(-cameraElapsed * 5);
-    const forward = clamp((focus.speed || 0) * 0.68, -8, 26 + altitude * 0.29);
-    camera.zoom += (zoom - camera.zoom) * motion;
+    const calm = calmCamera.checked;
+    const jump = Math.hypot(focus.x-camera.x, focus.y-camera.y) * zoom > center * 0.65;
+    const motion = jump ? 1 : 1 - Math.exp(-cameraElapsed * (calm ? 12 : 5));
+    const leadLimit = center * 0.24 / zoom;
+    const forward = calm ? 0 : clamp((focus.speed || 0) * 0.68, -Math.min(8, leadLimit), Math.min(leadLimit, 26 + altitude * 0.29));
+    // Avoid a flight across unloaded land on respawn or changing spectator.
+    camera.zoom += (zoom - camera.zoom) * (jump || !camera.initialized ? 1 : 1 - Math.exp(-cameraElapsed * 5));
+    camera.initialized = true;
     camera.x += (focus.x + Math.cos(focus.angle) * forward - camera.x) * motion;
     camera.y += (focus.y + Math.sin(focus.angle) * forward - camera.y) * motion;
     const zoomRatio = camera.zoom * ratio;
@@ -5083,14 +5099,14 @@
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
     if (survivalWorld) {
-      animateSurvivors(now, dt);
+      animateSurvivors(now, elapsed);
     }
     const destination = pendingDeparture;
     if (destination?.place) {
       if (detailAround(destination.place, 1500)) departToPlace(destination.place);
     } else if (destination && detailAround(destination)) depart(destination);
     if (passenger) {
-      passenger.track.sample(worldClock.now(now) - 85, passenger);
+      passenger.track.sample(passenger.playback.sample(worldClock.now(now)), passenger);
     }
     const focus = activeActor();
     if (location.protocol === 'file:') weather.update(now, focus.x, focus.y);
@@ -5154,8 +5170,8 @@
     if (covered) {
       if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
       if (now - lastCoveredFrame >= 150) {
+        updateSound(Math.min(0.15, (now-lastCoveredFrame)/1000), activeActor());
         lastCoveredFrame = now;
-        updateSound(elapsed, activeActor());
         updateHud();
       }
       requestAnimationFrame(frame);
@@ -5183,7 +5199,7 @@
       const visionMode = survivalWorld?.self.visionMode;
       const moon = sun.night > 0 ? window.WeatherView.moonlight(worldTime, lat, lon).intensity : 0;
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
-        Number(weatherEffects.value) / 100, graphics.particles, moon, (ctx, darkness, fixtures, urbanGlow) => {
+        Number(weatherEffects.value) / 100, graphics.particles * (calmCamera.checked ? 0.35 : 1), moon, (ctx, darkness, fixtures, urbanGlow) => {
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
@@ -5358,7 +5374,9 @@
     document.querySelectorAll('.is-pressed').forEach((button) => button.classList.remove('is-pressed'));
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { clearTouch(); audio?.silence(); }
+    lastFrame = 0;
+    physicsRemainder = 0;
+    if (document.hidden) { clearInput(); audio?.silence(); }
   });
   document.addEventListener('pointerdown', unlockAudio);
   document.addEventListener('keydown', unlockAudio);

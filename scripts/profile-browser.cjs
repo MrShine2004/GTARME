@@ -148,7 +148,16 @@ async function measure(page, peer, { provider, rate, quality, duration, mobile }
   if (peer) await peer.evaluate('driveDebug.restart(38, 1.2); driveDebug.hold(true)');
   await sleep(350);
   if (process.env.GTA_SESSION) {
-    for (const phase of ['idle','walk','menu','map','drive']) {
+    const coop = process.env.GTA_SESSION === 'coop';
+    if (coop && !peer) throw new Error('Use two clients for co-op');
+    if (coop) {
+      await page.evaluate("driveDebug.join()");
+      const code = await until(() => page.evaluate("driveDebug.room"));
+      await peer.evaluate("driveDebug.join('" + code + "')");
+      await until(async () => await peer.evaluate('driveDebug.room') === code);
+      assert.equal(await peer.evaluate('driveDebug.room'),code);
+    }
+    for (const phase of coop ? ['survival'] : ['idle','walk','menu','map','drive']) {
       const row = await page.evaluate(`new Promise(resolve => {
         const start = performance.now(), spans = [], poses = [];
         let last = start;
@@ -161,7 +170,9 @@ async function measure(page, peer, { provider, rate, quality, duration, mobile }
           const first = poses[0], end = poses.at(-1);
           const dist = (a,b,i) => Math.hypot(a[i]-b[i], a[i+1]-b[i+1]);
           const p = n => Math.round(spans.sort((a,b)=>a-b)[Math.floor(n*(spans.length-1))]);
-          resolve({ costs:frameCosts, mode:end[5], imagery:driveDebug.imagery, frames:spans.length,
+          const walking = poses.slice(15,-3);
+          const frozen = ['walk','survival'].includes('${phase}') ? walking.filter((a,i)=>i && dist(a,walking[i-1],3)<0.0001).length : undefined;
+          resolve({ frozen, calm:document.getElementById('calmCamera')?.checked, costs:frameCosts, mode:end[5], imagery:driveDebug.imagery, frames:spans.length,
             firstFrame:Math.round(spans[0]), p50:p(.5), p95:p(.95), worst:p(1),
             over50:spans.filter(x=>x>50).length, travel:+dist(first,end,3).toFixed(2),
             cameraMaxPx:+Math.max(...poses.map((a,i)=>dist(a,poses[i-1]||a,0)*a[2])).toFixed(2),
@@ -172,6 +183,13 @@ async function measure(page, peer, { provider, rate, quality, duration, mobile }
       console.log(JSON.stringify({ provider, phase, ...row }));
     }
     await page.evaluate('driveDebug.hold(false)');
+    if (coop) {
+      const room = await page.evaluate('driveDebug.room');
+      assert(room);
+      assert.equal(room,await peer.evaluate('driveDebug.room'));
+      await Promise.all([page,peer].map(client=>client.evaluate('driveDebug.leave()')));
+      await until(async () => !(await page.evaluate('driveDebug.room')) && !(await peer.evaluate('driveDebug.room')));
+    }
     return { errors:page.errors };
   }
   const capture = process.env.GTA_DRIVE_PROFILE && rate > 1;
@@ -261,7 +279,7 @@ async function main() {
   await mkdir('outputs', { recursive: true });
   const chrome = await launchChrome('1280,850');
   const server = spawn(process.execPath, ['--env-file-if-exists=.env', 'serve-lan.cjs', '127.0.0.1', '0'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MAP_PROFILE: 'standard', GOOGLE_MAPS_PERMITTED: 'true',
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MAP_PROFILE: process.env.GTA_PROFILE_GOOGLE_ONLY ? 'google' : 'standard', GOOGLE_MAPS_PERMITTED: 'true',
       SURVIVAL_SAVE_FILE: '', GAME_TRAFFIC_DENSITY: process.env.GTA_SESSION ? '1' : '0' },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
   });
@@ -280,10 +298,14 @@ async function main() {
       // Start on a straight mapped stretch of Likhatcheva Street in Kozmodemyansk.
       const profileStart = { ...car, x: 59660, y: 112523.95, angle: 0.54533 };
       window.driveDebug = {
+        get room() { return survivalWorld?.code; },
+        leave() { keys.clear(); requestSurvival('leave'); },
+        join(code) { requestSurvival(code ? 'join' : 'create', code, null, { spawn:{x:car.x,y:car.y} }); },
         scenario(name) {
           if (mapOpen) setMap(false);
           if (gameMenu.open) setGameMenu(false);
           keys.clear();
+          if (name === 'survival') keys.add('KeyD');
           if (name === 'walk') { toggleVehicleMode(); keys.add('KeyD'); }
           if (name === 'menu') setGameMenu(true);
           if (name === 'map') setMap(true);
@@ -316,7 +338,7 @@ async function main() {
             frameCosts[key] = Math.max(frameCosts[key] || 0, Math.round(ms));
           }
         };
-        ${['setMap','paintMap','paintMapGround','paintMapRoads','paintPlaceLabels','paintScene','updateHud','makeSceneTile','updateVisibility','ensureGeography','updateCar','animateSurvivors','mapTerrain.relief','nightScene.paint','groundWeather.paint','terrainWeather.form','googleDriving.update'].map(name=>name+" = timed('"+name+"',"+name+");").join('\n')}
+        ${['setMap','paintMap','paintMapGround','paintMapRoads','paintPlaceLabels','paintScene','updateHud','makeSceneTile','updateVisibility','ensureGeography','updateCar','animateSurvivors','mapTerrain.relief','nightScene.paint','groundWeather.paint','terrainWeather.form','googleDriving.update','googleOverview.update','worldActors.drawMap','paintBoundary','paintRaster','sizeMap','localImagery.ready','paintScale','races.drawMap'].map(name=>name+" = timed('"+name+"',"+name+");").join('\n')}
         window.driveDebug = {`);
     }
     const sources = new Map([['game.js', Buffer.from(game).toString('base64')]]);

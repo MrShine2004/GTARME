@@ -29,12 +29,11 @@
     };
   }
 
-  function presentationClock(maximum = 220) {
-    const minimum = 85;
+  function presentationClock(maximum = 220, minimum = 85) {
     let delay = minimum;
     let packetTime, frameTime, playhead;
     return {
-      observe(time) {
+      observe(time, received = time) {
         if (!Number.isFinite(time) || time <= packetTime) return;
         const interval = time - packetTime;
         packetTime = time;
@@ -42,7 +41,10 @@
           delay = minimum;
           return;
         }
-        const target = Math.max(minimum, Math.min(maximum, interval * 1.65 + 18));
+        // The simulation stamp can predate the HTTP response by a full tick.
+        // Include that age in the buffer, particularly for the local survivor.
+        const age = Math.max(0, received - time);
+        const target = Math.max(minimum, Math.min(maximum, Math.max(interval * 1.65 + 18, age + interval + 10)));
         delay += (target - delay) * (target > delay ? 0.4 : 0.06);
       },
       sample(now) {

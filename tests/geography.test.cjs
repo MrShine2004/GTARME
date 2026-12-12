@@ -649,3 +649,24 @@ test('remote playback absorbs sustained packet gaps without rewinding the player
     if (time === 3600) assert(time - playhead < 100);
   }
 });
+
+test('delayed simulation snapshots keep moving between packets on the same clock', () => {
+  const motion = require('../dist/motion-track.js');
+  const clock = motion.presentationClock(185, 66);
+  const track = motion.create(), pose = {};
+  let previous;
+  for (let now = 0; now < 3200; now += 10) {
+    if (now % 40 === 0) {
+      const stamp = now-80;
+      clock.observe(stamp, now);
+      track.add(stamp, { x: stamp/1000, y: 1, angle: 0 }, 'foot');
+    }
+    const display = clock.sample(now);
+    track.sample(display, pose);
+    if (now > 600) {
+      assert(pose.x > previous);
+      assert(now-display <= 185);
+    }
+    previous = pose.x;
+  }
+});

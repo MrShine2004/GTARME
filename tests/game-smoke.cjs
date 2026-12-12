@@ -88,7 +88,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
-    car, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
+    car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
     placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
@@ -308,6 +308,17 @@ elements.vehicleToggle.dispatch('click'); run(6);
 assert(document.querySelector('.nitro-readout').hidden, 'NOS hidden when walking');
 game.reset(); run(6);
 assert(!document.querySelector('.nitro-readout').hidden, 'NOS visible in the car');
+elements.calmCamera.checked=true;
+elements.calmCamera.dispatch('change');
+assert.equal(storage.get('hm-calm-camera'),'on');
+Object.assign(game.camera,{ x:car.x - 1000, y:car.y });
+car.speed=25;
+game.paintScene(1/60);
+assert(Math.abs(game.camera.x-car.x)<1e-6,'relocation snaps without traversing the intervening map');
+car.angle+=Math.PI;
+game.paintScene(1/60);
+assert(Math.abs(game.camera.x-car.x)+Math.abs(game.camera.y-car.y)<1e-6,'no pan from turning alone');
+game.reset();
 elements.settingsButton.dispatch('click');
 assert(elements.settingsPanel.open);
 const qualityOptions = elements.graphicsQuality;
