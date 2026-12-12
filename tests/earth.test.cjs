@@ -2,7 +2,20 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { advance, visibleTiles } = require('../dist/earth-view.js');
+const { advance, visibleTiles, footprint } = require('../dist/earth-view.js');
+const { district } = require('../world-geography.cjs');
+const { layout } = require('../dist/landmark-regions.js');
+
+test('all playable regions use the same footprint and marker rules', () => {
+  const { regions } = layout(district);
+  for (const place of [{ bounds: district.geoBounds }, ...regions]) {
+    assert.equal(footprint(place, 3, 1), null);
+    const box = footprint(place, 3000, 1000);
+    assert(box && box.width > 11 && box.height > 11);
+    assert.equal(box.lon, (place.bounds.west + place.bounds.east) / 2);
+    assert.equal(box.lat, (place.bounds.north + place.bounds.south) / 2);
+  }
+});
 
 test('the same flight can cross the antimeridian and the poles', () => {
   const east = advance({ lon: 179.9, lat: 0, heading: 90 }, 30000);

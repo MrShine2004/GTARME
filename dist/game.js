@@ -3214,24 +3214,24 @@
   const districtRoads = overviewRoadColors.map(() => new Path2D());
   const earthToggle = byId('earthToggle');
   const atlasPlaces = [
-    { ...locations.primary, ...geoGrid.toGeo(district.spawn.x, district.spawn.y) },
+    { ...locations.primary, bounds: district.geoBounds, ...geoGrid.toGeo(district.spawn.x, district.spawn.y) },
     ...locations.regions.map(region => ({ ...region, ...geoGrid.toGeo(region.x, region.y) })),
   ];
   for (const name of ['Козьмодемьянск', 'Йошкар-Ола', 'Чебоксары', 'Казань', 'Воротынец', 'Яранск']) {
     const place = settlements.find(entry => entry.name === name);
     if (place) atlasPlaces.push({ ...place, id: `city-${atlasPlaces.length}`, ...geoGrid.toGeo(place.x, place.y) });
   }
-  const earthAtlas = window.EarthView.create(byId, district.geoBounds, atlasPlaces, (id) => {
+  const earthAtlas = window.EarthView.create(byId, atlasPlaces, (id) => {
     const place = atlasPlaces.find(entry => entry.id === id);
     if (!place) return;
     const region = locations.regions.find(item => item.id === id) || locations.primary;
     setEarth(false);
     showRegion(region);
-    if (id === locations.primary.id) fitDistrict();
-    else {
-      choosePlace(destinations.find(entry => entry.landmarkRegion === id || entry.x === place.x && entry.y === place.y));
-      if (region === locations.primary) Object.assign(overviewView, { x: place.x, y: place.y, zoom: 36 });
-    }
+    const target = id === locations.primary.id ? destinations.find(entry => entry.name === 'Козьмодемьянск') :
+      destinations.find(entry => entry.landmarkRegion === id || entry.x === place.x && entry.y === place.y);
+    fitDistrict();
+    choosePlace(target);
+    if (!place.bounds) Object.assign(overviewView, { x: place.x, y: place.y, zoom: 36 });
     redrawOverview();
     (travelButton.disabled ? byId('mapRegion') : travelButton).focus();
   });

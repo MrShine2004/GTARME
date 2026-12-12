@@ -33,7 +33,17 @@
     return cells;
   }
 
-  function create(get, coverage, destinations = [], openDestination = () => {}) {
+  const maxZoom = 4096;
+
+  function footprint(place, scale, zoom) {
+    if (!place.bounds || zoom <= 1) return null;
+    const { west, east, north, south } = place.bounds;
+    const width = (east - west) * scale, height = (north - south) * scale;
+    if (Math.min(width, height) < 11) return null;
+    return { lon: (east + west) / 2, lat: (north + south) / 2, width, height };
+  }
+
+  function create(get, destinations = [], openDestination = () => {}) {
     const canvas = get('earthCanvas');
     const area = get('earthAtlas');
     const ctx = canvas.getContext('2d');
@@ -54,7 +64,15 @@
         const place = destinations.find(({ id }) => id === destination.value);
         if (place) {
           setFlight(false);
-          Object.assign(view, { lon: place.lon, lat: place.lat, zoom: 2 });
+          const box = place.bounds;
+          if (box) {
+            const { width, height } = transform();
+            const fit = Math.max((box.east - box.west) * height, (box.north - box.south) * width);
+            const zoom = 0.62 * width * height / Math.max(1, fit) / Math.max(1, Math.min(width / 360, height / 180));
+            Object.assign(view, { lon: (box.west + box.east) / 2, lat: (box.north + box.south) / 2, zoom: clamp(zoom, 2, maxZoom) });
+          } else {
+            Object.assign(view, { lon: place.lon, lat: place.lat, zoom: 64 });
+          }
           selected = place;
           redraw();
         }
@@ -153,32 +171,36 @@
       const detail = imagery(width, height, scale, ratio);
       const xAt = (lon) => width / 2 + wrap(lon - view.lon) * scale;
       const yAt = (lat) => height / 2 + (view.lat - lat) * scale;
-      const regionX = xAt((coverage.west + coverage.east) / 2);
-      const regionY = yAt((coverage.north + coverage.south) / 2);
-      const regionW = Math.max(5, (coverage.east - coverage.west) * scale);
-      const regionH = Math.max(5, (coverage.north - coverage.south) * scale);
-      ctx.strokeStyle = '#ffbf84';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(regionX - regionW / 2, regionY - regionH / 2, regionW, regionH);
       ctx.font = '600 12px system-ui, sans-serif';
-      ctx.strokeStyle = '#132430';
-      ctx.lineWidth = 3;
-      ctx.strokeText('Игровая карта', regionX + regionW / 2 + 7, regionY + 4);
-      ctx.fillStyle = '#ffdbab';
-      ctx.fillText('Игровая карта', regionX + regionW / 2 + 7, regionY + 4);
       for (const place of destinations) {
-        const x = xAt(place.lon), y = yAt(place.lat);
-        if (x < 0 || x > width || y < 0 || y > height) continue;
-        ctx.beginPath();
-        ctx.arc(x, y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffcb93';
-        ctx.fill();
-        ctx.strokeStyle = '#18313d';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        if (!place.bounds && view.zoom < 32 && selected !== place) continue;
+        const box = footprint(place, scale, view.zoom);
+        const x = xAt(box?.lon ?? place.lon), y = yAt(box?.lat ?? place.lat);
+        const dx = (box?.width || 0) / 2, dy = (box?.height || 0) / 2;
+        if (x + dx < 0 || x - dx > width || y + dy < 0 || y - dy > height) continue;
+        if (box) {
+          ctx.fillStyle = 'rgba(255,191,132,0.12)';
+          ctx.fillRect(x - dx, y - dy, box.width, box.height);
+          ctx.strokeStyle = '#ffbf84';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x - dx, y - dy, box.width, box.height);
+        } else {
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffcb93';
+          ctx.fill();
+          ctx.strokeStyle = '#18313d';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
         if (view.zoom >= 2 || selected === place) {
+          const labelX = clamp(x - dx + 7, 7, Math.max(7, width - ctx.measureText(place.name).width - 7));
+          const labelY = clamp(y - dy - 6, 14, height - 6);
+          ctx.strokeStyle = '#132430';
+          ctx.lineWidth = 3;
+          ctx.strokeText(place.name, labelX, labelY);
           ctx.fillStyle = '#fff2df';
-          ctx.fillText(place.name, x + 7, y - 6);
+          ctx.fillText(place.name, labelX, labelY);
         }
       }
       const point = flight || selected || regionMarker;
@@ -210,7 +232,7 @@
 
     function zoom(factor, x = 0, y = 0) {
       const { scale } = transform();
-      const next = clamp(view.zoom * factor, 1, 64);
+      const next = clamp(view.zoom * factor, 1, maxZoom);
       if (!scale || view.zoom === next) return;
       const change = (1 - view.zoom / next) / scale;
       if (!flight) {
@@ -282,11 +304,17 @@
         const lon = view.lon + (event.clientX - left - width / 2) / scale;
         const lat = view.lat - (event.clientY - top - height / 2) / scale;
         if (lat >= -90 && lat <= 90) {
-          let nearest, limit = 12;
+          let nearest, enclosing, limit = 12;
           for (const place of destinations) {
-            const gap = Math.hypot(wrap(place.lon - lon), place.lat - lat) * scale;
+            if (!place.bounds && view.zoom < 32) continue;
+            const box = footprint(place, scale, view.zoom);
+            const dx = wrap((box?.lon ?? place.lon) - lon) * scale;
+            const dy = ((box?.lat ?? place.lat) - lat) * scale;
+            if (box && Math.abs(dx) <= box.width / 2 && Math.abs(dy) <= box.height / 2) enclosing = place;
+            const gap = box ? Infinity : Math.hypot(dx, dy);
             if (gap < limit) { limit = gap; nearest = place; }
           }
+          nearest ||= enclosing;
           selected = nearest || { lon: wrap(lon), lat };
           if (destination) {
             destination.value = nearest?.id || '';
@@ -336,5 +364,5 @@
     };
   }
 
-  return { create, advance, visibleTiles };
+  return { create, advance, visibleTiles, footprint };
 });
