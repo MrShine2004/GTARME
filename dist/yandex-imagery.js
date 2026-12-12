@@ -69,7 +69,7 @@
         } else layer.each?.(count);
       }
       map.layers.each(count);
-      if (total > 0 && ready === total) {
+      if (total > 0 && ready / total >= 0.88) {
         incompleteSince = null;
         readySince ??= now;
         if (now - readySince >= 300) {
@@ -79,7 +79,7 @@
         return;
       }
       readySince = null;
-      if (active && total > 0 && (ready >= total - 1 && ready >= 3 || ready / total >= 0.82)) {
+      if (active && total > 0 && ready / total >= 0.60) {
         incompleteSince = null;
         return;
       }

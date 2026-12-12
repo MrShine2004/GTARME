@@ -299,7 +299,20 @@
     return { steps, remainder: Math.max(0,accumulated-steps/120) };
   }
 
-  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission, snowResistance };
+  function rebaseCorrection(sent, current, correction) {
+    const dx = sent.x - correction.x, dy = sent.y - correction.y;
+    const gap = Math.hypot(dx, dy);
+    if (gap < 0.025 || gap > 8) return correction;
+    const nx = dx / gap, ny = dy / gap;
+    const x = current.x - sent.x, y = current.y - sent.y;
+    const traveled = Math.hypot(x, y);
+    const ratio = Math.min(1, 0.7 / Math.max(0.01, traveled));
+    const intoObstacle = Math.max(0, x * nx + y * ny);
+    return { ...correction, x: correction.x + (x - nx * intoObstacle) * ratio,
+      y: correction.y + (y - ny * intoObstacle) * ratio };
+  }
+
+  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission, snowResistance, rebaseCorrection };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DrivePhysics = api;
 })();

@@ -217,6 +217,8 @@
         for (let j = Math.floor((box.top - step) / step); j <= Math.floor((box.bottom + step) / step); j++) {
           const p = get(i, j);
           if (p.radius <= 0.75) continue;
+          if (p.x + p.radius < box.left || p.x - p.radius > box.right ||
+              p.y + p.radius < box.top || p.y - p.radius > box.bottom) continue;
           const state = layers(p);
           for (const [kind, size, color, strength] of shapes) {
             if (kind === 'drift' && !hasDrift(p) || canvas && (kind === 'damp' || kind === 'cover')) continue;

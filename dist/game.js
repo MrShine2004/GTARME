@@ -45,7 +45,9 @@
     detail: { pixelLimit: 2, tileScale: 7, roofDetail: 2, treeDetail: 2, specks: 350, particles: 1.22, lightLimit: 1050 },
   };
   const storedGraphics = readPreference('hm-drive-graphics');
-  let graphics = Object.hasOwn(graphicsProfiles, storedGraphics) ? graphicsProfiles[storedGraphics] : graphicsProfiles.balanced;
+  const compactTouch = (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+  const defaultGraphics = compactTouch ? 'performance' : 'balanced';
+  let graphics = graphicsProfiles[Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : defaultGraphics];
   const deviceRatio = () => Math.min(2, window.devicePixelRatio || 1);
   const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55, 3.3, 4.25];
   const speedValue = byId('speedValue');
@@ -963,6 +965,7 @@
   const networkChunks = createChunks({ regions: [...volga?.regions || [], ...window.NeighborGeography?.networkRegions || [], ...locations.manifest('network').regions] });
   let pendingDeparture = null;
   let detailsLoading = false;
+  let geographyWaitSince = null;
 
   function detailAround({ x, y }, margin = 460, preload = margin) {
     const box = (reach) => ({ left: x - reach, right: x + reach, top: y - reach, bottom: y + reach });
@@ -1016,7 +1019,6 @@
   });
   const atmosphere = window.WeatherView.create(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const worldClock = window.WeatherView.clock(Date.now(), performance.now());
-  const remoteClock = window.MotionTrack.presentationClock();
   const timeLabel = byId('worldTime');
   let displayedMinute;
   let playerMode = 'car';
@@ -1029,6 +1031,7 @@
   const findAmmoButton = byId('findAmmoButton');
   const ammoMapLegend = byId('ammoMapLegend');
   let bodyAck = null;
+  let motionEpoch = 0;
   const visibleShots = [];
   const seenShots = new Set();
   const { models: carModels, catalog: carCatalog, normalizeId } = window.DriveCars;
@@ -1076,6 +1079,14 @@
   function axis(positive, negative, value) {
     return clamp(value + Number(buttonAction(positive)) - Number(buttonAction(negative)), -1, 1);
   }
+  function drivePedal() {
+    const gas = buttonAction('up'), back = buttonAction('down');
+    if (gas || back) return Number(gas) - Number(back);
+    if (playerMode === 'car' && !survivalWorld) {
+      for (const pressed of touch.values()) if (pressed === 'nitro') return 1;
+    }
+    return -stick.y;
+  }
   function action(name) {
     return buttonAction(name) || (name === 'up' ? stick.y < -0.28 : name === 'down' ? stick.y > 0.28 :
       name === 'left' ? stick.x < -0.28 : name === 'right' && stick.x > 0.28);
@@ -1092,6 +1103,7 @@
   let mapOpen = false;
   let lastFrame = 0;
   let lastMap = 0;
+  let lastHud = 0;
   let lastStreet = '';
   let dustTime = 0;
   let viewportWidth = 1;
@@ -2050,6 +2062,7 @@
   }
 
   function reset(position = selectedStart) {
+    motionEpoch++;
     finishDrift();
     nitroActive = false;
     worldActors.travel();
@@ -2460,7 +2473,7 @@
   }
 
   function updateCar(dt) {
-    const pedal = axis('up', 'down', -stick.y);
+    const pedal = drivePedal();
     const brake = action('brake') || Boolean(car.engineOff && pedal < 0);
     const turn = axis('right', 'left', stick.x);
     const model = carModels[selectedCar];
@@ -2544,8 +2557,9 @@
     viewportWidth = rect.width || window.innerWidth;
     viewportHeight = rect.height || window.innerHeight;
     ratio = Math.min(graphics.pixelLimit, deviceRatio());
-    canvas.width = Math.round(viewportWidth * ratio);
-    canvas.height = Math.round(viewportHeight * ratio);
+    const pixelWidth = Math.round(viewportWidth * ratio), pixelHeight = Math.round(viewportHeight * ratio);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     view.imageSmoothingQuality = graphics.roofDetail ? 'high' : 'low';
     lastMap = 0;
   }
@@ -2791,7 +2805,7 @@
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
-        raster: graphics === graphicsProfiles.performance,
+        raster: graphics === graphicsProfiles.performance, compact: compactTouch,
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);
       else googleDriving.update(googleType(), imageryCamera);
@@ -2920,11 +2934,11 @@
       drawAmmoCrates(bounds, inSight);
       paintStreetPedestrians(bounds, dt, inSight);
     }
-    const renderTime = remoteClock.sample(worldClock.now(lastFrame || performance.now()));
+    const renderTime = worldClock.now(lastFrame || performance.now());
     for (const player of multiplayerPlayers.values()) {
       if (player.marker) continue;
       const pose = player.drawPose || player;
-      player.track?.sample(renderTime, pose);
+      if (player.track) player.track.sample(player.playback.sample(renderTime), pose);
       if (player.health === 0) continue;
       const drivingPersonal = player.mode === 'car' && (!player.personalVehicleId || player.personalVehicleId === player.vehicleId);
       if (!drivingPersonal && !fleetById.get(player.personalVehicleId)?.driver &&
@@ -2944,7 +2958,8 @@
         paintPedestrian({ ...player, ...pose }, player.color);
       }
       else paintVehicle({ ...player, ...pose }, {
-        color: player.color, model: player.model, nitro: player.mode === 'car' && player.nitroActive === true,
+        color: player.color, model: player.model, headlights: player.mode === 'car' && !player.headlightsOff,
+        nitro: player.mode === 'car' && player.nitroActive === true,
       });
     }
     if (crossing) paintFerry();
@@ -4520,6 +4535,7 @@
     let lastPacketAt = performance.now();
     const sync = async () => {
       const actor = activeActor();
+      const sentPose = { x: actor.x, y: actor.y, mode: playerMode, epoch: motionEpoch };
       const sentCombat = combatCommand;
       const pendingSurvival = survivalCommand;
       const sentExploration = exploring;
@@ -4542,7 +4558,7 @@
           survivalLayout: survivalWorld?.layout,
           ...(survivalWorld ? { survivalMove: {
             x: moveInSurvival ? axis('right', 'left', stick.x) : 0,
-            y: moveInSurvival ? axis('down', 'up', stick.y) : 0,
+            y: moveInSurvival ? survivalWorld.self.vehicle ? -drivePedal() : axis('down', 'up', stick.y) : 0,
             pace, run: pace === 'sprint', brake: action('brake'), angle: pedestrian.angle,
             manualGear: manualGearCount() ? requestedGear : undefined,
           } } : {}),
@@ -4556,7 +4572,6 @@
         if (sentExploration !== exploring) return;
         if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
-        remoteClock.observe(data.worldTime);
         weather.accept(data.weather);
         const previousExcursion=excursion;
         excursion=data.excursion || {};
@@ -4626,8 +4641,10 @@
         for (const player of data.players || []) {
           if (!Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.angle)) continue;
           if (player.id === multiplayerId) {
-            if (playerMode === 'foot' && player.bodyCorrection && player.bodyCorrection !== bodyAck) {
-              Object.assign(pedestrian, { x: player.x, y: player.y });
+            if (player.bodyCorrection && player.bodyCorrection !== bodyAck) {
+              if (playerMode === 'foot' && sentPose.mode === 'foot' && sentPose.epoch === motionEpoch) {
+                Object.assign(pedestrian, { x: player.x, y: player.y });
+              }
               bodyAck = player.bodyCorrection;
             }
             if (player.health === 0 && playerHealth > 0) deathTimer = 3.05;
@@ -4645,8 +4662,11 @@
           if (player.marker) { multiplayerPlayers.set(player.id, player); receivedPlayers.add(player.id); continue; }
           const previous = multiplayerPlayers.get(player.id);
           player.track = previous?.track || window.MotionTrack.create();
+          player.playback = previous?.playback || window.MotionTrack.presentationClock(380);
           player.drawPose = previous?.drawPose || { x: player.x, y: player.y, angle: player.angle, altitude: player.altitude };
-          player.track.add(player.poseTime ?? data.worldTime, player, `${player.mode}:${player.vehicleId || ''}`);
+          const poseTime = player.poseTime ?? data.worldTime;
+          player.playback.observe(poseTime);
+          player.track.add(poseTime, player, `${player.mode}:${player.vehicleId || ''}`);
           multiplayerPlayers.set(player.id, player);
           receivedPlayers.add(player.id);
         }
@@ -4666,10 +4686,11 @@
         }
         receiveFleet(data);
         const correction = data.vehicleCorrection;
-        if (correction?.vehicleId && correction.vehicleId === (sharedVehicleId || ownedVehicle?.id)) {
+        if (correction?.vehicleId && sentPose.epoch === motionEpoch && sentPose.mode === playerMode &&
+            correction.vehicleId === (sharedVehicleId || ownedVehicle?.id)) {
           const moving = playerMode === 'car' ? car : playerMode === 'transport' ? worldActors.active : null;
           if (moving && Number.isFinite(correction.speed)) {
-            const { x, y, angle, speed, drift } = correction;
+            const { x, y, angle, speed, drift } = window.DrivePhysics.rebaseCorrection(sentPose, moving, correction);
             Object.assign(moving, { x, y, angle, speed, drift });
           }
         }
@@ -4889,6 +4910,8 @@
     nitroReadout.hidden = playerMode !== 'car' || Boolean(crossing);
     canvas.classList.toggle('is-foot-mode', playerMode === 'foot' && !drivingSurvival);
     const touchNitro = byId('touchNitro');
+    byId('touchDrivePedals').hidden = !(playerMode === 'car' || mounted || drivingSurvival) || Boolean(passenger || crossing ||
+      drivingSurvival && survivalWorld.self.seat !== 0);
     byId('touchFire').hidden = playerMode !== 'foot' || exploring;
     const actorType = mounted ? window.WorldActors.types[actor.type] : null;
     touchNitro.disabled = Boolean(actorType?.paving || actorType?.water && !actorType.water.boost);
@@ -4996,7 +5019,7 @@
     const conditions = activeWeather();
     groundWeather.update(dt, focus.x, focus.y, conditions);
     const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
-    const reach = Math.max(30, speed * 0.75);
+    const reach = clamp(19 + speed * 0.38, 19, 52);
     const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
     const mapDetails = mapOpen && overviewImageryView && (overviewArea !== locations.primary || overviewImageryView.metersPerPixel <= 8) ? overviewImageryView.box : null;
     if (pendingMapPoint && !pendingDeparture && detailAround(pendingMapPoint.clicked, pendingMapPoint.radius)) {
@@ -5016,10 +5039,15 @@
     };
     const loading = !pendingDeparture && !pendingMapPoint &&
       !(mapDetails ? ensureGeography(localBox, mapDetails) : ensureGeography(localBox, aheadBox));
-    if (loading !== detailsLoading) {
-      detailsLoading = loading;
-      if (loading) showActivityNotice('Загружаем геометрию местности…');
+    if (!loading) geographyWaitSince = null;
+    else {
+      geographyWaitSince ??= now;
+      if (now - geographyWaitSince > 480 && now - geographyWaitSince < 1000) {
+        showActivityNotice('Загружаем геометрию местности…');
+        geographyWaitSince = now - 1000;
+      }
     }
+    detailsLoading = loading;
     const paused = mapOpen || settingsOpen || gameMenu.open || races.isDialogOpen() || battleUI.open || battleUI.state?.phase === 'lobby' ||
       (vehicleCommand && vehicleCommand.request.action !== 'takeover') || pendingDeparture || detailsLoading;
     if (!canDrive()) nitroActive = false;
@@ -5077,9 +5105,12 @@
       }
     }
     if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
-    if (now - lastMap > 78 || !lastMap) {
-      lastMap = now;
+    if (now - lastHud > 78 || !lastMap) {
+      lastHud = now;
       updateHud();
+    }
+    if (now - lastMap > (compactTouch && graphics === graphicsProfiles.performance ? 145 : 78) || !lastMap) {
+      lastMap = now;
       paintMap(miniMap, false);
     }
     requestAnimationFrame(frame);
@@ -5239,14 +5270,19 @@
 
   function moveStick(event) {
     if (stick.id !== event.pointerId) return;
-    const box = touchStick.getBoundingClientRect();
+    const box = stick.box;
     const radius = Math.max(1, Math.min(box.width, box.height) * 0.35);
     const x = (event.clientX - box.left - box.width / 2) / radius;
     const y = (event.clientY - box.top - box.height / 2) / radius;
     const length = Math.hypot(x, y);
     const power = clamp((length - 0.14) / 0.86, 0, 1);
-    stick.x = length ? x / length * power : 0;
-    stick.y = length ? y / length * power : 0;
+    if (playerMode === 'car') {
+      stick.x = Math.sign(x) * clamp((Math.abs(x) - 0.14) / 0.86, 0, 1);
+      stick.y = Math.sign(y) * clamp((Math.abs(y) - 0.14) / 0.86, 0, 1);
+    } else {
+      stick.x = length ? x / length * power : 0;
+      stick.y = length ? y / length * power : 0;
+    }
     touchKnob.style.transform = `translate(calc(-50% + ${stick.x * radius}px), calc(-50% + ${stick.y * radius}px))`;
     if (playerMode === 'foot' && power > 0) {
       aimPointer = null;
@@ -5257,6 +5293,7 @@
     if (stick.id !== null) return;
     event.preventDefault();
     stick.id = event.pointerId;
+    stick.box = touchStick.getBoundingClientRect();
     touchStick.setPointerCapture(event.pointerId);
     moveStick(event);
   });
@@ -5560,7 +5597,7 @@
     if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));
     slider.addEventListener('input', () => storePreference(key, slider.value));
   }
-  graphicsQualityInput.value = Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : 'balanced';
+  graphicsQualityInput.value = Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : defaultGraphics;
   manualGearboxInput.checked = readPreference('hm-drive-manual-gearbox') === 'on';
   manualGearboxInput.addEventListener('change', () => {
     requestedGear = 0;

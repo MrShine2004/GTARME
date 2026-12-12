@@ -57,7 +57,7 @@
     let size, creditInset;
     let active = false, mode = null, loading = false, failed = false;
     let detailedZoom = null, lastSurvey = -Infinity;
-    let awaiting = false, timeout = 0;
+    let awaiting = false, timeout = 0, lastCamera = -Infinity;
     let raster = false, transform;
     let creditObserver, creditChildren, creditFrame = 0;
 
@@ -110,16 +110,19 @@
     function reset() {
       mode = null;
       previous = null;
+      lastCamera = -Infinity;
       awaiting = false;
       clearTimeout(timeout);
       setActive(false);
     }
 
-    function waitForTiles() {
+    function waitForTiles(keepVisible = () => false) {
       awaiting = true;
       clearTimeout(timeout);
       timeout = setTimeout(() => {
-        if (mode && awaiting) setActive(false, 'tiles-unavailable', 'Тайлы Google Maps недоступны. Показан резервный фон.');
+        if (mode && awaiting && !keepVisible()) {
+          setActive(false, 'tiles-unavailable', 'Тайлы Google Maps недоступны. Показан резервный фон.');
+        }
       }, 12000);
     }
 
@@ -188,7 +191,7 @@
       }
     }
 
-    function update(type, { x, y, scale, width, height, raster: useRaster = false }) {
+    function update(type, { x, y, scale, width, height, raster: useRaster = false, compact = false }) {
       if (failed || width < 2 || height < 2 || scale <= 0) return;
       const view = window.DriveGeography.providerView(grid, mercator, x, y, scale, scale, height / scale);
       const center = { lat: view.center[0], lng: view.center[1] };
@@ -196,19 +199,35 @@
       const covered = detailedAt && Math.hypot(x - detailedAt.x, y - detailedAt.y) <= 5500;
       // Retain a conservative native zoom until the provider reports this area's actual limit.
       const zoom = Math.max(1, Math.min(desiredZoom, covered ? detailedZoom : 18));
-      const nativeScaleX = view.scaleX / 2 ** zoom;
-      const nativeScaleY = view.scaleY / 2 ** zoom;
+      const now = performance.now();
+      const changed = mode !== type;
+      const gap = previous ? Math.hypot(x - previous.x, y - previous.y) * scale : Infinity;
+      const jump = gap > Math.min(width, height) / 2;
+      const cameraDue = changed || !previous || jump ||
+        (compact ? now - lastCamera >= 33 && (gap >= 1.5 || Math.abs(zoom - previous.zoom) >= 0.025) :
+          gap >= 0.25 || Math.abs(zoom - previous.zoom) > 0.0001);
+      const actualZoom = compact && !cameraDue ? previous.zoom : zoom;
+      const nativeScaleX = view.scaleX / 2 ** actualZoom;
+      const nativeScaleY = view.scaleY / 2 ** actualZoom;
       const w = Math.max(1, Math.round(width / nativeScaleX * 64) / 64);
       const h = Math.max(1, Math.round(height / nativeScaleY * 64) / 64);
       // Subpixel changes in Mercator scale must not resize Google's renderer on every driving frame.
-      if (!size || Math.abs(size.w - w) * nativeScaleX > 2 || Math.abs(size.h - h) * nativeScaleY > 2) {
+      const resizeThreshold = compact ? 6 : 2;
+      if (!size || Math.abs(size.w - w) * nativeScaleX > resizeThreshold ||
+          Math.abs(size.h - h) * nativeScaleY > resizeThreshold) {
         size = { w, h };
         host.style.width = `${w}px`;
         host.style.height = `${h}px`;
         host.parentElement?.classList.remove?.('google-credit-gap');
         queueCredits();
       }
-      const desiredTransform = `translate(-50%, -50%) scale(${nativeScaleX.toFixed(5)}, ${nativeScaleY.toFixed(5)})`;
+      let offset = '';
+      if (compact && !cameraDue) {
+        const [px, py] = mercator.toGlobalPixels(previous.center, actualZoom);
+        const [tx, ty] = mercator.toGlobalPixels(view.center, actualZoom);
+        offset = ` translate(${((px - tx) * nativeScaleX).toFixed(2)}px, ${((py - ty) * nativeScaleY).toFixed(2)}px)`;
+      }
+      const desiredTransform = `translate(-50%, -50%)${offset} scale(${nativeScaleX.toFixed(5)}, ${nativeScaleY.toFixed(5)})`;
       if (desiredTransform !== transform) host.style.transform = transform = desiredTransform;
       const inset = Math.max(28, Math.ceil(25 * nativeScaleY));
       if (creditInset !== inset) {
@@ -216,7 +235,6 @@
         host.parentElement?.style?.setProperty('--google-attribution-inset', `${inset}px`);
         queueCredits();
       }
-      const changed = mode !== type;
       mode = type;
       if (raster !== useRaster && activeSlot) {
         activeSlot.element.hidden = true;
@@ -231,7 +249,7 @@
         start({ center, zoom, x, y, scale });
         return;
       }
-      if (changed || (previous && Math.hypot(x - previous.x, y - previous.y) * scale > Math.min(width, height) / 2)) {
+      if (changed || previous && jump) {
         const reusable = loadedView?.type === type && Math.abs(loadedView.zoom - zoom) < 0.001 &&
           Math.hypot(x - loadedView.x, y - loadedView.y) * scale < 0.5;
         if (reusable) setActive(true, 'online', 'Сейчас показаны снимки Google Maps.');
@@ -242,10 +260,10 @@
       } else if (active && !awaiting && loadedView &&
           (Math.hypot(x - loadedView.x, y - loadedView.y) * scale > Math.min(width, height) * 0.5 ||
           Math.abs(zoom - loadedView.zoom) >= 0.75)) {
-        waitForTiles();
+        waitForTiles(() => previous && loadedView &&
+          Math.hypot(previous.x - loadedView.x, previous.y - loadedView.y) * scale < Math.min(width, height) * 1.35);
       }
       if (changed) map.setMapTypeId(type);
-      const now = performance.now();
       if (desiredZoom >= 16 && (!surveyed || Math.hypot(x - surveyed.x, y - surveyed.y) >= 5000) && now - lastSurvey >= 1500) {
         const request = { x, y };
         surveyed = request;
@@ -257,9 +275,9 @@
           }
         }).catch(() => {});
       }
-      if (changed || !previous || Math.hypot(x - previous.x, y - previous.y) * scale >= 0.25 ||
-          Math.abs(zoom - previous.zoom) > 0.0001) {
-        previous = { x, y, zoom, type };
+      if (cameraDue) {
+        previous = { x, y, zoom, type, center: view.center };
+        lastCamera = now;
         map.moveCamera({ center, zoom, tilt: 0, heading: 0 });
       }
     }

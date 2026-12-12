@@ -146,14 +146,16 @@ class Fleet {
     if (riding) {
       const { vehicle, seat } = riding;
       return { ...player, ...pose(vehicle), mode: 'passenger', vehicleId: vehicle.id, vehicleSpeed: vehicle.speed,
-        transport: vehicle.type, altitude: vehicle.altitude, seat, engineOff: vehicle.engineOff, nitroActive: false };
+        transport: vehicle.type, altitude: vehicle.altitude, seat, engineOff: vehicle.engineOff,
+        headlightsOff: vehicle.headlightsOff === true, nitroActive: false };
     }
     const vehicle = this.drivenBy(id);
     if (!vehicle) return player;
     return { ...player, ...pose(vehicle), mode: vehicle.type === 'car' ? 'car' : 'transport',
       model: vehicle.model || player.model, color: vehicle.color || player.color, vehicleId: vehicle.id,
       transport: vehicle.type === 'car' ? null : vehicle.type, transportId: vehicle.type === 'car' ? '' : vehicle.id,
-      altitude: vehicle.altitude, seat: 0, nitroActive: vehicle.type === 'car' && player.nitroActive };
+      altitude: vehicle.altitude, seat: 0, headlightsOff: vehicle.headlightsOff === true,
+      nitroActive: vehicle.type === 'car' && player.nitroActive };
   }
 
   command(id, player, data, previous, now, lockReturn) {

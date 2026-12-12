@@ -118,6 +118,12 @@ test('a nearby vehicle snapshot keeps the driver and passenger attached to their
     const ride = fleet.snapshot(rider, far, 100).vehicles.find(({ id }) => id === vehicle.id);
     assert.deepEqual(ride?.seats.slice(0, 2), ['owner', 'guest']);
   }
+  fleet.sync('owner', { ...driver, headlightsOff: true }, {}, driver, 300);
+  assert.equal(fleet.present('owner', driver).headlightsOff, true);
+  assert.equal(fleet.present('guest', foot).headlightsOff, true);
+  assert.equal(fleet.snapshot('other').vehicles.find(({ id }) => id === vehicle.id).headlightsOff, true);
+  fleet.sync('owner', { ...driver, headlightsOff: false }, {}, driver, 400);
+  assert.equal(fleet.present('guest', foot).headlightsOff, false);
 });
 
 test('a driven shared car stops before another occupied car even if a packet crosses it', () => {

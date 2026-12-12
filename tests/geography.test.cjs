@@ -120,6 +120,48 @@ test('driving can continue while distant detail loads, but needs nearby geometry
   assert.deepEqual(requested, ['a', 'b'], 'changing safety bounds reuses the existing request');
 });
 
+test('geometry prioritizes local chunks and reuses an in-progress eviction on return', async () => {
+  const window = { DriveGeography: geo };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../dist/geo-chunks.js'), 'utf8'), { window });
+  const tiles = Object.fromEntries(Array.from({ length: 72 }, (_, i) => [`${i}:0`, `tile-${i}`]));
+  const pending = [], requests = [], jobs = [], attached = new Set();
+  let time = 0, detached;
+  const chunks = window.DriveGeoChunks.create({
+    manifest: { regions: [{ id: 'test', cellSize: 10, tiles }] },
+    schedule: fn => jobs.push(fn), clock: () => time,
+    fetchChunk(file) {
+      requests.push(file);
+      return new Promise(resolve => pending.push(() => resolve(Array.from({ length: 130 }, (_, i) => `${file}:${i}`))));
+    },
+    attach(records) { for (const record of records) attached.add(record); time += 4; },
+    detach(records) { detached = records; for (const record of records) attached.delete(record); time += 4; },
+  });
+  const box = (i, end = i) => ({ left: i * 10 + 1, right: end * 10 + 8, top: 1, bottom: 8 });
+  chunks.ensure(box(0), box(0, 47));
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, ['tile-0', 'tile-1', 'tile-2', 'tile-3']);
+  for (let pass = 0; pass < 11; pass++) {
+    pending.splice(0).forEach(resolve => resolve());
+    await new Promise(setImmediate);
+  }
+  while (jobs.length) jobs.shift()();
+  chunks.ensure(box(50), box(50, 71));
+  pending.shift()();
+  await new Promise(setImmediate);
+  assert.equal(requests.at(-1), 'tile-50');
+  for (let pass = 0; pass < 9; pass++) {
+    pending.splice(0).forEach(resolve => resolve());
+    await new Promise(setImmediate);
+  }
+  while (jobs.length && !detached) jobs.shift()();
+  assert(detached?.[0].startsWith('tile-0:'));
+  chunks.ensure(box(0));
+  while (jobs.length) jobs.shift()();
+  assert.equal(chunks.ensure(box(0)), true);
+  assert(attached.has('tile-0:0') && attached.has('tile-0:129'));
+  assert.equal(requests.filter(file => file === 'tile-0').length, 1);
+});
+
 test('an archive image becomes drawable only after decoding', async () => {
   let finishDecode, redraws = 0;
   class Image {
@@ -319,6 +361,10 @@ test('Google keeps the native satellite or hybrid view at its local zoom limit',
   layer.update('hybrid', { ...fast, x: close.x + 8 });
   layer.update('hybrid', { ...fast, x: close.x + 16 });
   assert(layer.active, 'panning retains the background while fresh tiles load');
+  for (const timeout of timers.values()) timeout();
+  assert(layer.active, 'a slow request near the loaded view does not hide the map');
+  events.get('tilesloaded')();
+  for (let step = 3; step < 13; step++) layer.update('hybrid', { ...fast, x: close.x + step * 8 });
   for (const timeout of timers.values()) timeout();
   assert.equal(layer.active, false, 'prolonged missing tiles still allow the fallback');
 });

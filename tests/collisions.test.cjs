@@ -15,6 +15,17 @@ const { resolveMotion, vehicleContact } = window.DrivePhysics;
 const model = window.DriveCars.models.vaz;
 const wall = ({ x }) => x > 0 ? { nx: -1, ny: 0, depth: x } : null;
 
+test('a late correction retains bounded travel along or away from a contact', () => {
+  const { rebaseCorrection } = window.DrivePhysics;
+  const sent = { x: 10, y: 10 };
+  const correction = { x: 9, y: 10, speed: 0, drift: 0 };
+  const intoWall = rebaseCorrection(sent, { x: 11, y: 10.3 }, correction);
+  assert.equal(intoWall.x, 9);
+  assert(intoWall.y > 10 && intoWall.y < 10.3);
+  assert(rebaseCorrection(sent, { x: 9.1, y: 10 }, correction).x < 9);
+  assert.equal(rebaseCorrection(sent, sent, { ...correction, x: -40 }).x, -40);
+});
+
 test('Octavia turns under power on snowy asphalt and ice still lengthens braking', () => {
   const { step, gripFor } = window.DrivePhysics;
   const model = window.DriveCars.models.octavia;

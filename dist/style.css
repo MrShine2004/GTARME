@@ -1040,6 +1040,11 @@ kbd {
     pointer-events: none;
   }
   .touch-group { display: flex; gap: var(--touch-gap); align-items: center; }
+  .touch-drive-pedals { display: grid; gap: var(--touch-gap); align-self: end; order: 2; }
+  .touch-drive-pedals[hidden] { display: none; }
+  .touch-drive-pedals .touch-button { width: clamp(75px, 18vw, 104px); font-weight: 750; font-size: .79rem; }
+  .touch-drive-pedals .touch-button:first-child { background-color: #244a48; }
+  .touch-drive-pedals .touch-button.is-pressed { background-color: #584034; }
   .touch-button {
     display: grid;
     place-items: center;

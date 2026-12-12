@@ -29,7 +29,7 @@
     };
   }
 
-  function presentationClock() {
+  function presentationClock(maximum = 220) {
     const minimum = 85;
     let delay = minimum;
     let packetTime, frameTime, playhead;
@@ -42,7 +42,7 @@
           delay = minimum;
           return;
         }
-        const target = Math.max(minimum, Math.min(220, interval * 1.65 + 18));
+        const target = Math.max(minimum, Math.min(maximum, interval * 1.65 + 18));
         delay += (target - delay) * (target > delay ? 0.4 : 0.06);
       },
       sample(now) {
