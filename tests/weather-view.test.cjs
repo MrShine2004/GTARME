@@ -448,3 +448,21 @@ test('landform sampling distinguishes gullies, crests and a uniform slope', () =
   assert(slope.shade > 0.08);
   assert.equal(landform(x => x < 0 ? null : 100, 0, 0), null);
 });
+test('local festivities use the actual calendar, regional motifs and live-time switch', () => {
+  const {at} = require('../dist/festivals.js');
+  const layout = require('../dist/landmark-regions.js').layout(require('../dist/volga-regions.js').extent);
+  const local = (id,date,live=true) => at(Date.parse(date),[layout.primary,...layout.regions].find(r=>r.id===id),live);
+  for (const location of [layout.primary,...layout.regions]) {
+    assert(local(location.id,'2026-12-24T11:00Z').colors.length>=3,location.id);
+    assert.equal(local(location.id,'2026-12-24T11:00Z',false),null);
+  }
+  assert.equal(local('volga','2026-12-14T01:00Z').shape,'tree');
+  assert.equal(local('sydney','2026-12-09T15:00Z').kind,'summer');
+  assert.equal(local('new-york','2026-12-09T15:00Z'),null);
+  assert.equal(local('kyoto','2027-04-04T12:00Z').kind,'sakura');
+  assert.equal(local('samarkand','2027-03-21T12:00Z').kind,'navruz');
+  assert.equal(local('singapore','2026-02-17T06:00Z').kind,'lunar');
+  assert.equal(local('rio','2026-02-16T12:00Z').kind,'carnival');
+  assert.equal(local('paris','2027-07-14T19:00Z').kind,'navy');
+  assert.equal(local('new-york','2027-10-31T12:00Z').kind,'pumpkin');
+});

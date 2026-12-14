@@ -945,7 +945,20 @@
     return null;
   }
   const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
-  const radianceAt = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
+  const measuredRadiance = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
+  // Outside VIIRS coverage estimate urban glow only from loaded features.
+  function radianceAt(x,y) {
+    const measured = measuredRadiance(x,y);
+    if (measured !== null) return measured;
+    const tile = tileAt(x,y);
+    let density = 0;
+    for (const building of tile.buildings) {
+      if (/shed|garage|ruins|barn/.test(building.kind)) continue;
+      density += Math.min(7, 0.6 + building.width * building.height / 280 + (building.levels || 0) * 0.5);
+      if (density >= 22) break;
+    }
+    return Math.min(52, density * 2.2 + (tile.segments.some(segment => segment.road.lit === 'yes') ? 6 : 0));
+  }
   const environment = { grade: gradeAt, metersPerUnit, height: groundHeight, radiance: radianceAt };
   const terrainWeather = window.EnvironmentView.create(environment);
   const mapTerrain = window.EnvironmentView.create(environment);
@@ -2736,6 +2749,12 @@
     return lamps;
   }
 
+  let festival = null;
+  function localFestival(focus, now) {
+    return window.Festivals.at(worldClock.now(now),locations.locate(focus.x,focus.y),
+      !exploring || explorationSeason.value === 'live' && explorationTime.value === 'live');
+  }
+
   function nightFixtures(box) {
     const { hash, facadeWindows, streetLampOffsets } = window.NightScene;
     const nearbyMapped = mappedLamps({ left: box.left - 60, top: box.top - 60, right: box.right + 60, bottom: box.bottom + 60 });
@@ -2782,6 +2801,15 @@
       return facadeWindows(building, rings, window.DriveGeography.containsBuilding)
         .map((entry) => ({ ...entry, occupancy: occupation + glow * 0.46 }));
     });
+    if (festival) {
+      // Fixed colors per emitter. Never strobe or cover the player with a screen tint.
+      const palette = festival.colors.map(color=>color.slice(1).match(/../g).map(c=>parseInt(c,16)).join(','));
+      for (const light of [...lamps,...windows]) {
+        const seed = hash(Math.round(light.x), Math.round(light.y));
+        light.color = palette[Math.floor(seed * palette.length)];
+        if (light.occupancy !== undefined) light.occupancy = Math.min(1,light.occupancy+0.35);
+      }
+    }
     return { lamps, windows };
   }
 
@@ -2798,6 +2826,7 @@
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
     const center = Math.min(viewportWidth, viewportHeight);
     const focus = activeActor();
+    festival = localFestival(focus,lastFrame || performance.now());
     const altitude = focus.altitude || 0;
     const zoom = cameraTargetZoom(center, altitude, camera.mode);
     const calm = calmCamera.checked;
@@ -2866,6 +2895,9 @@
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     terrainWeather.form(view, bounds);
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
+    if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
+      window.Festivals.decorate(view, localBuildings(bounds), festival, bounds, camera.zoom, sun?.night > 0.2);
+    }
     const trees = visibleTrees(bounds, online || googleOnly || photo.length > 0);
     view.save();
     for (const { x, y, size } of trees) art.drawTreeShadow(view, x, y, size);
@@ -5210,7 +5242,7 @@
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
-            revision: `${geometryRevision}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
+            revision: `${geometryRevision}|${festival?.kind || ""}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
           fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });

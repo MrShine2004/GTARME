@@ -154,8 +154,8 @@
         const lamps = cached.lights.lamps.filter(({ x, y }) => contains(nearby, x, y)).sort(order).slice(0, economical ? 12 : 36);
         const windows = cached.lights.windows.filter(({ x, y, seed, occupancy }) => contains(nearby, x, y) &&
           seed < occupancy * (lateNight ? 0.3 : 1)).sort(order).slice(0, economical ? 18 : 50);
-        lights = [...lamps.map((lamp) => ({ light: lamp, color: '255,192,109', power: lamp.power ?? 0.85, point: 'lamp' })),
-          ...windows.map((window) => ({ light: window, color: '255,189,115', power: 0.58, point: 'window' }))];
+        lights = [...lamps.map((lamp) => ({ light: lamp, color: lamp.color || '255,192,109', power: lamp.power ?? 0.85, point: 'lamp' })),
+          ...windows.map((window) => ({ light: window, color: window.color || '255,189,115', power: 0.58, point: 'window' }))];
       }
       const fog = clamp(conditions.fogVisual || 0, 0, 1), snow = clamp(conditions.snow || 0, 0, 1);
       for (const lamp of headlamps.slice(0, economical ? 3 : 5)) {
