@@ -23,7 +23,9 @@ function audible(room, listener) {
         building.windows?.some(({ id }) => room.openWindows.has(id)));
       damp = aperture ? 0.57 : 0.27;
     } else if (!inside && room.area.wall(at.x, at.y, Math.atan2(sound.y - at.y, sound.x - at.x), distance) !== null) damp = 0.39;
-    return [{ id: sound.id, kind: sound.kind, level: damp * (1 - distance / sound.range) ** 2 }];
+    // Screen-relative direction only, without disclosing source coordinates.
+    const pan=Math.round(8*(sound.x-at.x)/Math.max(2,distance))/10;
+    return [{ id: sound.id, kind: sound.kind, pan, level: damp * (1 - distance / sound.range) ** 2 }];
   });
 }
 

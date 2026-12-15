@@ -309,6 +309,13 @@
     ctx.fillStyle = '#171c23';
     const tireLength = offroad ? 6.1 : 5.4;
     for (const wheel of [-axle, axle]) {
+      if(wheel>0 && Math.abs(options.steering)>0.025){
+        for(const y of [-6.7,6.7]){
+          ctx.save();ctx.translate(wheel,y);ctx.rotate(options.steering);
+          ctx.fillRect(-tireLength/2,-1.33,tireLength,2.66);ctx.restore();
+        }
+        continue;
+      }
       ctx.fillRect(wheel - tireLength / 2, -8, tireLength, 2.65);
       ctx.fillRect(wheel - tireLength / 2, 5.35, tireLength, 2.65);
     }
@@ -407,6 +414,23 @@
     ctx.fillRect(3.7, -8.1, 0.62, 1.3);
     ctx.fillRect(3.7, 6.8, 0.62, 1.3);
 
+    if(options.detail){
+      // Door cuts, handles, side glass reflections and a bonnet seam.
+      for(const side of [-1,1]){
+        ctx.fillStyle=colors.seam;
+        ctx.fillRect(pillar,side*6.28-0.72,0.26,1.44);
+        ctx.fillRect(5.4,side*6.18-0.7,0.23,1.4);
+        ctx.fillStyle='#e3eef0aa';
+        ctx.fillRect(pillar+0.65,side*6.18-0.15,1.39,0.3);
+        ctx.fillRect(roofRear+0.8,side*5.12-0.13,pillar-roofRear-1.1,0.26);
+        ctx.fillStyle=colors.shadow;
+        ctx.fillRect(frontGlass+0.85,side*3.79,Math.max(1,12.7-frontGlass),0.23);
+      }
+      if(options.wet){
+        ctx.fillStyle='#efffff59';
+        for(let i=0;i<16;i++)ctx.fillRect(-11+(i*17)%24,-3+(i*11%13)*0.46,0.57,0.25);
+      }
+    }
     if (options.braking) {
       oval(ctx, -14.1, -4.8, 2.2, 2.2, 'rgba(255, 45, 47, .34)');
       oval(ctx, -14.1, 4.8, 2.2, 2.2, 'rgba(255, 45, 47, .34)');

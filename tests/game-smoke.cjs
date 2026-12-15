@@ -69,8 +69,10 @@ document.queries = new Map(['main', '.game', '.navigation', '.nitro-readout', '.
 elements.mapPanel.queries = new Map([['.map-actions', new Element('.map-actions')]]);
 document.createElement = (tag) => new Element(tag);
 document.getElementById = (id) => elements[id] || null;
-document.querySelectorAll = () => controls;
+document.querySelectorAll = selector => selector==='[data-action]' ? [...controls,elements.touchFire] : controls;
+elements.touchFire.dataset.action='fire';
 const window = new Element('window');
+window.setTimeout=setTimeout;
 window.devicePixelRatio=1;
 window.location={protocol:'file:', search:''};
 const storage=new Map();
@@ -88,7 +90,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
-    car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
+    pedestrian, action, car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
     placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
@@ -416,6 +418,20 @@ stickControl.dispatch('pointercancel', { pointerId: 1 });
 assert.equal(elements.touchKnob.style.transform, 'translate(-50%, -50%)');
 assert.equal(elements.soundButton.attributes.get('aria-pressed'), 'true', 'sound is enabled by default');
 assert(namedDraws>200);
+down('KeyE');up('KeyE');
+const finger={pointerId:5,clientX:480,clientY:320};
+elements.touchFire.dispatch('pointerdown',finger);
+elements.touchFire.dispatch('pointermove',{...finger,clientY:299});
+assert.equal(game.action('fire'),false);
+assert.equal(game.pedestrian.angle,-Math.PI/2);
+elements.touchFire.dispatch('pointermove',{...finger,clientY:272});
+stickControl.dispatch('pointerdown',{pointerId:1,clientX:780,clientY:310});
+assert.equal(game.pedestrian.angle,-Math.PI/2);
+assert.equal(game.action('fire'),true);
+elements.touchFire.dispatch('pointercancel',finger);
+stickControl.dispatch('pointercancel',{pointerId:1});
+assert.equal(game.action('fire'),false);
+down('KeyE');up('KeyE');
 elements.survivalMenu.hidden = elements.survivalInventory.hidden = true;
 const survivor = { gait: 'walk' };
 game.setSurvivalForControls(survivor);

@@ -130,3 +130,12 @@ test('a closed shutter muffles item sounds, and open shutters let more sound out
   assert(through.level > behind.level && through.level < 1);
   assert(!Object.hasOwn(through, 'x'), 'a sound cue does not reveal hidden player coordinates');
 });
+
+test('audible effects pan across the screen without coordinates',()=>{
+  const room={area:{byBuilding:new Map(),wall:()=>null}};
+  emit(room,{x:4,y:0,id:'a'},'inventory',0);
+  const listener={x:0,y:0,id:'b'};
+  assert.equal(audible(room,listener)[0].pan,0.8);
+  assert.equal(audible(room,{...listener,x:8})[0].pan,-0.8);
+  assert.equal(audible(room,{...listener,x:20}).length,0);
+});

@@ -447,7 +447,12 @@
         const medium = valueNoise(u, v, 16, seed + 13) * 0.28;
         const small = valueNoise(u, v, 64, seed + 29) * 0.20;
         const grain = valueNoise(u, v, 256, seed + 47) * 0.10;
-        const value = broad + medium + small + grain;
+        // Material-specific grain is baked once into the repeating surface.
+        let value = broad + medium + small + grain;
+        if(seed===1123) value+=grain*1.6-0.08;
+        if(seed===1297) value+=grain*3-0.15;
+        if(seed===1601 && (y%8===0 || (x+(y&8))%16===0)) value*=0.56;
+        if(seed===907) value+=0.08*Math.sin(v*1.47+medium*26);
         const shade = value < 0.5 ? 0 : 1;
         const amount = Math.min(0.58, Math.abs(value - 0.5) * 2.05);
         const offset = (y * size + x) * 4;
@@ -716,7 +721,7 @@
       ctx.strokeStyle = '#333f35';
       ctx.lineWidth = roadWidth + 1.8;
       ctx.stroke(lines);
-      ctx.strokeStyle = '#918b77';
+      ctx.strokeStyle = '#827f72';
       ctx.lineWidth = roadWidth + 1.05;
       ctx.stroke(lines);
     }
@@ -729,6 +734,13 @@
       ctx.strokeStyle = textures[paving] || textures.asphalt;
       ctx.lineWidth = roadWidth;
       ctx.stroke(lines);
+      if(roadWidth>2.5 && (paving==='dirt'||paving==='gravel')){
+        // Worn wheel paths either side of the raised centre.
+        ctx.strokeStyle='#402e2240';ctx.lineWidth=2.05;ctx.stroke(lines);
+        ctx.strokeStyle=textures[paving];ctx.lineWidth=1.13;ctx.stroke(lines);
+      } else if(paving==='asphalt' && roadWidth>=5 && graphics!==graphicsProfiles.performance){
+        ctx.strokeStyle='#d5dfec10';ctx.lineWidth=roadWidth*0.79;ctx.stroke(lines);
+      }
     }
     ctx.lineCap = 'butt';
     ctx.setLineDash([1.8, 2.05]);
@@ -1519,10 +1531,10 @@
     if (!state.vehicles) state.vehicles = [];
     survivalWorld = state;
     if (state.battle && state.self.health <= 0 && !inventoryPanel.hidden) setInventory(false);
-    for (const { id, kind, level } of state.sounds || []) {
+    for (const { id, kind, level, pan } of state.sounds || []) {
       if (heardSurvival.has(id)) continue;
       heardSurvival.add(id);
-      if (!muted && !document.hidden) audio?.play(kind, level);
+      if (!muted && !document.hidden) audio?.play(kind, level, pan);
     }
     while (heardSurvival.size > 120) heardSurvival.delete(heardSurvival.values().next().value);
     if (pending?.action === 'inspect' && state.self.ack?.id === pending.id && state.container) setInventory(true);
@@ -3144,7 +3156,9 @@
         angle: vehicle.angle, power: headlightStrength, range: 85 / metersPerUnit, half: 0.35 });
     }
     const tilt = window.EnvironmentView.vehicleTilt(groundGrade(vehicle.x, vehicle.y), vehicle.angle);
-    art.drawCar(view, 0, 0, 0, { ...options, tilt, headlights: lightsOn ? headlightStrength : 0,
+    const detail=camera.zoom*ratio*model.lengthM/metersPerUnit>44 && graphics!==graphicsProfiles.performance;
+    art.drawCar(view, 0, 0, 0, { ...options, tilt, detail, steering:vehicle.steering||0,
+      wet:detail && activeWeather().wet>0.15, headlights: lightsOn ? headlightStrength : 0,
       reversing: vehicle.speed < -0.4 || vehicle.reverse });
     view.restore();
   }
@@ -3217,6 +3231,29 @@
     headlamps.push(lamp);
   }
 
+  // Integrate distance actually drawn, independent of packet and display rates.
+  const strides=new Map();
+  function walkCycle(person){
+    const id=person===pedestrian?'local':person.id;
+    if(id==null || person.airborne) return 0;
+    let s=strides.get(id);
+    if(!s){
+      if(strides.size>=384) strides.delete(strides.keys().next().value);
+      strides.set(id,s={x:person.x,y:person.y,phase:0,last:lastFrame,power:0});
+    }
+    const dt=(lastFrame-s.last)/1000,dx=person.x-s.x,dy=person.y-s.y;
+    if(dt>0){
+      const step=Math.hypot(dx,dy)*metersPerUnit;
+      if(dt>0.35 || step>3) s.power=0;
+      else {
+        const speed=step/dt;
+        s.phase=(s.phase+step*tau/(1.45+Math.min(1.7,speed*0.24)))%tau;
+        s.power+=(Math.min(1,speed/3.2)-s.power)*(1-Math.exp(-dt*20));
+      }
+      s.last=lastFrame;s.x=person.x;s.y=person.y;
+    }
+    return Math.sin(s.phase)*s.power*0.29;
+  }
   function paintPedestrian(person, color) {
     if (person.flashlightOn && !person.airborne && headlightStrength > 0.06) addFlashlight(person);
     if (person.airborne) {
@@ -3271,7 +3308,8 @@
     view.fill();
     const variant = streetRole ? (person.look || 0) : String(person.id || color).split('')
       .reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
-    const gait = person.moving && !down ? Math.sin(person.step || 0) * (person.gait === 'run' ? 0.25 : 0.16) : 0;
+    const detailed=camera.zoom*ratio>11 && graphics!==graphicsProfiles.performance;
+    const gait=down?0:person.step!=null?Math.sin(person.step)*0.22:walkCycle(person);
     view.strokeStyle = warmTarget ? '#fa6436' : person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
     view.lineWidth = 0.16;
     view.lineCap = 'round';
@@ -3281,6 +3319,13 @@
     view.moveTo(-0.10, 0.14);
     view.lineTo(-0.39 - gait, 0.19);
     view.stroke();
+    if(detailed){
+      view.fillStyle='#191e24';
+      view.fillRect(-0.41+gait,-0.27,0.24,0.15);
+      view.fillRect(-0.41-gait,0.12,0.24,0.15);
+    }
+    view.translate(Math.abs(gait)*0.12,gait*0.1);
+    view.rotate(gait*(person.held?0.12:0.36));
     const raincoat = person.outerwear === 'raincoat';
     if (person.pack) {
       view.fillStyle = '#343f31';
@@ -3293,6 +3338,17 @@
     view.beginPath();
     view.ellipse(-0.07, 0, raincoat || person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
     view.fill();
+    if(detailed && !warmTarget){
+      const shirt=view.fillStyle;
+      view.strokeStyle='#0c1525aa';view.lineWidth=0.045;view.stroke();
+      view.strokeStyle=shirt;view.lineWidth=0.19;
+      view.beginPath();
+      view.moveTo(-0.12,-0.16);view.lineTo(person.held?0.19:gait*0.52,-0.28);
+      view.moveTo(-0.12,0.16);view.lineTo(person.held?0.19:-gait*0.52,0.28);view.stroke();
+      view.fillStyle='#ffffff44';view.fillRect(-0.18,-0.22,0.08,0.39);
+      view.fillStyle='#14202b66';view.fillRect(-0.23,0.15,0.26,0.08);
+      view.lineWidth=0.115;
+    }
     if (streetRole) {
       view.strokeStyle = '#112028bc';
       view.lineWidth = 0.07;
@@ -3315,6 +3371,14 @@
     view.beginPath();
     view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
     view.fill();
+    if(detailed && !warmTarget && !person.zombie){
+      view.fillStyle=raincoat?'#af9844':['#35292a','#74543b','#25212a','#998472','#c49b58'][variant%5];
+      view.beginPath();view.ellipse(0.113,0,raincoat?0.18:0.124,0.165,0,0,tau);view.fill();
+      view.fillStyle='#ffffff39';view.fillRect(0.08,-0.108,0.072,0.13);
+      if(person.pack){
+        view.fillStyle='#9ca678';view.fillRect(-0.42,-0.145,0.044,0.29);
+      }
+    }
     if (streetRole === 'police' || streetRole === 'security' || streetRole === 'worker' && variant % 3 === 0) {
       view.fillStyle = streetRole === 'worker' ? '#ddaa51' : streetRole === 'police' ? '#273c60' : '#363c39';
       view.beginPath();
@@ -4945,7 +5009,7 @@
             visibleShots.push({ ...shot, length: localBlock ?? shot.length, life: 0.16 });
           }
           const hearing = shot.melee ? 18 : 62;
-          if (shot.sound && !muted && !document.hidden && gap < hearing) audio?.play(shot.sound, 0.85 * (1 - gap / hearing) ** 2);
+          if (shot.sound && !muted && !document.hidden && gap < hearing) audio?.play(shot.sound, 0.85 * (1 - gap / hearing) ** 2, 0.87*(shot.x-actor.x)/Math.max(3,gap));
         }
         receiveFleet(data);
         const correction = data.vehicleCorrection;
@@ -5062,7 +5126,7 @@
         const gap = distance(actor.x, actor.y, source.x, source.y);
         if (gap >= closest) continue;
         closest = gap;
-        remote = { type: engine, speed: Math.abs(source.speed || source.vehicleSpeed || 0),
+        remote = { type: engine, pan:0.87*(source.x-actor.x)/Math.max(3,gap), speed: Math.abs(source.speed || source.vehicleSpeed || 0),
           level: 0.24 * (1 - gap / 28) ** 2 };
       }
     }

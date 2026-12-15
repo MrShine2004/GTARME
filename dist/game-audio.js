@@ -68,7 +68,7 @@
       const fade = Math.min(1, i / 120, (data.length - i - 1) / 120);
       data[i] = (low * 0.75 + white * 0.25) * fade;
     }
-    function channel(kind, filterType, loop = true) {
+    function channel(kind, filterType, loop = true, spatial = false) {
       const source = kind === 'noise' ? context.createBufferSource() : context.createOscillator();
       if (kind === 'noise') { source.buffer = noise; source.loop = loop; }
       else source.type = kind;
@@ -77,28 +77,32 @@
       filter.Q.value = 0.5;
       const gain = context.createGain();
       gain.gain.value = 0;
-      source.connect(filter).connect(gain).connect(master);
+      const pan=spatial && context.createStereoPanner?.();
+      source.connect(filter).connect(gain);
+      if(pan) gain.connect(pan).connect(master);
+      else gain.connect(master);
       if (loop) source.start();
-      return { source, filter, gain };
+      return { source, filter, gain, pan };
     }
-    const motor = channel('triangle', 'lowpass');
-    const harmonic = channel('sine', 'lowpass');
+    const motor = channel('triangle', 'lowpass',true,true);
+    const harmonic = channel('sine', 'lowpass',true,true);
     const tyres = channel('noise', 'bandpass');
     const wind = channel('noise', 'lowpass');
     const rainBed = channel('noise', 'bandpass');
     let stride = 0, time = 0;
     const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
 
-    function transient(delay, frequency, duration, volume, pitch) {
+    function transient(delay, frequency, duration, volume, pitch, bearing=0) {
       if (volume <= 0.0001) return;
-      const voice = channel(pitch ? 'sine' : 'noise', 'bandpass', false);
+      const voice = channel(pitch ? 'sine' : 'noise', 'bandpass', false, Math.abs(bearing)>0.02);
+      if(voice.pan) voice.pan.pan.value=Math.max(-1,Math.min(1,bearing));
       const now = context.currentTime + delay;
       voice.filter.frequency.value = frequency * (0.92 + Math.random() * 0.16);
       if (pitch) voice.source.frequency.value = pitch;
       voice.gain.gain.setValueAtTime(0, now);
       voice.gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.017, duration / 3));
       voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-      voice.source.onended = () => { voice.source.disconnect(); voice.filter.disconnect(); voice.gain.disconnect(); };
+      voice.source.onended = () => { voice.source.disconnect(); voice.filter.disconnect(); voice.gain.disconnect(); if(voice.pan) voice.pan.disconnect(); };
       if (pitch) voice.source.start(now);
       else voice.source.start(now, 0.08 + Math.random() * 0.85);
       voice.source.stop(now + duration + 0.01);
@@ -109,10 +113,10 @@
       transient(0, frequency, surface === 'snow' ? 0.17 : 0.12, volume * (fast ? 1.25 : 0.85));
     }
 
-    function play(kind, level = 1) {
+    function play(kind, level = 1, bearing=0) {
       if (!Object.hasOwn(effects, kind)) return;
       for (const [delay, frequency, duration, volume, pitch] of effects[kind]) {
-        transient(delay, frequency, duration, volume * limit(level), pitch);
+        transient(delay, frequency, duration, volume * limit(level), pitch, bearing);
       }
     }
 
@@ -120,6 +124,11 @@
       time += dt;
       aim(master.gain, volume * 0.75);
       const distant = !type && remote;
+      const bearing=distant && distant.pan || 0;
+      if(motor.pan){
+        aim(motor.pan.pan,bearing,0.07);
+        aim(harmonic.pan.pan,bearing,0.07);
+      }
       const profile = engineOff ? null : profiles[type] || (distant ? profiles[remote.type] : null);
       const revs = profile ? limit((distant ? remote.speed : speed) / 32) : 0;
       if (profile) {

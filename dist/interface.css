@@ -293,3 +293,11 @@
 .game #touchFire.is-pressed { background:#915125; }
 .game .touch-stick.is-sprinting { border-color:#8ae3cd; }
 .game .touch-stick.is-sprinting::after { content:'Бег';position:absolute;top:3px;font-size:10px;color:#c1ffec; }
+.map-dialog #nearbyActivities, .map-dialog #nearbyList button {
+  white-space:normal; overflow-wrap:anywhere; width:100%; min-width:0;
+  line-height:1.3; padding-block:6px;
+}
+@media (pointer:coarse) {
+  #nearbyList button { min-height:44px; }
+  .map-dialog #nearbyList { max-height:none; overflow:visible; }
+}
