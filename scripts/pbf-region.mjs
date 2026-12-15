@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
-export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes = false } = {}) {
+export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes = false, retainNode, onElement } = {}) {
   const source = readFileSync(filename);
   const elements = [];
+  const emit = onElement || (element => elements.push(element));
   const memberWays = new Map();
   const relationCandidates = [];
   // Large regional extracts exceed the capacity of one V8 Map.
@@ -146,6 +147,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes 
   }
 
   function cacheNode(id, lat, lon) {
+    if (retainNode && !retainNode(lat / 1e7, lon / 1e7)) return;
     const index = nodeCount++;
     const chunkIndex = index >>> chunkBits;
     if (!locationChunks[chunkIndex]) locationChunks.push(new Int32Array(chunkSize * 2));
@@ -178,7 +180,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes 
       if (!onlyNodes) cacheNode(id, lat, lon);
       if (keys && values && inLocalBounds(lat / 1e7, lon / 1e7)) {
         const tags = tagObject(keys, values, strings);
-        if (tagsOfInterest('node', tags, id)) elements.push({ type: 'node', id, tags, lat: lat / 1e7, lon: lon / 1e7 });
+        if (tagsOfInterest('node', tags, id)) emit({ type: 'node', id, tags, lat: lat / 1e7, lon: lon / 1e7 });
       }
       return;
     }
@@ -209,7 +211,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes 
         if (tags) tags[strings[key]] = strings[value];
         key = keyValues.uint();
       }
-      if (tags && tagsOfInterest('node', tags, id)) elements.push({ type: 'node', id, tags, lat: lat / 1e7, lon: lon / 1e7 });
+      if (tags && tagsOfInterest('node', tags, id)) emit({ type: 'node', id, tags, lat: lat / 1e7, lon: lon / 1e7 });
     }
   }
 
@@ -239,7 +241,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes 
     }
     if (geometry.length < 2) return;
     if (member) memberWays.set(id, geometry);
-    if (selected && local) elements.push({ type: 'way', id, tags, geometry });
+    if (selected && local) emit({ type: 'way', id, tags, geometry });
   }
 
   if (onlyNodes) {
@@ -255,7 +257,7 @@ export function extractPbf(filename, inLocalBounds, tagsOfInterest, { onlyNodes 
       member.geometry = memberWays.get(member.ref);
       if (!local && member.geometry?.some(({ lat, lon }) => inLocalBounds(lat, lon))) local = true;
     }
-    if (local || relation.id === 921546) elements.push(relation);
+    if (local || relation.id === 921546) emit(relation);
   }
   return { elements, snapshot };
 }

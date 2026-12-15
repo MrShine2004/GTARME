@@ -6,6 +6,8 @@
   const volga = node ? require('./volga-regions.js') : window.VolgaRegions;
   const landmarks = node ? require('./landmark-regions.js') : window.LandmarkRegions;
   if (regional) data.regions.push(...regional.regions.filter(({ id }) => !volga?.regions.some((region) => region.id === id)));
+  const edges = node ? require('./edge-client.js') : window.EdgeClient;
+  if (edges) data.regions.push(...edges.details);
   if (volga) data.regions.push(...volga.regions, ...landmarks.layout(volga.extent).manifest('details').regions);
   if (node) module.exports = data;
   else window.GeographyRegions = data;

@@ -670,3 +670,18 @@ test('delayed simulation snapshots keep moving between packets on the same clock
     previous = pose.x;
   }
 });
+
+test('edge settlements load connected map layers and solid OSM footprints', () => {
+  const edges = require('../dist/edge-client.js');
+  const { buildingsIn, buildingAt } = require('../building-geometry.cjs');
+  for (const name of ['Ульяновск','Димитровград','Ижевск','Сарапул','Воткинск','Нефтекамск']) {
+    const {x,y} = edges.settlements.find(s=>s.name===name && s.kind==='city');
+    const net = edges.regions[0];
+    const file = net.tiles[Math.floor(x/net.cellSize)+':'+Math.floor(y/net.cellSize)];
+    const records = require('../dist/'+file);
+    assert.ok(records.some(r=>r.layer==='roads' && r.geometry.name),name);
+    const houses = [...buildingsIn({left:x-650,top:y-650,right:x+650,bottom:y+650})].filter(b=>b.key.startsWith('edges:'));
+    assert.ok(houses.length>10,name+' '+houses.length);
+    assert.ok(houses.some(({bounds:b,key})=>buildingAt((b.left+b.right)/2,(b.top+b.bottom)/2)?.key===key),name);
+  }
+});

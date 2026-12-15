@@ -5,8 +5,9 @@ import { extractPbf } from './pbf-region.mjs';
 import { newWaterBodies } from './deduplicate-neighbor-water.mjs';
 import geography from '../dist/geography.js';
 import { scopeVolga } from './scope-volga-geography.mjs';
-import { buildVolgaClient } from './build-volga-client.mjs';
+import { buildNetwork, buildVolgaClient } from './build-volga-client.mjs';
 
+const edge = process.argv[2] === '--edges';
 const [chuvashia, mariEl, ...adjoining] = process.argv.slice(2);
 if (!chuvashia || !mariEl) throw new Error('Pass the Chuvashia and Mari El PBF files, then any RU-NIZ=file, RU-KIR=file or RU-TA=file');
 const adjacentRegions = { 'RU-NIZ': 'nizhny-novgorod', 'RU-KIR': 'kirov', 'RU-TA': 'tatarstan' };
@@ -23,8 +24,8 @@ const context = { window: {} };
 vm.runInNewContext(fs.readFileSync('dist/district-data.js', 'utf8'), context);
 const district = context.window.DistrictData;
 const grid = geography.world(district);
-const adjacentDetails = process.env.GTA7MP_VOLGA_ADD_ADJACENT === '1';
-const previous = process.env.GTA7MP_EXPAND_VOLGA === '1' ? district.geoBounds : null;
+const adjacentDetails = edge || process.env.GTA7MP_VOLGA_ADD_ADJACENT === '1';
+const previous = edge || process.env.GTA7MP_EXPAND_VOLGA === '1' ? district.geoBounds : null;
 if (adjacentDetails && !previous) throw new Error('Adjacent detail requires GTA7MP_EXPAND_VOLGA=1');
 const bbox = previous ? { ...district.geoBounds, east: 54.45, south: 53.73 } : district.geoBounds;
 const [maxX, maxY] = Object.values(grid.toWorld(bbox.east, bbox.south)).map(Math.ceil);
@@ -43,10 +44,15 @@ const localWays = new Set(['service', 'track', 'path', 'footway', 'cycleway', 'p
 const minorService = new Set(['driveway', 'parking_aisle', 'drive-through']);
 const broadWater = new Set(['river', 'reservoir', 'lake', 'oxbow']);
 const chunks = new Map();
-const cellSize = 8192;
+const cellSize = edge ? 4096 : 8192;
 const buildingsByTile = new Map();
 
 function add(region, layer, id, geometry, points) {
+  if (edge && priorIds.has(id)) return;
+  if (edge && layer === 'buildings') {
+    const [x,y] = centerOf(points);
+    if (legacy.some(test => test(x,y))) return;
+  }
   const { left, top, right, bottom } = geography.boundsOf(points);
   for (let x = Math.floor((left - 15) / cellSize); x <= Math.floor((right + 15) / cellSize); x++) {
     for (let y = Math.floor((top - 15) / cellSize); y <= Math.floor((bottom + 15) / cellSize); y++) {
@@ -230,7 +236,15 @@ function importDetail(source, region) {
     if (type === 'way' && isRoad(tags) && (adjacentDetails || !localWays.has(tags.highway) || (previous ? Boolean(tags.name) : usefulRoad(tags, geometry)))) {
       const roads = extractRoad({ ...tags, name: tags.name || tags.ref }, geometry);
       if (!previous) roadGeometry.push(...roads);
-      else for (const road of roads) {
+      else if (edge) {
+        for (const road of roads) {
+          const key = lineKey(road);
+          if (!seenLines.has(key) && (road.kind !== 'service' || !minorService.has(tags.service))) {
+            seenLines.add(key);
+            roadGeometry.push(road);
+          }
+        }
+      } else for (const road of roads) {
         let points = [];
         for (let i = 1; i < road.points.length; i++) {
           const a = road.points[i - 1], b = road.points[i];
@@ -273,7 +287,46 @@ function importDetail(source, region) {
 }
 const regions = adjacentDetails ? [] : previous ? [chuvash] : [chuvash, mariAddresses];
 if (!adjacentDetails) importDetail(chuv, chuvash);
-if (adjacentDetails) {
+const priorIds = new Set(), seenLines = new Set(), legacy = [];
+function lineKey({ points }) {
+  return [points[0].join(':'),points.at(-1).join(':')].sort().join('|');
+}
+if (edge) {
+  // One district-wide snapshot fills gaps irrespective of administrative borders.
+  for (const r of [...contextRegions(), ...baseVolga.regions]) {
+    const byCell = new Map();
+    for (const [cell,name] of Object.entries(r.tiles)) {
+      const old = [];
+      for (const row of JSON.parse(fs.readFileSync(path.join('dist', name),'utf8'))) {
+        if (row.id.startsWith('buildings-')) old.push(geography.indexPolygon(geography.ringsOf(row.geometry)));
+        else if (['buildings','addresses'].includes(row.layer)) priorIds.add(row.id.replace(/^addr-(?!osm-)/,'addr-osm-'));
+      }
+      if (old.length) byCell.set(cell,old);
+    }
+    if (byCell.size) legacy.push((x,y) => byCell.get(Math.floor(x/r.cellSize)+':'+Math.floor(y/r.cellSize))?.some(test=>test(x,y)));
+  }
+  function contextRegions() {
+    const base = JSON.parse(fs.readFileSync('dist/geography-regions.js','utf8').match(/const data = (.*);/)[1]);
+    return [...base.regions,...oldNeighbor.regions.filter(r=>r.decorationOnly)];
+  }
+  for (const source of [district,oldNeighbor,baseVolga]) for (const road of source.roads) seenLines.add(lineKey(road));
+  const region = boundsOfRegion(bbox,'edges','',null);
+  region.source.extract = 'https://download.geofabrik.de/russia/volga-fed-district.html';
+  const batch = [];
+  function flush() { importDetail({elements:batch}, region); batch.length=0; }
+  console.log('Prior records',priorIds.size,seenLines.size);
+  const { snapshot } = extractPbf(mariEl, inside, wantsDetail, {
+    retainNode: (lat,lon) => lat >= bbox.south-0.2 && lat <= bbox.north+0.2 && lon >= bbox.west-0.2 && lon <= bbox.east+0.2,
+    onElement(element) {
+      batch.push(element);
+      if (batch.length === 8192) flush();
+    },
+  });
+  flush();
+  region.source.snapshot = snapshot;
+  regions.push(region);
+  console.log('Edge snapshot',snapshot,roadGeometry.length,waterGeometry.length,chunks.size);
+} else if (adjacentDetails) {
   for (const [code, filename] of extractions) {
     if (code === 'RU-TA') continue;
     const extracted = extractPbf(filename, inside, wantsDetail);
@@ -350,6 +403,7 @@ for (const region of regions) {
 if (chuvash) chuvash.buildingBounds = previous ? chuvash.bounds : city;
 
 // Keep exact shared vertices so thinning curves never breaks OSM road junctions.
+priorIds.clear(); seenLines.clear();
 const found = new Set(), junctions = new Set();
 for (const { points } of roadGeometry) {
   for (const point of points) {
@@ -359,11 +413,22 @@ for (const { points } of roadGeometry) {
   }
 }
 for (const road of roadGeometry) road.points = simplify(road.points, 0.85, junctions);
+found.clear(); junctions.clear();
 
 if (baseVolga && regions.some(region => baseVolga.regions.some(base => base.id === region.id))) {
   throw new Error('Regenerate the base Volga layer before importing adjacent detail again');
 }
-const addedWater = newWaterBodies([...district.water, ...(oldNeighbor?.water || []), ...(baseVolga?.water || [])], waterGeometry);
+const mapped = [...district.water, ...(oldNeighbor?.water || []), ...(baseVolga?.water || [])];
+const oldRings = new Set(mapped.map(shape=>geography.ringsOf(shape)[0][0].join(':')));
+const addedWater = newWaterBodies(mapped, edge ? waterGeometry.filter(shape=>!oldRings.has(shape.points[0].join(':'))) : waterGeometry);
+if (edge) {
+  const destination = process.env.GTA7MP_GEO_DEST || 'dist';
+  fs.mkdirSync(destination,{recursive:true});
+  for (const [name, records] of chunks) fs.writeFileSync(path.join(destination, name), JSON.stringify(records));
+  const network = buildNetwork(destination,'edge',{ roads: roadGeometry, water: addedWater, settlements, regions });
+  console.log(JSON.stringify({network,water:addedWater.length,settlements:settlements.length,details:chunks.size}));
+  process.exit(0);
+}
 const corner = grid.toGeo(maxX, maxY);
 const data = { roads: [...baseVolga?.roads || [], ...roadGeometry], water: [...baseVolga?.water || [], ...addedWater],
   settlements: [...baseVolga?.settlements || [], ...settlements], regions: [...baseVolga?.regions || [], ...regions],

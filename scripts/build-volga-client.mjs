@@ -6,8 +6,12 @@ import geo from '../dist/geography.js';
 export function buildVolgaClient(destination = 'dist', neighbor = false) {
   const prefix = neighbor ? 'neighbor' : 'volga';
   const source = fs.readFileSync(path.join(destination, prefix + '-geography.js'), 'utf8');
-  const { roads, water, settlements, regions: detailRegions } = JSON.parse(source.match(/const data = (.*);/)[1]);
-  const cellSize = 12000;
+  return buildNetwork(destination, prefix, JSON.parse(source.match(/const data = (.*);/)[1]));
+}
+
+export function buildNetwork(destination, prefix, { roads, water, settlements, regions: detailRegions }) {
+  const neighbor = prefix === 'neighbor';
+  const cellSize = prefix === 'edge' ? 6000 : 12000;
   const tiles = {};
   const chunks = new Map();
   const sharedWater = [];
@@ -53,7 +57,7 @@ export function buildVolgaClient(destination = 'dist', neighbor = false) {
   });
 
   for (const name of fs.readdirSync(destination)) {
-    if (!neighbor && /^volga-network--?\d+_-?\d+\.json$/.test(name)) fs.unlinkSync(path.join(destination, name));
+    if (prefix === 'volga' && /^volga-network--?\d+_-?\d+\.json$/.test(name)) fs.unlinkSync(path.join(destination, name));
   }
   for (const [cell, records] of chunks) {
     const filename = `${prefix}-network-${cell.replace(':', '_')}.json`;
@@ -61,9 +65,14 @@ export function buildVolgaClient(destination = 'dist', neighbor = false) {
     fs.writeFileSync(path.join(destination, filename), JSON.stringify(records));
   }
   const data = { regions: [{ id: prefix + '-network', cellSize, tiles }], sharedWater, overviewWater, overviewRoads, settlements };
+  if (prefix === 'edge') {
+    data.details = detailRegions;
+    data.capacity = roads.reduce((n, road) => n + road.points.length, 0);
+    data.waterFiles = [...chunks].filter(([,records]) => records.some(r => r.layer === 'water')).map(([cell]) => tiles[cell]);
+  }
   if (neighbor) Object.assign(data, { networkRegions: data.regions, regions: detailRegions, roads: [] });
   fs.writeFileSync(path.join(destination, prefix + '-client.js'),
-    `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  ${neighbor ? 'data.water = data.sharedWater;\n  ' : ''}if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.${neighbor ? 'NeighborGeography' : 'VolgaClient'} = data;\n}\n`);
+    `'use strict';\n{\n  const data = ${JSON.stringify(data)};\n  ${neighbor ? 'data.water = data.sharedWater;\n  ' : ''}if (typeof module === 'object' && module.exports) module.exports = data;\n  else window.${neighbor ? 'NeighborGeography' : prefix === 'edge' ? 'EdgeClient' : 'VolgaClient'} = data;\n}\n`);
   return { cells: chunks.size, roads: roads.length, water: water.length };
 }
 

@@ -7,6 +7,19 @@ const waterIce = require('./dist/water-ice.js');
 const landmarkRegions = require('./dist/landmark-regions.js');
 const source = (name) => fs.readFileSync(path.join(__dirname, 'dist', name), 'utf8');
 
+const edges = require('./dist/edge-client.js');
+function* edgeFeatures(layer) {
+  const files = layer === 'water' ? edges.waterFiles : Object.values(edges.regions[0].tiles);
+  const seen = new Set();
+  for (const file of files) {
+    for (const record of JSON.parse(source(file))) {
+      if (record.layer !== layer || seen.has(record.id)) continue;
+      seen.add(record.id);
+      yield record.geometry;
+    }
+  }
+}
+
 function valueEnd(text, start) {
   let nesting = 0;
   for (let i = start; i < text.length; i++) {
@@ -59,6 +72,9 @@ function loadDistrict() {
   Object.assign(district, require('./dist/volga-regions.js').extent);
   const locations = landmarkRegions.layout(district);
   Object.assign(district, { locations, width: locations.width });
+  district.settlements.push(...edges.settlements);
+  district.water.push(...edges.sharedWater);
+  for (const ring of edgeFeatures('water')) district.water.push(ring);
   const volga = neighborFields(source('volga-geography.js'), ['water', 'settlements']);
   for (const layer of ['water', 'settlements']) for (const value of volga[layer]) district[layer].push(value);
   for (const region of locations.regions) {
@@ -83,7 +99,7 @@ function* roadSources() {
 }
 
 function roadCapacity() {
-  let points = 0;
+  let points = edges.capacity;
   for (const { text, start } of roadSources()) {
     const end = valueEnd(text, start);
     for (let i = start; i < end; i++) {
@@ -109,6 +125,7 @@ function* rawRoads() {
   for (const { id } of district.locations.regions) {
     for (const { layer, geometry } of landmarkNetwork(id)) if (layer === 'roads') yield geometry;
   }
+  yield* edgeFeatures('roads');
 }
 
 const reversedRoads = new Set(require('./road-directions.json'));

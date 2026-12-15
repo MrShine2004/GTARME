@@ -6,6 +6,10 @@
     for (const layer of ['roads', 'water', 'settlements']) district[layer].push(...window.NeighborGeography[layer]);
   }
   const volga = window.VolgaClient;
+  if (volga && window.EdgeClient) {
+    for (const layer of ['regions','settlements','sharedWater','overviewWater','overviewRoads'])
+      for (const entry of window.EdgeClient[layer]) volga[layer].push(entry);
+  }
   if (volga && window.VolgaRegions) {
     Object.assign(district, window.VolgaRegions.extent);
     district.settlements.push(...volga.settlements);
