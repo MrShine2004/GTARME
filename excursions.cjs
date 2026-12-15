@@ -2,18 +2,100 @@
 const regions = require('./dist/landmark-activities.js');
 const tours = new Map(regions.flatMap(region => region.tours.map(tour => [tour.id,tour])));
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+const { district, isWater } = require('./world-geography.cjs');
+const { buildingAt } = require('./building-geometry.cjs');
+const { roadIndex } = require('./world-road-index.cjs');
+const festivals = require('./dist/festivals.js');
+
+// Walk a single connected component, never send a group across a river by proximity.
+function circuit(player, region) {
+  const net = roadIndex(), {x,y} = player;
+  const usable = s => !s.road.tunnel && !s.road.bridge && !/motorway|trunk/.test(s.road.kind);
+  const nearest = net.nearby({left:x-160,top:y-160,right:x+160,bottom:y+160})
+    .filter(usable).sort((a,b)=>distance(a,player)-distance(b,player))[0];
+  if (!nearest || distance(nearest,player)>180) return [];
+  const queue=[nearest.a], seen=new Set(queue), points=[];
+  for(let i=0;i<queue.length && i<1200;i++) {
+    for(const {to,segment} of net.links(queue[i])) {
+      if (seen.has(to) || !usable(segment)) continue;
+      seen.add(to);
+      const point=net.coordinate(to);
+      if (distance(point,player)>550 || district.locations.locate(point.x,point.y)!==region) continue;
+      queue.push(to);
+      if (distance(point,player)<45 || points.some(other=>distance(point,other)<130) ||
+          isWater(point.x,point.y) || buildingAt(point.x,point.y)) continue;
+      points.push({...point, name:segment.road.name || 'Огонёк '+(points.length+1),lit:false});
+      if (points.length===4) return points;
+    }
+  }
+  return points;
+}
+
 class Excursions {
-  constructor() { this.members = new Map(); }
+  constructor() { this.members = new Map(); this.squares = new Set(); }
   forget(id) { this.members.delete(id); }
-  sync(id, player, command, fleet, peers, now) {
+  illumination(member, player, action, now, live) {
+    if (!live || !Number.isFinite(player.x) || !Number.isFinite(player.y)) {
+      delete member.square;
+      return;
+    }
+    const region=district.locations.locate(player.x,player.y);
+    const theme=festivals.at(now,region);
+    const valid=s=>s && s.until>now && theme?.key===s.key && member.exploring===s.exploring && distance(player,s)<950;
+    if (!valid(member.square)) {
+      delete member.square;
+      member.touch=null;
+      member.joined=false;
+    }
+    if (!theme) return;
+    if (action==='leave-lights') { member.joined=false; member.touch=null; }
+    if (action==='lights' || !member.square && now >= (member.lookup || 0)) {
+      member.lookup=now+1000;
+      for(const s of this.squares) {
+        if(s.until<=now) this.squares.delete(s);
+        else if(valid(s)) member.square=s;
+      }
+    }
+    if (action==='lights' && now >= (member.nextStart || 0)) {
+      member.nextStart=now+1500;
+      if (!member.square && this.squares.size<96) {
+        const points=circuit(player,region);
+        if(points.length>=3) {
+          member.square={x:player.x,y:player.y,key:theme.key,exploring:member.exploring,
+            points,until:now+1800000,total:0};
+          this.squares.add(member.square);
+          for (const other of this.members.values()) other.lookup=0;
+        }
+      }
+      member.joined=!!member.square;
+    }
+    const square=member.square;
+    if (!square) return;
+    const point=member.joined && player.health>0 && !(player.altitude>1) &&
+      square.points.find(p=>!p.lit && distance(p,player)<12);
+    if (!point) member.touch=null;
+    else if (member.touch!==point || now-member.lastTouch>650) {
+      member.touch=point;
+      member.since=now;
+    } else if (now-member.since>=1000) {
+      point.lit=true;
+      square.total++;
+      member.touch=null;
+    }
+    member.lastTouch=now;
+    return {points:square.points,total:square.total,joined:member.joined,holding:!!member.touch,key:square.key};
+  }
+  sync(id, player, command, fleet, peers, now, live=true) {
     let member = this.members.get(id);
     if (!member || member.exploring !== !!player.exploring) {
       member = {exploring:!!player.exploring};
       this.members.set(id,member);
     }
     const route = tours.get(command?.tour);
+    let action;
     if (command && typeof command.id === 'string' && command.id.length <= 64 && command.id !== member.ack) {
       member.ack = command.id;
+      action=command.action;
       if (command.action === 'cancel') delete member.run;
       if (command.action === 'start' && route && distance(player,route.points[0])<8000) {
         member.run = {tour:route.id,next:0};
@@ -37,7 +119,8 @@ class Excursions {
         if (run.next === tour.points.length) run.elapsed = now - run.started;
       }
     }
-    return {run:member.run,invitation:member.invitation,ack:member.ack};
+    const lights=this.illumination(member,player,action,now,live);
+    return {lights,run:member.run,invitation:member.invitation,ack:member.ack};
   }
 }
 module.exports=Excursions;

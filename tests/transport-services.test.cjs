@@ -117,3 +117,28 @@ test('dispatch and delivery can pass a directed junction without reversing onto 
     assert.equal(routes.path({x:82,y:0},station,{type}),null);
   }
 });
+
+test('two players can light a connected holiday circuit together, isolated by clock and mode', () => {
+  const Excursions = require('../excursions.cjs');
+  const tours = new Excursions();
+  const home = require('../dist/edge-client.js').settlements.find(s=>s.name==='Ульяновск');
+  let now = Date.UTC(2026,11,20);
+  const sync = (id,point,cmd,live=true) => tours.sync(id,{...point,health:3},cmd,{},new Map(),now,live).lights;
+  const start = {id:'1',action:'lights'};
+  assert.equal(sync('manual',home,start,false),undefined);
+  const a = sync('a',home,start), b = sync('b',home,start);
+  assert.ok(a?.joined && b?.joined && a.points.length>=3);
+  assert.deepEqual(a.points,b.points);
+  assert.equal(sync('c',{...home,exploring:true}),undefined);
+  for (const [i,p] of a.points.entries()) {
+    assert.ok(!isWater(p.x,p.y));
+    const who = i%2?'a':'b';
+    assert.equal(sync(who,p).holding,true);
+    now+=500; assert.equal(sync(who,p).total,i);
+    now+=500; assert.equal(sync(who,p).total,i+1);
+    assert.equal(sync(i%2?'b':'a',home).total,i+1);
+  }
+  assert.equal(sync('b',home,{id:'2',action:'leave-lights'}).joined,false);
+  now+=1800001;
+  assert.equal(sync('a',home),undefined);
+});

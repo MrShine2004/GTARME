@@ -819,6 +819,8 @@
       const cover = focusAltitude < height ? clamp((tree.size + clearance - gap) / (clearance + 0.5), 0, 1) : 0;
       const opacity = 1 - 0.78 * cover * cover * (3 - 2 * cover);
       art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
+      if (festival && opacity===1 && camera.zoom*ratio>2 && Math.abs(Math.round(tree.x+tree.y))%7===0)
+        window.Festivals.emblem(view,festival.shape,tree.x,tree.y,Math.min(1.05,tree.size*0.55),festival.colors[1]);
     }
     while (next < airborne.length) airborne[next++].paint();
   }
@@ -1617,12 +1619,22 @@
     const tenths = Math.round(ms / 100);
     return `${Math.floor(tenths / 600)}:${(tenths % 600 / 10).toFixed(1).padStart(4, '0')}`;
   };
+  function holidayLights() {
+    if (!festival || survivalWorld || battleUI.state || excursion.lights?.key!==festival.key) return null;
+    return excursion.lights;
+  }
+  function lightHint(actor) {
+    const lights=holidayLights();
+    if (!lights?.joined || lights.total===lights.points.length) return '';
+    const meters=Math.round(metersPerUnit*Math.min(...lights.points.filter(p=>!p.lit).map(p=>distance(actor.x,actor.y,p.x,p.y))));
+    return '✧ '+lights.total+'/'+lights.points.length+' · '+(lights.holding?'Зажигаем…':meters+' м · задержитесь на секунду');
+  }
   function paintNearby() {
     if (nearbyList.hidden || !mapOpen) return;
     const actor = activeActor(), place = locations.locate(actor.x,actor.y);
     const localTours = (window.LandmarkActivities || []).find(r=>r.id===place?.id)?.tours || [];
     const peers = [...multiplayerPlayers.values()].filter(p=>distance(actor.x,actor.y,p.x,p.y)<8000);
-    const signature = JSON.stringify([place?.id,Math.round(actor.x/10),Math.round(actor.y/10),excursion,peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld]);
+    const signature = JSON.stringify([festival?.key,place?.id,Math.round(actor.x/10),Math.round(actor.y/10),excursion,peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld]);
     if (signature===nearbySignature) return;
     nearbySignature=signature;
     nearbyList.replaceChildren();
@@ -1638,6 +1650,16 @@
       if(survivalWorld.shelter) target('Убежище группы',survivalWorld.shelter);
       else nearbyList.textContent='Войдите в дом и отметьте убежище в рюкзаке.';
       return;
+    }
+    if (festival && !battleUI.state && location.protocol!=='file:') {
+      const lights = holidayLights();
+      if (!lights?.joined && (!lights || lights.total<lights.points.length))
+        add(festival.label+' · '+(lights?'Присоединиться':'Зажечь город'),()=>{sendExcursion('lights');setMap(false);});
+      if (lights) {
+        for (const point of lights.points) if (!point.lit) target('✧ '+point.name,point);
+        if (lights.joined) add('Завершить участие',()=>sendExcursion('leave-lights'));
+        if (lights.total===lights.points.length) target('★ Район сияет',lights.points[0]);
+      }
     }
     if (!exploring && !battleUI.state) add('Гонка с друзьями', () => {
       setMap(false);
@@ -2808,10 +2830,12 @@
     if (festival) {
       // Fixed colors per emitter. Never strobe or cover the player with a screen tint.
       const palette = festival.colors.map(color=>color.slice(1).match(/../g).map(c=>parseInt(c,16)).join(','));
+      const lights=holidayLights();
+      const bright=lights && lights.total===lights.points.length;
       for (const light of [...lamps,...windows]) {
         const seed = hash(Math.round(light.x), Math.round(light.y));
         light.color = palette[Math.floor(seed * palette.length)];
-        if (light.occupancy !== undefined) light.occupancy = Math.min(1,light.occupancy+0.35);
+        if (light.occupancy !== undefined) light.occupancy = Math.min(1,bright?1:light.occupancy+0.35);
       }
     }
     return { lamps, windows };
@@ -2901,6 +2925,14 @@
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
     if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
       window.Festivals.decorate(view, localBuildings(bounds), festival, bounds, camera.zoom, sun?.night > 0.2);
+    }
+    for (const p of holidayLights()?.points || []) {
+      if (p.x<bounds.left-12 || p.x>bounds.right+12 || p.y<bounds.top-12 || p.y>bounds.bottom+12) continue;
+      view.save();
+      view.strokeStyle=p.lit?'#84ffc6':'#ffce53'; view.lineWidth=0.36;
+      view.beginPath(); view.arc(p.x,p.y,12,0,tau); view.stroke();
+      window.Festivals.emblem(view,festival.shape,p.x,p.y-3,2,view.strokeStyle);
+      view.restore();
     }
     const trees = visibleTrees(bounds, online || googleOnly || photo.length > 0);
     view.save();
@@ -3780,6 +3812,11 @@
       ctx.lineWidth = 1.5;
       ctx.fillRect(x - 5, y - 4, 10, 8);
       ctx.strokeRect(x - 5, y - 4, 10, 8);
+    }
+    for (const p of holidayLights()?.points || []) {
+      ctx.beginPath(); ctx.arc(left+p.x*scale,top+p.y*scale,p.lit?4:6,0,tau);
+      ctx.fillStyle=p.lit?'#8affc5':'#ffd05e'; ctx.fill();
+      ctx.strokeStyle='#452348'; ctx.lineWidth=2; ctx.stroke();
     }
     const nextTourPoint = !survivalWorld && tourOf(excursion.run?.tour)?.points[excursion.run.next];
     if(nextTourPoint) {
@@ -4689,6 +4726,7 @@
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
           serviceCommand, excursion:excursionCommand,
           exploring: sentExploration,
+          liveCalendar: !sentExploration || explorationTime.value==='live' && explorationSeason.value==='live',
           exploreSpawn: sentExploration ? exploreSpawn : null,
           survivalCommand: pendingSurvival,
           survivalLayout: survivalWorld?.layout,
@@ -4711,6 +4749,11 @@
         weather.accept(data.weather);
         const previousExcursion=excursion;
         excursion=data.excursion || {};
+        if(excursionCommand?.action==='lights' && excursion.ack===excursionCommand.id && !excursion.lights?.joined)
+          showActivityNotice('Нужны связанные улицы поблизости. Попробуйте ближе к центру.');
+        const lights=holidayLights();
+        if(lights?.joined && lights.total===lights.points.length && previousExcursion.lights?.total!==lights.total)
+          showActivityNotice('★ Район сияет! Все огни зажжены.');
         if(excursion.ack===excursionCommand?.id || !data.excursion) excursionCommand=null;
         if(excursion.invitation && excursion.invitation.until!==previousExcursion.invitation?.until)
           showActivityNotice(excursion.invitation.from+' приглашает на прогулку · карта → Местные маршруты');
@@ -5070,9 +5113,12 @@
       .sort((a, b) => b.score - a.score).slice(0, 3).map((player, index) => ` · ${player.name || races.playerName(player.id)} ${player.score}`).join('')}`;
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
+    const routes = byId('nearbyActivities');
+    const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Маршруты' : 'Местные маршруты';
+    if (routes.textContent!==label) routes.textContent=label;
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, performance.now() < activityNoticeUntil ? activityNotice : '', hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const interactionLabel = nearAmmo ? 'Пополнить запас патронов' : playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
@@ -5246,7 +5292,7 @@
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
-            revision: `${geometryRevision}|${festival?.kind || ""}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
+            revision: `${geometryRevision}|${festival?.kind || ""}|${holidayLights()?.total || 0}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
           fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });

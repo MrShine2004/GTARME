@@ -506,7 +506,7 @@ const server = http.createServer((request, response) => {
             storePlayer(data.id, player);
             if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
             const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
-            sendGameSnapshot(request, response, { ...snapshot, excursion: excursions.sync(data.id,player,data.excursion,exploration.fleet,players,now), players: activePlayers(true, scoped ? player : null, far), farPlayers: far, vehicleCorrection: player.vehicleCorrection, worldTime: now,
+            sendGameSnapshot(request, response, { ...snapshot, excursion: excursions.sync(data.id,player,data.excursion,exploration.fleet,players,now,data.liveCalendar!==false), players: activePlayers(true, scoped ? player : null, far), farPlayers: far, vehicleCorrection: player.vehicleCorrection, worldTime: now,
               weather: conditionsAt(player.x, player.y, now) });
             return;
           }
@@ -574,6 +574,8 @@ const server = http.createServer((request, response) => {
 
   const file = path.join(root, filename);
   fs.lstat(file, (error, stat) => {
+    // A navigation or cancelled map tile may close the socket while stat runs.
+    if (response.destroyed || response.writableEnded || response.socket?.destroyed) return;
     if (error || !stat.isFile()) {
       response.writeHead(404).end();
       return;
