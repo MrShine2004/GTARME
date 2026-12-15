@@ -31,9 +31,10 @@ function circuit(player, region) {
   return points;
 }
 
+const StreetGames=require('./street-games.cjs');
 class Excursions {
-  constructor() { this.members = new Map(); this.squares = new Set(); }
-  forget(id) { this.members.delete(id); }
+  constructor() { this.games=new StreetGames(p=>circuit(p,district.locations.locate(p.x,p.y))); this.members = new Map(); this.squares = new Set(); }
+  forget(id) { this.games.leave(id); this.members.delete(id); }
   illumination(member, player, action, now, live) {
     if (!live || !Number.isFinite(player.x) || !Number.isFinite(player.y)) {
       delete member.square;
@@ -119,8 +120,9 @@ class Excursions {
         if (run.next === tour.points.length) run.elapsed = now - run.started;
       }
     }
+    const game=this.games.sync(id,player,action,now,member);
     const lights=this.illumination(member,player,action,now,live);
-    return {lights,run:member.run,invitation:member.invitation,ack:member.ack};
+    return {game,lights,run:member.run,invitation:member.invitation,ack:member.ack};
   }
 }
 module.exports=Excursions;

@@ -93,6 +93,16 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert.equal(otherView.find(({ id }) => id === first.id)?.x, first.x);
   assert.equal(otherView.length, 2);
   assert(!otherView.some((p) => Object.hasOwn(p, 'sessionToken')));
+  const duel = async (client,action) => (await snapshot({...client,x:171995,y:338357,
+    excursion:action && {id:randomUUID(),action}})).excursion.game;
+  const waiting=await duel(first,'play-crown');
+  assert.match(waiting.hint,/650/);
+  const joined=await duel(second,'play-crown');
+  assert.equal(joined.serial,waiting.serial);
+  assert.match((await duel(first)).hint,/старт/);
+  await duel(second,'quit');
+  assert.match((await duel(first)).end,/отменён/);
+  await duel(first,'quit');
   await sync({...first,name:'  Ёж <★> '});
   assert.equal((await sync(second)).find(p=>p.id===first.id).name,'Ёж');
   await sync({...first,name:'Лиса',x:4000});

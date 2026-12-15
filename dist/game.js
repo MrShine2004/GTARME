@@ -1629,12 +1629,31 @@
     const meters=Math.round(metersPerUnit*Math.min(...lights.points.filter(p=>!p.lit).map(p=>distance(actor.x,actor.y,p.x,p.y))));
     return '✧ '+lights.total+'/'+lights.points.length+' · '+(lights.holding?'Зажигаем…':meters+' м · задержитесь на секунду');
   }
+  const streetTitles = {
+    signal:'Тайники · пешком по сигналу, подсказка стоит 15 с',
+    cargo:'Хрупкий груз · остановки у стрелок, берегите груз после 60 км/ч',
+    grid:'Вдвоём · запитайте все узлы, заряд держится 21 с',
+    crown:'Дуэль · отберите корону сближением и удерживайте 30 с',
+    blocks:'Дуэль · стойте 2,5 с для захвата, каждый квартал даёт 1 очко/с'
+  };
+  function streetGame(){
+    return !survivalWorld && !battleUI.state && excursion.game;
+  }
+  function streetMarker(ctx,p,x,y,r){
+    ctx.save();
+    ctx.fillStyle=p.enemy?'#b93247':p.own?'#117153':'#6d409c';
+    ctx.strokeStyle='#ffe397';ctx.lineWidth=r*0.14;
+    ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fill();ctx.stroke();
+    ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.font='bold '+r*1.25+'px sans-serif';ctx.fillText(p.label,x,y,r*1.7);
+    ctx.restore();
+  }
   function paintNearby() {
     if (nearbyList.hidden || !mapOpen) return;
     const actor = activeActor(), place = locations.locate(actor.x,actor.y);
     const localTours = (window.LandmarkActivities || []).find(r=>r.id===place?.id)?.tours || [];
     const peers = [...multiplayerPlayers.values()].filter(p=>distance(actor.x,actor.y,p.x,p.y)<8000);
-    const signature = JSON.stringify([festival?.key,place?.id,Math.round(actor.x/10),Math.round(actor.y/10),excursion,peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld]);
+    const signature = JSON.stringify([festival?.key,place?.id,Math.round(actor.x/10),Math.round(actor.y/10), {...excursion,game:excursion.game && [excursion.game.kind,excursion.game.end]},peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld]);
     if (signature===nearbySignature) return;
     nearbySignature=signature;
     nearbyList.replaceChildren();
@@ -1650,6 +1669,23 @@
       if(survivalWorld.shelter) target('Убежище группы',survivalWorld.shelter);
       else nearbyList.textContent='Войдите в дом и отметьте убежище в рюкзаке.';
       return;
+    }
+    if (!battleUI.state && location.protocol!=='file:') {
+      const g=streetGame();
+      const play=action=>()=>{sendExcursion(action);setMap(false);};
+      if(g?.kind){
+        if(g.end) {
+          const record=Number(readPreference('street-best-'+g.kind))||0;
+          add(g.end+(g.result?' · '+g.result+' очков · рекорд '+record:'')+' · Закрыть',()=>sendExcursion('quit'));
+        } else {
+          if(g.kind==='signal') add('Взять пеленг · +15 с',play('scan'));
+          if(g.kind==='cargo') add('Забрать очки после первой доставки',play('cash'));
+          add('Выйти · '+streetTitles[g.kind],play('quit'));
+        }
+      } else for(const [kind,title] of Object.entries(streetTitles)){
+        const best=Number(readPreference('street-best-'+kind))||0;
+        add(title+(best?' · рекорд '+best:''),play('play-'+kind));
+      }
     }
     if (festival && !battleUI.state && location.protocol!=='file:') {
       const lights = holidayLights();
@@ -2136,6 +2172,10 @@
   }
 
   function teleportLocked() {
+    if(streetGame()?.kind && !streetGame().end){
+      showActivityNotice('Сначала завершите игру на карте → Игры и маршруты');
+      return true;
+    }
     if (battleUI.state) {
       showActivityNotice('Переезд доступен после выхода из королевской битвы.');
       return true;
@@ -2925,6 +2965,13 @@
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
     if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
       window.Festivals.decorate(view, localBuildings(bounds), festival, bounds, camera.zoom, sun?.night > 0.2);
+    }
+    for (const p of streetGame()?.marks || []) {
+      if(p.x<bounds.left-16 || p.x>bounds.right+16 || p.y<bounds.top-16 || p.y>bounds.bottom+16) continue;
+      const radius=streetGame().kind==='blocks'?16:streetGame().kind==='signal'?6:streetGame().kind==='crown'?9:12;
+      view.save();view.strokeStyle='#ffe397';view.lineWidth=0.28;
+      view.beginPath();view.arc(p.x,p.y,radius,0,tau);view.stroke();view.restore();
+      streetMarker(view,p,p.x,p.y-4,1.7);
     }
     for (const p of holidayLights()?.points || []) {
       if (p.x<bounds.left-12 || p.x>bounds.right+12 || p.y<bounds.top-12 || p.y>bounds.bottom+12) continue;
@@ -3818,6 +3865,12 @@
       ctx.fillStyle=p.lit?'#8affc5':'#ffd05e'; ctx.fill();
       ctx.strokeStyle='#452348'; ctx.lineWidth=2; ctx.stroke();
     }
+    const arena=streetGame()?.center;
+    if(arena && !streetGame().end){
+      ctx.save();ctx.strokeStyle='#ff996a';ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(left+arena.x*scale,top+arena.y*scale,850*scale,0,tau);ctx.stroke();ctx.restore();
+    }
+    for(const p of streetGame()?.marks || []) streetMarker(ctx,p,left+p.x*scale,top+p.y*scale,full?11:8);
     const nextTourPoint = !survivalWorld && tourOf(excursion.run?.tour)?.points[excursion.run.next];
     if(nextTourPoint) {
       ctx.beginPath(); ctx.arc(left+nextTourPoint.x*scale,top+nextTourPoint.y*scale,7,0,tau);
@@ -4749,6 +4802,14 @@
         weather.accept(data.weather);
         const previousExcursion=excursion;
         excursion=data.excursion || {};
+        const match=streetGame();
+        if(match?.end && !previousExcursion.game?.end){
+          if(match.result){
+            const key='street-best-'+match.kind;
+            if(match.result>Number(readPreference(key)||0)) storePreference(key,String(match.result));
+          }
+          showActivityNotice(match.end+(match.result?' · '+match.result+' очков':''));
+        }
         if(excursionCommand?.action==='lights' && excursion.ack===excursionCommand.id && !excursion.lights?.joined)
           showActivityNotice('Нужны связанные улицы поблизости. Попробуйте ближе к центру.');
         const lights=holidayLights();
@@ -5114,11 +5175,11 @@
     const survivalHint = drivingSurvival ? 'Q — места в машине' :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const routes = byId('nearbyActivities');
-    const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Маршруты' : 'Местные маршруты';
+    const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Игры и маршруты' : 'Игры и маршруты';
     if (routes.textContent!==label) routes.textContent=label;
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor), hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, streetGame()?.end || streetGame()?.hint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor)), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const interactionLabel = nearAmmo ? 'Пополнить запас патронов' : playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';

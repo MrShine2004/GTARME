@@ -142,3 +142,76 @@ test('two players can light a connected holiday circuit together, isolated by cl
   now+=1800001;
   assert.equal(sync('a',home),undefined);
 });
+const StreetGames=require('../street-games.cjs');
+function playground(kind){
+  const games=new StreetGames(()=>[60,120,180].map(x=>({x,y:0})));
+  const members={a:{},b:{}};
+  let time=100;
+  const sync=(id,x,action,dt=0,mode='car')=>games.sync(id,{x,y:0,health:3,mode,name:id},action,time+=dt,members[id]);
+  sync('a',0,'play-'+kind);
+  return {games,sync,room:games.players.get('a')};
+}
+test('hidden caches require searching on foot and scans cost time',()=>{
+  const {sync,room}=playground('signal');
+  const first=sync('a',0,'scan');
+  assert.equal(first.marks.length,0);
+  assert.match(first.hint,/15 с/);
+  let result;
+  for(const p of room.points){
+    assert.equal(sync('a',p.x,null,2000).marks[0].x,p.x);
+    result=sync('a',p.x,null,250,'foot');
+  }
+  assert.ok(result.result>0);
+});
+test('cargo can bank after a stop or lose the shipment to excess speed',()=>{
+  for(const risk of [true,false]){
+    const {sync,room}=playground('cargo');
+    const [a,b]=room.points;
+    sync('a',a.x,null,3000);
+    sync('a',a.x,null,300);
+    for(let i=1;i<=12;i++) sync('a',a.x+(b.x-a.x)*i/12,null,1000);
+    sync('a',b.x,null,300);
+    assert.equal(room.step,1);
+    if(!risk) assert.ok(sync('a',b.x,'cash').result>0);
+    else {
+      for(let i=1;i<=8;i++) sync('a',b.x+25*i,null,250);
+      assert.match(room.end,/потерян/);
+    }
+  }
+});
+test('grid supports simultaneous charging and a common win',()=>{
+  const {sync,room}=playground('grid');
+  sync('b',0,'play-grid');
+  sync('a',60,null,4100);
+  sync('b',180);
+  const win=sync('a',120,null,1500);
+  assert.ok(win.result);
+  assert.equal(sync('b',180).result,win.result);
+});
+test('crown transfers once in contact then shields the new holder',()=>{
+  const {sync,room,games}=playground('crown');
+  sync('b',0,'play-crown');
+  const initial=room.king;
+  sync('a',0,null,8100);
+  sync('b',0);
+  assert.notEqual(initial,room.king);
+  sync('a',0,null,300);
+  assert.notEqual(initial,room.king);
+  games.leave('a');
+  assert.match(sync('b',0).end,/отменён/);
+  games.leave('b');
+  assert.equal(games.rooms.size,0);
+});
+test('contested blocks stop scoring and moving across the map ends play',()=>{
+  const {sync,room}=playground('blocks');
+  sync('b',0,'play-blocks');
+  sync('a',60,null,4100);
+  for(let i=0;i<15;i++) sync('a',60,null,250);
+  const me=room.team.get('a');
+  assert.ok(me.score>0);
+  const before=me.score;
+  sync('b',60);
+  sync('a',60,null,200);
+  assert.equal(me.score,before);
+  assert.ok(sync('a',500).end);
+});
