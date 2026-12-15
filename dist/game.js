@@ -1090,7 +1090,13 @@
   const touch = new Map();
   const stick = { id: null, x: 0, y: 0 };
   const touchStick = byId('touchStick'), touchKnob = byId('touchKnob');
-  let aimPointer = null;
+  let aimPointer = null, aimTouch=null;
+  function releaseAim(){
+    if(!aimTouch) return;
+    touch.delete(aimTouch.id);
+    aimTouch=null;
+    byId('touchFire').classList.remove('is-pressed');
+  }
   const particles = [];
   const skidMarks = [];
   const multiplayerPlayers = new Map();
@@ -1119,15 +1125,19 @@
     return -stick.y;
   }
   function action(name) {
+    if(name==='nitro' && stick.sprint && playerMode==='foot' && !survivalWorld?.self.vehicle) return true;
     return buttonAction(name) || (name === 'up' ? stick.y < -0.28 : name === 'down' ? stick.y > 0.28 :
       name === 'left' ? stick.x < -0.28 : name === 'right' && stick.x > 0.28);
   }
   function resetStick() {
+    stick.sprint=false;
+    touchStick.classList.remove('is-sprinting');
     stick.id = null;
     stick.x = stick.y = 0;
     touchKnob.style.transform = 'translate(-50%, -50%)';
   }
   function clearTouch() {
+    releaseAim();
     touch.clear();
     resetStick();
   }
@@ -5166,7 +5176,8 @@
     const touchNitro = byId('touchNitro');
     byId('touchDrivePedals').hidden = !(playerMode === 'car' || mounted || drivingSurvival) || Boolean(passenger || crossing ||
       drivingSurvival && survivalWorld.self.seat !== 0);
-    byId('touchFire').hidden = playerMode !== 'foot' || exploring;
+    byId('touchFire').hidden = playerMode !== 'foot' || exploring || drivingSurvival;
+    if(byId('touchFire').hidden) releaseAim();
     const actorType = mounted ? window.WorldActors.types[actor.type] : null;
     touchNitro.disabled = Boolean(actorType?.paving || actorType?.water && !actorType.water.boost);
     const touchBoost = { helicopter: 'Взлёт', plane: 'Тяга' };
@@ -5389,6 +5400,18 @@
         }
         view.restore();
       }
+      if(aimTouch && playerMode==='foot'){
+        const sx=(sceneFocus.x-scene.left)*camera.zoom, sy=(sceneFocus.y-scene.top)*camera.zoom;
+        const hot=touch.has(aimTouch.id);
+        view.save();
+        view.setTransform(ratio,0,0,ratio,0,0);
+        view.lineWidth=2;
+        view.strokeStyle=hot?'#ffab69':'#b8f5ed';
+        view.beginPath();view.arc(aimTouch.x,aimTouch.y,32,0,tau);view.stroke();
+        view.translate(sx,sy);view.rotate(pedestrian.angle);
+        view.beginPath();view.arc(Math.min(96,viewportWidth*0.2),0,6,0,tau);view.stroke();
+        view.restore();
+      }
       if (visionMode) {
         view.save();
         view.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -5580,7 +5603,10 @@
       stick.y = length ? y / length * power : 0;
     }
     touchKnob.style.transform = `translate(calc(-50% + ${stick.x * radius}px), calc(-50% + ${stick.y * radius}px))`;
-    if (playerMode === 'foot' && power > 0) {
+    stick.sprint=playerMode==='foot' && !survivalWorld?.self.vehicle && length>(stick.sprint?1.32:1.55)
+      && (!survivalWorld || walkingStance==='walk');
+    touchStick.classList.toggle('is-sprinting',stick.sprint);
+    if (playerMode === 'foot' && power > 0 && !aimTouch) {
       aimPointer = null;
       pedestrian.angle = Math.atan2(stick.y, stick.x);
     }
@@ -5604,14 +5630,42 @@
   });
 
   for (const button of document.querySelectorAll('[data-action]')) {
+    if(button.id==='touchFire'){
+      button.addEventListener('pointermove',event=>{
+        if(event.pointerId!==aimTouch?.id) return;
+        const dx=event.clientX-aimTouch.x,dy=event.clientY-aimTouch.y;
+        const radius=Math.hypot(dx,dy);
+        if(radius>7){
+          aimTouch.drag=true;
+          pedestrian.angle=Math.atan2(dy,dx);
+        }
+        aimTouch.radius=radius;
+        if(radius>=32) touch.set(event.pointerId,'fire');
+        else touch.delete(event.pointerId);
+      });
+    }
     button.addEventListener('pointerdown', (event) => {
       event.preventDefault();
+      if(button.id==='touchFire' && aimTouch) return;
       button.setPointerCapture(event.pointerId);
-      touch.set(event.pointerId, button.dataset.action);
+      if(button.id==='touchFire'){
+        aimPointer=null;
+        const start=aimTouch={id:event.pointerId,x:event.clientX,y:event.clientY,radius:0};
+        window.setTimeout(()=>{
+          if(aimTouch===start && !start.drag){
+            start.held=true;
+            touch.set(start.id,'fire');
+          }
+        },155);
+      } else touch.set(event.pointerId, button.dataset.action);
       button.classList.add('is-pressed');
     });
     for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       button.addEventListener(eventName, (event) => {
+        if(event.pointerId===aimTouch?.id){
+          if(eventName==='pointerup' && !aimTouch.drag && !aimTouch.held) fireWeapon();
+          releaseAim();
+        }
         touch.delete(event.pointerId);
         if (![...touch.values()].includes(button.dataset.action)) button.classList.remove('is-pressed');
       });
@@ -5667,12 +5721,34 @@
     event.preventDefault();
     zoomDistrict(Math.exp(clamp(event.deltaY * -0.0022, -0.7, 0.7)), overviewPoint(event));
   }, { passive: false });
+  const fingers=new Map();
+  let pinchSpan=0;
+  function adjustPinch(start){
+    const [a,b]=fingers.values();
+    const span=Math.max(8,Math.hypot(a.x-b.x,a.y-b.y));
+    if(!start) zoomDistrict(span/pinchSpan,{x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+    pinchSpan=span;
+  }
   overview.addEventListener('pointerdown', (event) => {
+    if(event.pointerType==='touch'){
+      if(fingers.size>=2)return;
+      fingers.set(event.pointerId,overviewPoint(event));
+      if(fingers.size===2){
+        overview.setPointerCapture(event.pointerId);
+        mapDrag=null;
+        adjustPinch(true);
+        return;
+      }
+    }
     if (event.button !== 0 || mapDrag) return;
     overview.setPointerCapture(event.pointerId);
     mapDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: overviewView.x, startY: overviewView.y, moved: false };
   });
   overview.addEventListener('pointermove', (event) => {
+    if(fingers.has(event.pointerId)){
+      fingers.set(event.pointerId,overviewPoint(event));
+      if(fingers.size===2){adjustPinch(false);return;}
+    }
     if (mapDrag?.id !== event.pointerId) return;
     const dx = event.clientX - mapDrag.x;
     const dy = event.clientY - mapDrag.y;
@@ -5683,11 +5759,15 @@
     panMap(mapDrag.startX - dx / scale, mapDrag.startY - dy / scale);
   });
   overview.addEventListener('pointerup', (event) => {
+    fingers.delete(event.pointerId);
     if (mapDrag?.id !== event.pointerId) return;
     if (!mapDrag.moved) pickMapPoint(overviewPoint(event));
     mapDrag = null;
   });
-  overview.addEventListener('lostpointercapture', () => { mapDrag = null; });
+  for(const name of ['pointercancel','lostpointercapture']) overview.addEventListener(name,event=>{
+    fingers.delete(event.pointerId);
+    if(mapDrag?.id===event.pointerId) mapDrag=null;
+  });
   overview.addEventListener('keydown', (event) => {
     const box = overview.getBoundingClientRect();
     const { scale } = mapTransform(box.width, box.height, true);
@@ -5924,6 +6004,15 @@
     if(expandedTools && event.target!==drawer) showTools(false);
     if(compactTouch && byId('hapticFeedback').checked && event.target.closest?.('button')) window.navigator?.vibrate?.(12);
   });
+  for(const id of ['panelAlpha','buttonAlpha']){
+    const slider=byId(id);
+    const key=hudKey+id;
+    const min=id==='panelAlpha'?25:35;
+    slider.value=String(clamp(Number(readPreference(key))||100,min,100));
+    const apply=()=>gameRoot.style.setProperty('--'+id,String(Number(slider.value)/100));
+    apply();
+    slider.addEventListener('input',()=>{apply();storePreference(key,slider.value);});
+  }
   applyHud();
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
   for (const slider of [audioVolume, windVolume, byId('rainVolume'), weatherCover, weatherEffects]) {

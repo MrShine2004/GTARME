@@ -149,6 +149,7 @@
         </div>
         <details class="menu-help">
           <summary>Управление</summary>
+          <p>Телефон · левый стик задаёт движение. Потяните дальше края для бега. Справа коснитесь «Огонь» или ведите палец от кнопки для прицеливания. За внешним кольцом начинается атака, верните палец к центру для остановки. Прозрачность — в настройках изображения.</p>
           <p><kbd>WASD</kbd> или стрелки — движение · <kbd>E</kbd> — взаимодействие, посадка и выход · <kbd>Q</kbd> — места в транспорте.</p>
           <p><kbd>M</kbd> — карта · <kbd>N</kbd> — размер мини-карты · <kbd>+</kbd>/<kbd>−</kbd> или колесо мыши — камера · <kbd>H</kbd> — вид интерфейса · <kbd>V</kbd> — звук · <kbd>Esc</kbd> — меню или закрытие окна.</p>
           <p>В машине <kbd>L</kbd> — фары · <kbd>K</kbd> — двигатель · <kbd>Пробел</kbd> — ручник · <kbd>Shift</kbd> — закись при нажатом газе · <kbd>Page Up</kbd>/<kbd>Page Down</kbd> — передачи с ручной коробкой. В свободной поездке <kbd>G</kbd> — дрифт · <kbd>F</kbd> — паром · <kbd>T</kbd> — вернуться на дорогу · <kbd>R</kbd> — сброс машины.</p>
@@ -393,6 +394,8 @@
         <label class="setting-row">Интерфейс · H<select id="hudMode">
           <option value="compact">Компактный</option><option value="focus">Минимум</option><option value="full">Подробный</option>
         </select></label>
+        <label class="setting-row">Видимость панелей<input id="panelAlpha" type="range" min="25" max="100" value="100"></label>
+        <label class="setting-row">Видимость кнопок<input id="buttonAlpha" type="range" min="35" max="100" value="100"></label>
         <details class="hud-options"><summary>Элементы экрана</summary>
           <label class="setting-row">Мини-карта<input id="showRadar" type="checkbox" checked></label>
           <label class="setting-row">Приборы<input id="showGauges" type="checkbox" checked></label>

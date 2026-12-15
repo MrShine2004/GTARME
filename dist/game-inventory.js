@@ -164,6 +164,15 @@
       const node = findNode(event.target, origins);
       if (!node) return;
       drag = { origin: origins.get(node), pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+      if(event.pointerType==='touch' && drag.origin.item){
+        const held=drag;
+        setTimeout(()=>{
+          if(drag!==held || held.active || !canHandle() || !node.isConnected) return;
+          clearDrag();
+          suppressClickUntil=performance.now()+1500;
+          openContext(held.origin,node,held.x,held.y);
+        },450);
+      }
     }
 
     function pointerMove(event) {
