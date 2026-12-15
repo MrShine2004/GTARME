@@ -4,7 +4,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { areaFor } = require('./survival-areas.cjs');
 const { onWorld, spawnAt } = require('./survival-world.cjs');
 const { difficulty } = require('./dist/survival-scenarios.js');
-const { daylight, moonlight, lighting } = require('./dist/weather-view.js');
+const { daylight, moonlight, lighting, presets, climateTime } = require('./dist/weather-view.js');
 const { radianceGlow } = require('./dist/environment-view.js');
 const { gradeAt, radianceAt } = require('./world-environment.cjs');
 const { walkingFactor } = require('./dist/world-elevation.js');
@@ -931,7 +931,7 @@ class Survival {
       for (const member of living) {
         if (member.drop || member.downedUntil || member.reviving) continue;
         const at = coordinates(area, member);
-        const localWeather = this.conditionsAt(at.x, at.y, now)?.weather;
+        const localWeather = presets[room.battle?.climate?.weather] || this.conditionsAt(at.x, at.y, now)?.weather;
         if (!member.inside && !member.vehicle && area.permitsIce) {
           if (area.dry(at.x, at.y)) member.lastIceShore = { x: at.x, y: at.y };
           else if (member.lastIceShore && !area.permitsIce(at.x, at.y, localWeather, 2)) {
@@ -940,8 +940,9 @@ class Survival {
           }
         }
         const { lat, lon } = area.latLon(at.x, at.y);
-        const sun = daylight(now, lat, lon);
-        const moon = sun.night > 0 && !member.inside ? moonlight(now, lat, lon).intensity : 0;
+        const skyTime = climateTime(now, room.battle?.climate, lat, lon);
+        const sun = daylight(skyTime, lat, lon);
+        const moon = sun.night > 0 && !member.inside ? moonlight(skyTime, lat, lon).intensity : 0;
         const light = lighting(localWeather || {}, sun, moon);
         const glow = light.urbanGlow > 0.01 && !member.inside ? light.urbanGlow * radianceGlow(radianceAt(at.x, at.y)) : 0;
         member.visibility = Math.max(0.30, (1 - 0.68 * light.darkness + 0.21 * glow) *
@@ -970,7 +971,7 @@ class Survival {
         }
       }
       transport.loadTransport(room, living.map((member) => coordinates(area, member)), now);
-      transport.tickTransport(room, null, now, dt, (vehicle) => this.conditionsAt(vehicle.x, vehicle.y, now)?.weather,
+      transport.tickTransport(room, null, now, dt, (vehicle) => presets[room.battle?.climate?.weather] || this.conditionsAt(vehicle.x, vehicle.y, now)?.weather,
         (target, damage, driver) => {
           const member = room.members.get(target.id);
           if (!member || member.health <= 0) return;

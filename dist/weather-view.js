@@ -216,5 +216,30 @@
     return { paint };
   }
 
-  return { create, daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, clock, formatTime };
+  const plainWeather = { temperature: 16, wet: 0, snow: 0, ice: 0, windSpeed: 0, windX: 0, windY: 0 };
+  const presets = {
+    clear: { ...plainWeather, label: 'Сухо' },
+    rain: { ...plainWeather, label: 'Дождь', wet: 0.9, rainVisual: 0.68, cloudVisual: 0.75 },
+    storm: { ...plainWeather, label: 'Гроза', wet: 1, rainVisual: 0.96, cloudVisual: 0.94, lowCloudVisual: 0.87,
+      highCloudVisual: 0.69, stormVisual: 0.92, windSpeed: 9, windX: 8, windY: 4 },
+    clearing: { ...plainWeather, label: 'После грозы', wet: 0.72, cloudVisual: 0.45, lowCloudVisual: 0.16,
+      highCloudVisual: 0.61, stormClearing: 0.93, windSpeed: 2.6, windX: 2.6 },
+    snow: { ...plainWeather, label: 'Снег', temperature: -5, snow: 0.92, snowDepth: 0.27, snowVisual: 0.64, cloudVisual: 0.6 },
+    ice: { ...plainWeather, label: 'Гололёд и замёрзшие пруды',
+      temperature: -2, wet: 0.12, ice: 1, waterFreeze: 1, cloudVisual: 0.55 },
+  };
+
+  function matchClimate(input) {
+    return {
+      weather: typeof input?.weather==='string' && Object.hasOwn(presets,input.weather) ? input.weather : 'live',
+      time:['dawn','day','dusk','night'].includes(input?.time)?input.time:'live',
+      season:['spring','green','autumn','winter'].includes(input?.season)?input.season:'live'
+    };
+  }
+  function climateTime(now,climate,lat,lon){
+    if (!climate) return now;
+    return previewTime(seasonTime(now,climate.season,lat),climate.time,lat,lon);
+  }
+
+  return { presets, matchClimate, climateTime, create, daylight, moonlight, previewTime, seasonAt, seasonTime, lighting, clock, formatTime };
 });

@@ -54,6 +54,36 @@
     const practice = get('battlePractice');
     const leave = get('battleLeave');
     const status = get('battleStatus');
+    const fields={weather:get('battleWeather'),time:get('battleTime'),season:get('battleSeason')};
+    const climate=get('battleClimate'), apply=get('battleApplyClimate');
+    const readClimate=()=>Object.fromEntries(Object.entries(fields).map(([k,el])=>[k,el.value||'live']));
+    let seenClimate='';
+    function refreshClimate(inLobby,leader){
+      climate.hidden=Boolean(view && !inLobby);
+      if(climate.hidden)return false;
+      const current=view?.climate;
+      const stamp=current ? [view.code,view.host,current.weather,current.time,current.season].join('/') : '';
+      for(const [key,field] of Object.entries(fields)){
+        if(current && stamp!==seenClimate) field.value=current[key];
+        field.disabled=!!view && !leader;
+      }
+      seenClimate=stamp;
+      const dirty=leader && current && Object.entries(fields).some(([k,el])=>el.value!==current[k]);
+      apply.hidden=!dirty;
+      const labels=Object.values(fields).map(el=>el.selectedOptions?.[0]?.textContent).filter(Boolean);
+      const summary=climate.querySelector('summary');
+      if(summary) {
+        const title='Условия · '+labels.join(' / ');
+        if(summary.textContent!==title)summary.textContent=title;
+      }
+      const help=get('battleClimateHelp');
+      const text=!view?'Для нового матча и тренировки. При подключении действуют условия комнаты.':
+        leader?'Изменение условий сбросит готовность всех игроков.':'Условия выбирает ведущий.';
+      if(help.textContent!==text)help.textContent=text;
+      return !!dirty;
+    }
+    for(const field of Object.values(fields))field.addEventListener('change',()=>refresh());
+    apply.addEventListener('click',()=>send('battle-climate'));
     let view = null, error = '', signature = '', outside = false, stage, eliminated = false;
 
     function setOpen(open) {
@@ -105,6 +135,9 @@
       start.hidden = !inLobby || !leader || view.publicRoom;
       start.disabled = inLobby && (players.some(({ ready }) => !ready) || players.length < 2);
       practice.hidden = Boolean(view && (!inLobby || !leader || players.length !== 1));
+      const dirty=refreshClimate(inLobby,leader);
+      if(dirty) start.disabled=true;
+      ready.disabled=practice.disabled=dirty;
       const instructions = get('battleInstructions');
       if (inLobby) {
         spawnButton.textContent = view.spawnSelected ? 'Изменить старт тренировки' : 'Выбрать старт тренировки';
@@ -147,7 +180,7 @@
       const blocked = admit(action);
       if (blocked) { error = blocked; refresh(); return; }
       error = '';
-      request(action, entryCode, { format: format.value || 'solo', spawn });
+      request(action, entryCode, { format: format.value || 'solo', spawn, climate: readClimate() });
       refresh();
     }
 

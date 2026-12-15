@@ -69,6 +69,14 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   assert.equal(waiting.battle.phase, 'lobby');
   assert.equal(waiting.battleError, 'not-ready');
 
+  const climate={weather:'snow',time:'night',season:'winter'};
+  assert.deepEqual(created.battle.climate,{weather:'live',time:'live',season:'live'});
+  assert.equal((await state(guest,command('battle-climate',{climate}))).battleError,'invalid');
+  await state(guest,command('battle-ready'));
+  const changed=await state(host,command('battle-climate',{climate}));
+  assert.deepEqual(changed.battle.climate,climate);
+  assert(!changed.battle.participants.some(p=>p.ready));
+  assert.deepEqual((await state(guest)).battle.climate,climate);
   const ready = command('battle-ready');
   assert((await state(host, ready)).battle.participants[0].ready);
   assert((await state(host, ready)).battle.participants[0].ready, 'retried readiness applies once');
@@ -77,7 +85,10 @@ test('HTTP battle sessions share a match, admit authenticated reconnects and nam
   assert.equal(active.survival.battle.code, code);
   assert.equal(active.survival.battle.phase, 'active');
   assert(active.battle.current.radius > active.battle.next.radius);
+  assert.deepEqual(active.survival.battle.climate,climate);
+  await state(host,command('battle-climate',{climate:{time:'day'}}));
   const guestView = await state(guest);
+  assert.deepEqual(guestView.survival.battle.climate,climate);
   assert.equal(guestView.survival.battle.code, code);
   assert.deepEqual(guestView.battle.current, active.battle.current);
   assert.deepEqual(active.battle.flight, guestView.battle.flight);

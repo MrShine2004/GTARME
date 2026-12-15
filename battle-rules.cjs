@@ -301,7 +301,7 @@ function advance(state, members, now, { pointOf = asPoint, damage = reduceHealth
 function view(state, members, selfId, now) {
   return {
     phase: state.phase, format: state.format, teamSize: state.teamSize, limit: state.limit, host: state.host,
-    publicRoom: state.publicRoom,
+    publicRoom: state.publicRoom, climate: state.climate,
     region: state.region || null,
     marks: state.marks || [],
     ...(state.flight && !state.flightComplete ? { flight: state.flight } : {}),

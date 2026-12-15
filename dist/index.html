@@ -492,6 +492,14 @@
         <button id="battleClose" type="button" aria-label="Закрыть панель битвы">Закрыть</button>
       </div>
       <p id="battleStatus" aria-live="polite"></p>
+      <details id="battleClimate">
+        <summary>Условия матча</summary>
+          <label>Погода <select id="battleWeather"><option value="live">Реальная</option><option value="clear">Сухо</option><option value="rain">Дождь</option><option value="storm">Гроза</option><option value="clearing">После грозы</option><option value="snow">Снег</option><option value="ice">Гололёд</option></select></label>
+          <label>Время <select id="battleTime"><option value="live">Реальное</option><option value="dawn">Рассвет</option><option value="day">День</option><option value="dusk">Закат</option><option value="night">Ночь</option></select></label>
+          <label>Сезон <select id="battleSeason"><option value="live">Текущий</option><option value="spring">Весна</option><option value="green">Лето</option><option value="autumn">Осень</option><option value="winter">Зима</option></select></label>
+        <small id="battleClimateHelp"></small>
+        <button id="battleApplyClimate" type="button" hidden>Применить условия</button>
+      </details>
       <div id="battleEntry">
         <label>Формат <select id="battleFormat"><option value="solo">Каждый сам за себя</option><option value="duo">Пары</option><option value="squad">Отряды</option></select></label>
         <div class="battle-panel-actions">

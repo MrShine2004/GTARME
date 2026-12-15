@@ -8,10 +8,11 @@ const { locations } = require('./dist/survival-scenarios.js');
 const { district } = require('./world-geography.cjs');
 const drop = require('./battle-drop.cjs');
 
+const { matchClimate, presets } = require('./dist/weather-view.js');
 const reconnectMs = 25_000;
 const maxLobbies = 12;
 const isCommand = (command) => ['battle-quick', 'battle-create', 'battle-join', 'battle-ready', 'battle-start', 'battle-practice',
-  'battle-spawn', 'battle-zone', 'battle-rematch'].includes(command?.action);
+  'battle-spawn', 'battle-zone', 'battle-rematch', 'battle-climate'].includes(command?.action);
 const practiceWaves = [0, 34_000, 74_000];
 
 class BattleSessions {
@@ -45,6 +46,7 @@ class BattleSessions {
     do { code = randomBytes(4).toString('hex'); } while (rooms.has(code));
     const battle = createState(format, id, now, publicRoom);
     battle.region = region;
+    battle.climate = matchClimate(command.climate);
     if (command.action === 'battle-create' && Number.isFinite(command.spawn?.x) && Number.isFinite(command.spawn?.y)) {
       const { x, y } = command.spawn;
       const place = district.locations.locate(x, y);
@@ -89,6 +91,7 @@ class BattleSessions {
       room.battle = createState(battle.format,id,now,battle.publicRoom);
       room.battle.replayArena = battle.arena;
       room.battle.region = battle.region;
+      room.battle.climate = battle.climate;
       room.phase = 'lobby';
       for (const [who,p] of room.members) room.members.set(who,{id:who, name:p.name, health:3, last:now, battleToken:p.battleToken});
       if (battle.practiceUntil && room.members.size === 1) this.start(room,now,true);
@@ -96,6 +99,15 @@ class BattleSessions {
     }
     if (battle.phase !== 'lobby' || member.battleCommand === command.id) return;
     member.battleCommand = command.id;
+    if (command.action === 'battle-climate') {
+      if (id !== battle.host) return deny('invalid');
+      const next = matchClimate(command.climate);
+      if (Object.keys(next).some(key=>next[key]!==battle.climate[key])) {
+        battle.climate = next;
+        battle.ready.clear();
+      }
+      return;
+    }
     if (command.action === 'battle-spawn' || command.action === 'battle-zone') {
       if (command.action === 'battle-zone' && battle.host !== id) return deny('invalid');
       if (command.action === 'battle-zone') delete battle.replayArena;
@@ -147,7 +159,7 @@ class BattleSessions {
     let index = 0;
     for (const [id, member] of members) {
       const point = arena.spawns[index++];
-      const localWeather = this.simulation.conditionsAt(point.x, point.y, now)?.weather;
+      const localWeather = presets[battle.climate?.weather] || this.simulation.conditionsAt(point.x, point.y, now)?.weather;
       const player = this.newMember(id, point, now, localWeather?.temperature);
       if (practice) {
         Object.assign(player, { pistol: 1, ammo: 16, kits: 1, weapon: 'pistol' });

@@ -301,3 +301,8 @@
   #nearbyList button { min-height:44px; }
   .map-dialog #nearbyList { max-height:none; overflow:visible; }
 }
+#battleClimate { padding:8px 0; border-block:1px solid var(--line); margin-bottom:9px; }
+#battleClimate summary { cursor:pointer; font-weight:650; color:var(--accent); padding:6px 0; }
+#battleClimate select { max-width:64%; min-height:40px; }
+#battleClimate small { display:block; line-height:1.4; color:var(--muted); }
+#battleApplyClimate { width:100%; margin-top:6px; }

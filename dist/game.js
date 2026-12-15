@@ -817,7 +817,7 @@
 
   function paintOverhead(trees, airborne, focus, focusAltitude) {
     if (!trees.length && !airborne.length) return;
-    const season = exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
+    const season = matchClimate && matchClimate.season!=='live' ? matchClimate.season : exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
       window.WeatherView.seasonAt(viewTime(lastFrame || performance.now(), focus), geoGrid.toGeo(focus.x, focus.y).lat);
     const snow = activeWeather().snow || 0;
     const clearance = playerMode === 'foot' && !survivalWorld?.self.vehicle ? 0.65 : 2.1;
@@ -1030,33 +1030,21 @@
   const explorationWeather = byId('explorationWeather'), explorationSeason = byId('explorationSeason');
   const explorationTime = byId('explorationTime'), explorationCollision = byId('explorationCollision');
   const explorationVehicle = byId('explorationVehicle');
-  const plainWeather = { temperature: 16, wet: 0, snow: 0, ice: 0, windSpeed: 0, windX: 0, windY: 0 };
-  const explorationPresets = {
-    clear: { ...plainWeather, label: 'Сухо · исследование' },
-    rain: { ...plainWeather, label: 'Дождь · исследование', wet: 0.9, rainVisual: 0.68, cloudVisual: 0.75 },
-    storm: { ...plainWeather, label: 'Гроза · исследование', wet: 1, rainVisual: 0.96, cloudVisual: 0.94, lowCloudVisual: 0.87,
-      highCloudVisual: 0.69, stormVisual: 0.92, windSpeed: 9, windX: 8, windY: 4 },
-    clearing: { ...plainWeather, label: 'После грозы · исследование', wet: 0.72, cloudVisual: 0.45, lowCloudVisual: 0.16,
-      highCloudVisual: 0.61, stormClearing: 0.93, windSpeed: 2.6, windX: 2.6 },
-    snow: { ...plainWeather, label: 'Снег · исследование', temperature: -5, snow: 0.92, snowDepth: 0.27, snowVisual: 0.64, cloudVisual: 0.6 },
-    ice: { ...plainWeather, label: 'Гололёд и замёрзшие пруды · исследование',
-      temperature: -2, wet: 0.12, ice: 1, waterFreeze: 1, cloudVisual: 0.55 },
-  };
+  const explorationPresets=window.WeatherView.presets;
+  let matchClimate=null;
   function activeWeather() {
-    return (exploring && explorationPresets[explorationWeather.value]) || weather.current;
+    return explorationPresets[matchClimate?.weather] || (exploring && explorationPresets[explorationWeather.value]) || weather.current;
   }
-  function viewTime(now, focus) {
-    const actual = worldClock.now(now);
-    if (!exploring) return actual;
-    const actor = focus || activeActor();
-    const { lat, lon } = geoGrid.toGeo(actor.x, actor.y);
-    const seasonal = window.WeatherView.seasonTime(actual, explorationSeason.value, lat);
-    if (explorationTime.value === 'live') return seasonal;
-    return window.WeatherView.previewTime(seasonal, explorationTime.value, lat, lon);
+  function viewTime(now,focus){
+    const actual=worldClock.now(now);
+    if(!matchClimate && !exploring) return actual;
+    const actor=focus || activeActor();
+    const {lat,lon}=geoGrid.toGeo(actor.x,actor.y);
+    return window.WeatherView.climateTime(actual,matchClimate || {season:explorationSeason.value,time:explorationTime.value},lat,lon);
   }
   const weatherStatus = byId('weatherStatus');
   const weather = window.DriveWeather.create(geoGrid, (conditions) => {
-    if (exploring && explorationPresets[explorationWeather.value]) return;
+    if (explorationPresets[matchClimate?.weather] || exploring && explorationPresets[explorationWeather.value]) return;
     weatherStatus.textContent = conditions.label;
     weatherStatus.title = conditions.windSpeed ? `Ветер ${Math.round(conditions.windSpeed)} м/с · Open-Meteo` : 'Погода от Open-Meteo';
   });
@@ -2845,7 +2833,7 @@
   let festival = null;
   function localFestival(focus, now) {
     return window.Festivals.at(worldClock.now(now),locations.locate(focus.x,focus.y),
-      !exploring || explorationSeason.value === 'live' && explorationTime.value === 'live');
+      matchClimate ? matchClimate.season==='live' && matchClimate.time==='live' : !exploring || explorationSeason.value === 'live' && explorationTime.value === 'live');
   }
 
   function nightFixtures(box) {
@@ -4916,6 +4904,11 @@
         }
         paintNearby();
         const battle = data.survival?.battle || data.battle;
+        const climate=battle && battle.phase!=='lobby' ? battle.climate : null;
+        if(climate?.weather!==matchClimate?.weather || climate?.time!==matchClimate?.time || climate?.season!==matchClimate?.season){
+          matchClimate=climate;
+          refreshExplorationClimate();
+        }
         const wasBattle = Boolean(battleUI.state);
         const battlePacket = Boolean(battle || wasBattle || pendingSurvival?.action?.startsWith('battle-'));
         receiveSurvival(data.survival, pendingSurvival, data.survivalError, battlePacket);
@@ -5905,7 +5898,7 @@
     groundWeather.resetClimate();
     const conditions = activeWeather();
     weatherStatus.textContent = conditions.label;
-    weatherStatus.title = exploring && explorationPresets[explorationWeather.value] ? 'Личная погода в исследовании' : 'Погода от Open-Meteo';
+    weatherStatus.title = explorationPresets[matchClimate?.weather] ? 'Погода матча' : exploring && explorationPresets[explorationWeather.value] ? 'Личная погода в исследовании' : 'Погода от Open-Meteo';
   }
 
   function setExploration(value) {

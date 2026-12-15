@@ -18,8 +18,8 @@ const meters = district.metersPerUnit || 1;
 const neutral = { wet: 0, snow: 0, ice: 0 };
 const groundWeatherByArea = new WeakMap();
 
-function weatherSurfaceFor(area) {
-  let surface = groundWeatherByArea.get(area);
+function weatherSurfaceFor(area, key) {
+  let surface = groundWeatherByArea.get(key);
   if (!surface) {
     surface = surfaceWeather.create({
       ground: (x, y) => surfaceAt(area, x, y),
@@ -29,7 +29,7 @@ function weatherSurfaceFor(area) {
         .some(({ bounds }) => x >= bounds.left - 5 && x <= bounds.right + 5 &&
           y >= bounds.top - 5 && y <= bounds.bottom + 5) ? 1 : 0.18,
     });
-    groundWeatherByArea.set(area, surface);
+    groundWeatherByArea.set(key, surface);
   }
   return surface;
 }
@@ -413,7 +413,7 @@ function tickTransport(room, conditions, now, dt, localConditions = () => condit
     if (!driver) continue;
     const local = localConditions(v);
     const weather = local ? { ...neutral, ...local } : neutral;
-    const groundWeather = Number.isFinite(weather.temperature) ? weatherSurfaceFor(area) : null;
+    const groundWeather = Number.isFinite(weather.temperature) ? weatherSurfaceFor(area,room.battle || area) : null;
     if (groundWeather) {
       const zone = surfaceWeather.regionKey(v.x, v.y);
       groundWeather.update(updatedClimate.has(zone) ? 0 : dt, v.x, v.y, weather);
