@@ -5126,6 +5126,7 @@
     audio.update({ dt, type, speed, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
+      shotLevel:Number(byId('shotVolume').value)/100,
       rain: activeWeather().rainVisual || 0, rainLevel: Number(byId('rainVolume').value)/100,
       windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
       volume: muted || mapOpen || settingsOpen || gameMenu.open || document.hidden ? 0 : Number(audioVolume.value) / 100 });
@@ -6072,7 +6073,7 @@
   }
   applyHud();
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
-  for (const slider of [audioVolume, windVolume, byId('rainVolume'), weatherCover, weatherEffects]) {
+  for (const slider of [audioVolume, windVolume, byId('rainVolume'), byId('shotVolume'), weatherCover, weatherEffects]) {
     const key = 'hm-' + slider.id;
     const remembered = readPreference(key);
     if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));

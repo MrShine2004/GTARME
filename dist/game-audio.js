@@ -10,6 +10,11 @@
   const rolling = { bicycle: [600, 0.011], mountainbike: [420, 0.017], skis: [650, 0.024], kayak: [320, 0.021] };
   const surfaces = { snow: [300, 0.045], slush: [440, 0.045], wet: [860, 0.034],
     pavement: [285, 0.030], gravel: [1100, 0.038], grass: [540, 0.029], floor: [240, 0.023] };
+  // Game mix: body tone, decay and outdoor reflection time, in seconds.
+  const reports = {
+    pistol:[142,0.11,0.115], shotgun:[81,0.22,0.145], revolver:[119,0.16,0.135],
+    carbine:[166,0.10,0.098], sniper:[101,0.21,0.18], pumpShotgun:[74,0.24,0.158]
+  };
   const effects = {
     pistol: [[0, 680, 0.095, 0.18], [0, 170, 0.16, 0.13]],
     shotgun: [[0, 460, 0.15, 0.23], [0, 115, 0.24, 0.18]],
@@ -89,10 +94,11 @@
     const tyres = channel('noise', 'bandpass');
     const wind = channel('noise', 'lowpass');
     const rainBed = channel('noise', 'bandpass');
-    let stride = 0, time = 0;
+    let stride = 0, time = 0, shotMix=0.8, enclosed=false;
+    let lastReport=-Infinity, lastReflection=-Infinity;
     const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
 
-    function transient(delay, frequency, duration, volume, pitch, bearing=0) {
+    function transient(delay, frequency, duration, volume, pitch, bearing=0, attack=0.017) {
       if (volume <= 0.0001) return;
       const voice = channel(pitch ? 'sine' : 'noise', 'bandpass', false, Math.abs(bearing)>0.02);
       if(voice.pan) voice.pan.pan.value=Math.max(-1,Math.min(1,bearing));
@@ -100,7 +106,7 @@
       voice.filter.frequency.value = frequency * (0.92 + Math.random() * 0.16);
       if (pitch) voice.source.frequency.value = pitch;
       voice.gain.gain.setValueAtTime(0, now);
-      voice.gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.017, duration / 3));
+      voice.gain.gain.linearRampToValueAtTime(volume, now + Math.min(attack, duration / 3));
       voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       voice.source.onended = () => { voice.source.disconnect(); voice.filter.disconnect(); voice.gain.disconnect(); if(voice.pan) voice.pan.disconnect(); };
       if (pitch) voice.source.start(now);
@@ -115,12 +121,34 @@
 
     function play(kind, level = 1, bearing=0) {
       if (!Object.hasOwn(effects, kind)) return;
+      if(Object.hasOwn(reports,kind)){
+        const [tone,decay,echo]=reports[kind];
+        const now=context.currentTime;
+        // Leave headroom for several players firing in the same update.
+        const strength=limit(level)*shotMix*(now-lastReport<0.065?0.57:1);
+        if(strength<0.002)return;
+        lastReport=now;
+        const tint=(0.95+Math.random()*0.1)*(0.55+0.45*Math.sqrt(limit(level)));
+        for(const [delay,hz,length,gain] of effects[kind]){
+          transient(delay,hz*tint,length,gain*strength*0.9,null,bearing,0.003);
+        }
+        transient(0,2400*tint,0.038,0.125*strength,null,bearing,0.002);
+        transient(0.004,tone*2,decay,0.054*strength,tone*tint,bearing,0.005);
+        if(now-lastReflection>0.095 && strength>0.065){
+          lastReflection=now;
+          transient(enclosed?0.034:echo,enclosed?940:530,enclosed?0.155:0.29,
+            strength*(enclosed?0.097:0.056),null,bearing*0.38,0.012);
+        }
+        return;
+      }
       for (const [delay, frequency, duration, volume, pitch] of effects[kind]) {
         transient(delay, frequency, duration, volume * limit(level), pitch, bearing);
       }
     }
 
-    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0 }) {
+    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
+      shotMix=limit(shotLevel);
+      enclosed=!!indoor;
       time += dt;
       aim(master.gain, volume * 0.75);
       const distant = !type && remote;

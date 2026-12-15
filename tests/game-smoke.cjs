@@ -496,6 +496,16 @@ mixer.update({...soundFrame,type:null,rain:1,rainLevel:1,indoor:true});
 assert(gains[5].value>0 && gains[5].value<outdoorRain);
 mixer.update({...soundFrame,type:null,rain:1,rainLevel:0});
 assert.equal(gains[5].value,0);
+const quietCount=gains.length;
+mixer.update({...soundFrame,shotLevel:0});
+mixer.play('pistol');
+assert.equal(gains.length,quietCount,'muted reports do not start voices');
+mixer.update({...soundFrame,shotLevel:1});
+for(const effect of ['pistol','shotgun','revolver','carbine','sniper','pumpShotgun']){
+  const n=gains.length;
+  mixer.play(effect);
+  assert(gains.length-n>=4 && gains.length-n<=6,'bounded report layers: '+effect);
+}
 const before = gains.length;
 mixer.play('reload', 0.55);
 assert.equal(gains.length - before, 3, 'reloading has its own timed cue');
