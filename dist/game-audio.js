@@ -49,6 +49,7 @@
     backpack: [[0, 485, 0.21, 0.042], [0.12, 1100, 0.048, 0.036]],
     cartridge: [[0, 1570, 0.04, 0.051, 390], [0.06, 1720, 0.057, 0.043]],
     shell: [[0, 900, 0.05, 0.047], [0.07, 560, 0.065, 0.039]],
+    bump: [[0, 170, 0.21, 0.16], [0.023, 530, 0.095, 0.062]],
     inventory: [[0, 680, 0.10, 0.046]],
     shutter: [[0, 310, 0.21, 0.096], [0.16, 700, 0.05, 0.06]],
   };
@@ -84,6 +85,7 @@
     const harmonic = channel('sine', 'lowpass');
     const tyres = channel('noise', 'bandpass');
     const wind = channel('noise', 'lowpass');
+    const rainBed = channel('noise', 'bandpass');
     let stride = 0, time = 0;
     const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
 
@@ -114,7 +116,7 @@
       }
     }
 
-    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff }) {
+    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0 }) {
       time += dt;
       aim(master.gain, volume * 0.75);
       const distant = !type && remote;
@@ -134,6 +136,10 @@
       aim(tyres.filter.frequency, roll?.[0] || (surface === 'pavement' ? 420 : 660));
       aim(tyres.gain.gain, type ? limit(speed / (roll ? 9 : 28)) * (roll?.[1] || 0.024) : 0);
       const gust = 0.82 + Math.sin(time * 0.58) * 0.11 + Math.sin(time * 1.57) * 0.07;
+      // Rain sounds softer under a roof and lower against the vehicle cabin.
+      const shower=limit(rain)*limit(rainLevel);
+      aim(rainBed.filter.frequency, indoor ? 490 : type ? 980 : 1850, 0.32);
+      aim(rainBed.gain.gain, shower * (indoor ? 0.024 : 0.087) * gust, 0.38);
       const breeze = limit((windSpeed + speed * (type ? rolling[type] ? 0.35 : 0.10 : 0)) / 16);
       aim(wind.filter.frequency, 160 + 440 * breeze);
       aim(wind.gain.gain, breeze * 0.055 * gust * windLevel * (indoor ? 0.15 : 1), 0.24);

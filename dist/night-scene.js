@@ -167,17 +167,20 @@
         lights.push({ light: core, color: '255,235,193', power: beam.power * 0.9,
           polygon: economical ? polygon : edges.length ? beamPath(core, edges, 18) : null });
       }
+      // Reflected skylight on snow keeps the edges of unlit streets legible.
+      const shade='rgba('+[6+Math.round(4*snow),11+Math.round(7*snow),22+Math.round(9*snow),
+        darkness*(0.955-0.058*snow)].join(',')+')';
       if (!lights.length && !(ambient && skyStrength > 0.015)) {
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = `rgba(5,9,19,${darkness})`;
+        ctx.fillStyle = shade;
         ctx.fillRect(0, 0, width, height);
         ctx.restore();
         return;
       }
       mask.setTransform(1, 0, 0, 1, 0, 0);
       mask.clearRect(0, 0, w, h);
-      mask.fillStyle = `rgba(5,9,19,${darkness})`;
+      mask.fillStyle = shade;
       mask.fillRect(0, 0, w, h);
       mask.setTransform(scale, 0, 0, verticalScale, -box.left * scale, -box.top * verticalScale);
       mask.globalCompositeOperation = 'destination-out';

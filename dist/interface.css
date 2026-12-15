@@ -200,3 +200,89 @@
 #nearbyList button { text-align:left; padding:.45rem .6rem; }
 
 .travel-row #destinationFilter { grid-column: 1 / -1; }
+
+/* Keep essential actions independent from optional readouts. */
+#hudSwitch, #toolDrawer {
+  background:#15262ddd; color:var(--ink); border:1px solid #b6d5e43b;
+  border-radius:10px; cursor:pointer; font:600 12px system-ui;
+}
+#hudSwitch { width:100%; min-height:32px; margin-top:4px; }
+#hudSwitch:hover,#toolDrawer:hover { border-color:var(--accent); }
+#toolDrawer { display:none; }
+.hud-options summary { cursor:pointer; padding:10px 0; color:var(--accent); }
+.game.hide-showRadar .mini-map-wrap, .game[data-hud=focus] .mini-map-wrap,
+.game.hide-showHints .activity-hint,
+.game:not([data-hud=full]) .game-heading,
+.game:is(.hide-showClimate,[data-hud=focus]) .navigation-footer :is(time,#weatherStatus),
+.game:not([data-hud=full]) .dashboard :is(.dashboard-top,.speed-scale,.surface-status,#gearLabel),
+.game:is([data-hud=focus],.hide-showGauges) .dashboard > :not(.manual-gear-controls),
+.game:is([data-hud=focus],.hide-showGauges) .dashboard:has(#gearControls[hidden]),
+.game.is-on-foot:not([data-hud=full]) .dashboard:has(#gearControls[hidden]) { display:none; }
+.game:not([data-hud=full]) .dashboard { background:#0b191fba; width:130px; padding:6px 10px; }
+.game:not([data-hud=full]) .dashboard-middle { margin:0; }
+.game:not([data-hud=full]) #speedValue { font:750 27px/1 system-ui; font-variant-numeric:tabular-nums; }
+.game:not([data-hud=full]) .gear-readout { font-size:14px; }
+.game:not([data-hud=full]) .nitro-readout { margin-top:4px; }
+.game .dashboard:has(#gearControls:not([hidden])) { width:auto; }
+.game[data-hud=focus] .navigation { width:155px; padding:5px; }
+.game[data-hud=focus] .driving-tools { opacity:.78; }
+@media(pointer:coarse) {
+  .game { --pedal:clamp(48px,12vw,58px); --touch-gap:6px; }
+  .game .touch-controls { align-items:flex-end; }
+  .game .touch-pedals { grid-template-columns: minmax(60px,1fr) minmax(75px,1.23fr); width:min(49vw,176px); }
+  .game .touch-drive-pedals { grid-area:1 / 2 / span 2 / 3; }
+  .game .touch-pedals .touch-button { height:var(--pedal); width:100%; font-size:12px; border-radius:16px; }
+  .game .touch-drive-pedals:not([hidden]) ~ :is(#touchBrake,#touchNitro) { grid-column:1; }
+  .game .touch-drive-pedals button:first-child { background:#18574ecc; border-color:#81e7d473; }
+  .game .touch-drive-pedals button:last-child { background:#40282cc9; border-color:#ffb29866; }
+  .game .touch-pedals .is-pressed { background:#975627; border-color:#ffd990; }
+  .game .navigation { padding:4px; width:144px; background:#0b191fb8; }
+  .game #hudSwitch { min-height:40px; }
+  .game .hud-nav-actions kbd { display:none; }
+  .game .hud-nav-actions .map-open { font-size:12px; }
+  .game .navigation-footer { font-size:10px; }
+  .game .navigation-footer #weatherStatus { font-size:10px; }
+  .game .dashboard { top:var(--edge-top); bottom:auto; left:var(--edge-left); right:auto; }
+  .game[data-hud=full] .game-heading { display:none; }
+  .game[data-hud=full] .dashboard { width:min(46vw,180px); }
+  .game #toolDrawer, .game .driving-tools {
+    position:absolute; bottom:calc(var(--edge-bottom) + max(var(--stick-size),2 * var(--pedal) + 6px) + 9px);
+  }
+  .game #toolDrawer { display:block; left:calc(var(--edge-left) + 51px); width:46px; height:46px; z-index:5; }
+  .game .driving-tools { left:var(--edge-left); width:auto; display:flex; gap:5px; }
+  .game .driving-tools .tool-button { width:46px; height:46px; }
+  .game .driving-tools #vehicleToggle { order:-1; margin-right:51px; }
+  .game:not(.tools-open) .driving-tools > :not(#vehicleToggle) { display:none; }
+  .game.tools-open .driving-tools { max-width:min(310px,94vw); flex-wrap:wrap-reverse; background:#0b191fe8; border-radius:12px; z-index:4; }
+  .game .activity-hint { left:var(--edge-left); top:calc(var(--edge-top) + 72px); max-width:calc(100vw - 176px); transform:none; font-size:11px; }
+  .game[data-hud=full] .activity-hint { top:calc(var(--edge-top) + 152px); }
+  .game.is-on-foot .touch-pedals { max-height:calc(var(--pedal)*3 + 12px); }
+  .game.is-on-foot .inventory-hotbar { bottom:calc(var(--edge-bottom) + 3 * var(--pedal) + 18px); }
+}
+@media(pointer:coarse) and (orientation:landscape) {
+  .game .activity-hint, .game[data-hud=full] .activity-hint { top:var(--edge-top);left:50%;transform:translateX(-50%);max-width:calc(100vw - 410px); }
+  .game .navigation { width:150px; }
+  .game .navigation-footer :is(time,#weatherStatus) { display:none; }
+  .game[data-hud=full] .dashboard #surfaceStatus { display:none; }
+}
+@media(pointer:coarse) {
+  /* Make the whole map a tap target without covering street labels. */
+  .game .mini-map-toggle {
+    inset:0; width:100%; height:100%; font-size:0; border:none; background:transparent;
+  }
+  .game .mini-map-toggle::after {
+    content:'＋'; position:absolute; bottom:2px; right:3px; border-radius:5px;
+    background:#102127cd; color:#fff; font: bold 16px/21px system-ui; width:21px;
+  }
+  .game .mini-map-toggle[aria-pressed=true]::after { content:'−'; }
+  .game .navigation:has(.mini-map-wrap.is-wide):not(.hide-showRadar) { width:min(278px,55vw); }
+  .game[data-hud=focus] .navigation:has(.mini-map-wrap.is-wide) { width:144px; }
+  .game .map-north { transform:scale(.7); transform-origin:top right; }
+  .game .touch-stick { background:#0e202878; border:1px solid #e5fafc54; }
+  .game .touch-stick i { background:#ecaf7fb3; }
+  .game:not([data-hud=full]) .dashboard { border-left:3px solid #ffba82; }
+  .game .navigation:not(:has(.mini-map-wrap.is-wide)) .hud-nav-actions { margin-top:3px; }
+}
+@media(pointer:coarse) and (orientation:landscape) {
+  .game .navigation .mini-map-wrap.is-wide { max-height:22vh; }
+}

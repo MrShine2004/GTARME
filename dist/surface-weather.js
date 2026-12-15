@@ -238,6 +238,14 @@
             }
             ctx.globalAlpha = cap(state[kind] * strength) * intensity;
             ctx.fillStyle = color;
+            if (mound>0.08 && ctx.createRadialGradient) {
+              const bank=ctx.createRadialGradient(p.x-radius*0.18,p.y-radius*0.24,0,p.x,p.y,radius);
+              bank.addColorStop(0,'#fffefa');
+              bank.addColorStop(0.47,'#d7e5ef');
+              bank.addColorStop(0.78,'#b1c8df99');
+              bank.addColorStop(1,'#a1bdd000');
+              ctx.fillStyle=bank;
+            }
             ctx.beginPath();
             for (let angle = 0; angle < 12; angle++) {
               const scale = 0.78 + 0.22 * random(i, j, 36 + angle);
@@ -248,7 +256,7 @@
             }
             ctx.closePath();
             ctx.fill();
-            if (kind === 'puddle' || kind === 'ice' || kind === 'drift') {
+            if (kind === 'puddle' || kind === 'ice') {
               ctx.strokeStyle = kind === 'drift' ? '#f8fcff' : '#c6e1e9';
               ctx.lineWidth = 0.13;
               ctx.beginPath();

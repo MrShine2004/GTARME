@@ -2593,6 +2593,11 @@
       const result = window.DrivePhysics.resolveMotion(car, next, model, stepTime, metersPerUnit, contactAt);
       Object.assign(car, result.pose);
       if (result.impact > 5) {
+        if (performance.now()>nextImpactCue) {
+          nextImpactCue=performance.now()+400;
+          if (!muted) audio?.play('bump', Math.min(1,result.impact/18));
+          if(compactTouch && byId('hapticFeedback').checked) window.navigator?.vibrate?.(Math.min(60,Math.round(result.impact*3)));
+        }
         dust(car.x, car.y, 0.55);
         finishDrift(false);
       }
@@ -3529,6 +3534,14 @@
   }
 
   function toggleMiniMap() {
+    if(!radarVisible) {
+      if(hudMode.value==='focus') hudMode.value='compact';
+      byId('showRadar').checked=true;
+      storePreference(hudKey,hudMode.value);
+      storePreference(hudKey+'showRadar','yes');
+      applyHud();
+      wideMiniMap=false;
+    }
     wideMiniMap = !wideMiniMap;
     miniMapToggle.parentElement.classList.toggle('is-wide', wideMiniMap);
     miniMapToggle.textContent = wideMiniMap ? 'Обзор −' : 'Обзор +';
@@ -5046,6 +5059,7 @@
     audio.update({ dt, type, speed, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
+      rain: activeWeather().rainVisual || 0, rainLevel: Number(byId('rainVolume').value)/100,
       windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
       volume: muted || mapOpen || settingsOpen || gameMenu.open || document.hidden ? 0 : Number(audioVolume.value) / 100 });
   }
@@ -5108,7 +5122,7 @@
     const actualGear = survivalWorld ? actor.gear ?? requestedGear : Math.min(requestedGear, manualCount);
     const gearText = actualGear === -1 ? 'R' : actualGear === 0 ? 'N' : String(actualGear);
     gearControls.hidden = !manualCount;
-    speedValue.textContent = String(speed).padStart(2, '0');
+    speedValue.textContent = String(speed);
     const utility = mounted && window.WorldActors.types[actor.type]?.axle;
     gearValue.textContent = manualCount ? gearText : drivingSurvival ? (survivalWorld.self.seat > 0 ? '—' : actor.reverse ? 'R' : speed > 1 ? 'D' : 'N') :
       passenger ? '—' : flying ? `${Math.round(actor.altitude || 0)} м` :
@@ -5357,6 +5371,24 @@
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
           fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });
+      // A steady pair of heading ticks survives darkness without brightening hidden scenery.
+      if (sun.night>0.1 && byId('showOutline').checked && !visionMode) {
+        const scale=camera.zoom;
+        const x=(sceneFocus.x-scene.left)*scale, y=(sceneFocus.y-scene.top)*scale;
+        const span=playerMode==='car'?2.65:1;
+        const radius=Math.max(15,span*scale);
+        view.save();
+        view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
+        view.rotate(sceneFocus.angle || 0);
+        view.globalAlpha=0.84*sun.night;
+        view.lineWidth=2;view.lineCap='round';
+        for(const side of [-1,1]){
+          view.strokeStyle=side>0?'#ffe4a9':'#ff8466';
+          view.beginPath();view.moveTo(side*(radius-2),-4);
+          view.lineTo(side*(radius+1),0);view.lineTo(side*(radius-2),4);view.stroke();
+        }
+        view.restore();
+      }
       if (visionMode) {
         view.save();
         view.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -5372,7 +5404,7 @@
     }
     if (now - lastMap > (compactTouch && graphics === graphicsProfiles.performance ? 145 : 78) || !lastMap) {
       lastMap = now;
-      paintMap(miniMap, false);
+      if (radarVisible) paintMap(miniMap, false);
     }
     requestAnimationFrame(frame);
   }
@@ -5507,6 +5539,7 @@
       if (event.code === 'KeyL') toggleDriveControl('headlights');
       if (event.code === 'KeyK') toggleDriveControl('engine');
     }
+    if(event.code==='KeyH' && !event.repeat) cycleHud();
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
     if (event.code === 'KeyN' && !event.repeat) toggleMiniMap();
     if (event.code === 'Equal' || event.code === 'NumpadAdd') changeCamera(1);
@@ -5853,8 +5886,47 @@
   byId('rescueButton').addEventListener('click', rescueToRoad);
   byId('lightToggle').addEventListener('click', () => { toggleDriveControl('headlights'); canvas.focus(); });
   byId('engineToggle').addEventListener('click', () => { toggleDriveControl('engine'); canvas.focus(); });
+  const hudMode=byId('hudMode'), hudSwitch=byId('hudSwitch'), drawer=byId('toolDrawer');
+  const hudTypes=['compact','focus','full'];
+  const hudKey=compactTouch?'hm-touch-hud':'hm-desk-hud';
+  const panels=['showRadar','showGauges','showClimate','showHints','showOutline','hapticFeedback'];
+  let radarVisible=true;
+  const rememberedHud=readPreference(hudKey);
+  hudMode.value=hudTypes.includes(rememberedHud)?rememberedHud:compactTouch?'compact':'full';
+  function applyHud(){
+    gameRoot.dataset.hud=hudMode.value;
+    hudSwitch.textContent='◫ '+({full:'Подробный',compact:'Компактный',focus:'Минимум'})[hudMode.value];
+    for(const id of panels) gameRoot.classList.toggle('hide-'+id,!byId(id).checked);
+    radarVisible=byId('showRadar').checked && hudMode.value!=='focus';
+    lastMap=0;
+  }
+  function cycleHud(){
+    hudMode.value=hudTypes[(hudTypes.indexOf(hudMode.value)+1)%3];
+    storePreference(hudKey,hudMode.value);
+    applyHud();
+  }
+  for(const id of panels){
+    const option=byId(id);
+    option.checked=id==='hapticFeedback'?readPreference(hudKey+id)==='yes':readPreference(hudKey+id)!=='no';
+    option.addEventListener('change',()=>{storePreference(hudKey+id,option.checked?'yes':'no');applyHud();});
+  }
+  hudMode.addEventListener('change',()=>{storePreference(hudKey,hudMode.value);applyHud();});
+  hudSwitch.addEventListener('click',cycleHud);
+  let expandedTools=false, nextImpactCue=0;
+  function showTools(open){
+    expandedTools=open;
+    drawer.setAttribute('aria-expanded',String(open));
+    drawer.textContent=open?'×':'•••';
+    gameRoot.classList.toggle('tools-open',open);
+  }
+  drawer.addEventListener('click',()=>showTools(!expandedTools));
+  document.addEventListener('click',event=>{
+    if(expandedTools && event.target!==drawer) showTools(false);
+    if(compactTouch && byId('hapticFeedback').checked && event.target.closest?.('button')) window.navigator?.vibrate?.(12);
+  });
+  applyHud();
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
-  for (const slider of [audioVolume, windVolume, weatherCover, weatherEffects]) {
+  for (const slider of [audioVolume, windVolume, byId('rainVolume'), weatherCover, weatherEffects]) {
     const key = 'hm-' + slider.id;
     const remembered = readPreference(key);
     if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));

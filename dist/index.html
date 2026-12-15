@@ -89,7 +89,7 @@
         <canvas id="miniMap" width="220" height="138" aria-label="Мини-карта. Север вверху." aria-describedby="miniMapScale"></canvas>
         <span id="miniMapScale" class="visually-hidden"></span>
         <span class="map-north" aria-hidden="true"><i></i>С</span>
-        <button id="miniMapToggle" class="mini-map-toggle" type="button" aria-controls="miniMap" aria-pressed="false" aria-keyshortcuts="N">Обзор +</button>
+        <button id="miniMapToggle" aria-label="Изменить размер мини-карты" class="mini-map-toggle" type="button" aria-controls="miniMap" aria-pressed="false" aria-keyshortcuts="N">Обзор +</button>
       </div>
       <div class="hud-nav-actions">
         <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
@@ -114,6 +114,7 @@
       <button id="inventoryButton" class="tool-button panel" type="button" aria-expanded="false" aria-controls="survivalInventory" aria-keyshortcuts="I" hidden>Инвентарь</button>
       <button id="survivalWindow" class="tool-button panel" type="button" aria-keyshortcuts="G" hidden>Открыть ставни</button>
       <span id="survivalPace" class="survival-pace" hidden><span id="survivalPaceName"></span><span class="survival-pace-keys"> · Shift бег · X тише · C присесть</span></span>
+      <button id="hudSwitch" type="button" aria-keyshortcuts="H" title="Сменить вид интерфейса (H)">Экран</button>
       <div class="navigation-footer">
         <time id="worldTime" title="Местное время"></time>
         <a id="weatherStatus" class="map-attribution" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" title="Погода от Open-Meteo">Погода: загрузка</a>
@@ -149,7 +150,7 @@
         <details class="menu-help">
           <summary>Управление</summary>
           <p><kbd>WASD</kbd> или стрелки — движение · <kbd>E</kbd> — взаимодействие, посадка и выход · <kbd>Q</kbd> — места в транспорте.</p>
-          <p><kbd>M</kbd> — карта · <kbd>N</kbd> — размер мини-карты · <kbd>+</kbd>/<kbd>−</kbd> или колесо мыши — камера · <kbd>V</kbd> — звук · <kbd>Esc</kbd> — меню или закрытие окна.</p>
+          <p><kbd>M</kbd> — карта · <kbd>N</kbd> — размер мини-карты · <kbd>+</kbd>/<kbd>−</kbd> или колесо мыши — камера · <kbd>H</kbd> — вид интерфейса · <kbd>V</kbd> — звук · <kbd>Esc</kbd> — меню или закрытие окна.</p>
           <p>В машине <kbd>L</kbd> — фары · <kbd>K</kbd> — двигатель · <kbd>Пробел</kbd> — ручник · <kbd>Shift</kbd> — закись при нажатом газе · <kbd>Page Up</kbd>/<kbd>Page Down</kbd> — передачи с ручной коробкой. В свободной поездке <kbd>G</kbd> — дрифт · <kbd>F</kbd> — паром · <kbd>T</kbd> — вернуться на дорогу · <kbd>R</kbd> — сброс машины.</p>
           <p>Пешком <kbd>L</kbd> — фонарик · <kbd>Shift</kbd> — бег · мышь — прицел · <kbd>ЛКМ</kbd> — атака · <kbd>R</kbd> — перезарядка · <kbd>1</kbd>–<kbd>3</kbd> — оружие в свободной поездке.</p>
           <p>Фонарик доступен во всех режимах. В выживании и битве прибор ночного видения и тепловизор можно найти и включить из инвентаря.</p>
@@ -159,6 +160,7 @@
       </div>
     </dialog>
 
+    <button id="toolDrawer" class="panel" type="button" aria-label="Дополнительные действия" aria-expanded="false">•••</button>
     <section class="driving-tools" aria-label="Управление">
       <button id="resetButton" class="tool-button panel" type="button" title="Вернуть машину на старт (R)" aria-label="Вернуть машину на старт" aria-keyshortcuts="R">
         <span class="reset-icon" aria-hidden="true"></span>
@@ -351,6 +353,9 @@
         <label class="setting-row">Общая громкость
           <input id="audioVolume" type="range" min="0" max="100" value="85">
         </label>
+        <label class="setting-row">Дождь
+          <input id="rainVolume" type="range" min="0" max="100" value="60">
+        </label>
         <label class="setting-row">Громкость ветра
           <input id="windVolume" type="range" min="0" max="100" value="70">
         </label>
@@ -385,6 +390,17 @@
         <small id="gearboxHelp">W — газ, S — тормоз. Page Up / Page Down или кнопки на приборной панели переключают передачи через N и R.</small>
         </section>
         <section id="settingsView" class="settings-pane" role="tabpanel" aria-labelledby="settingsViewTab">
+        <label class="setting-row">Интерфейс · H<select id="hudMode">
+          <option value="compact">Компактный</option><option value="focus">Минимум</option><option value="full">Подробный</option>
+        </select></label>
+        <details class="hud-options"><summary>Элементы экрана</summary>
+          <label class="setting-row">Мини-карта<input id="showRadar" type="checkbox" checked></label>
+          <label class="setting-row">Приборы<input id="showGauges" type="checkbox" checked></label>
+          <label class="setting-row">Погода и часы<input id="showClimate" type="checkbox" checked></label>
+          <label class="setting-row">Подсказки<input id="showHints" type="checkbox" checked></label>
+          <label class="setting-row">Контур игрока ночью<input id="showOutline" type="checkbox" checked></label>
+          <label class="setting-row">Вибрация при взаимодействии<input id="hapticFeedback" type="checkbox"></label>
+        </details>
         <label class="setting-row" for="calmCamera">
           <span>Спокойная камера</span><input id="calmCamera" type="checkbox" aria-describedby="calmHelp">
         </label>
