@@ -50,6 +50,47 @@
     return { gear, rpm, limit, drive: gear ? torque * clamp((1.01 - used) / 0.08, 0, 1) : 0 };
   }
 
+  // The automatic box is for the tachometer/audio only. Keep the existing traction model.
+  function engineState(state, model, input, dt) {
+    const { speed, manual, pedal, slope = 0, boost = false, brake = false } = input;
+    const auto = !Number.isInteger(manual);
+    const fresh = state.model !== model || state.auto !== auto || state.id !== input.id;
+    const direction = auto ? Math.sign(speed) : Math.sign(manual);
+    const gas = clamp(auto && (Math.abs(speed) < 0.35 || speed * pedal >= 0)
+      ? Math.abs(pedal) : !auto && speed * direction >= -0.35 ? pedal : 0, 0, 1);
+    let gear = auto ? speed < -0.35 || Math.abs(speed) < 0.35 && pedal < 0 ? -1 :
+      Math.abs(speed) < 0.35 && !gas ? 0 : fresh ? 1 : Math.max(1, state.gear) : manual;
+    let box = transmission(model, gear, speed);
+    const hold = fresh ? 0 : Math.max(0, state.hold - dt);
+    if (auto && gear > 0 && !hold) {
+      const up = 3000 + 2700 * gas + (boost ? 400 : 0);
+      while (gear < model.gearCount && box.rpm > up) {
+        box = transmission(model, ++gear, speed);
+      }
+      if (gear > 1 && box.rpm < 1250 + 1100 * gas) {
+        const lower = transmission(model, gear - 1, speed);
+        if (lower.rpm < up - 300) box = lower;
+      }
+    }
+    const changed = !fresh && box.gear !== state.gear;
+    state.hold = changed ? 0.32 : hold;
+    state.cut = changed && box.gear && state.gear ? 0.14 : fresh ? 0 : Math.max(0, state.cut - dt);
+    const acceleration = fresh ? 0 : clamp((Math.abs(speed) - state.speed) / Math.max(dt, 0.01), -6, 6);
+    const demand = gas * (box.gear ? 0.7 + 0.04 * acceleration + 2.4 * slope * direction + (boost ? 0.2 : 0) : 0.32);
+    const load = state.cut > 0 ? 0 : clamp(demand, 0, 1);
+    const coupled = !auto && box.gear && input.rpm > 0 ? input.rpm : box.rpm;
+    const target = box.gear ? Math.max(coupled, 850 + gas * (brake ? 1400 : 780)) : 850 + gas * 5250;
+    state.rpm = fresh ? Math.min(target, 6400) : state.rpm + (Math.min(target,6400) - state.rpm) *
+      (1 - Math.exp(-dt * (state.cut ? 21 : box.gear ? 13 : gas ? 6 : 3.8)));
+    state.load = fresh ? load : state.load + (load - state.load) * (1 - Math.exp(-dt * (state.cut ? 35 : 10)));
+    state.model = model;
+    state.auto = auto;
+    state.id = input.id;
+    state.speed = Math.abs(speed);
+    state.gear = box.gear;
+    return state;
+  }
+
   function step(car, model, dt, segmentSurface, weather, input) {
     const mass = model.massKg;
     const wheelbase = model.wheelbaseM;
@@ -146,9 +187,11 @@
     }
 
     const grade = input.grade?.(car.x, car.y);
+    let roadSlope = 0;
     if (grade && (throttle || Math.hypot(speed, sideways) >= 0.14) && !contact.includes('lakeIce')) {
       // Limit the influence of coarse terrain near cuts, embankments and bridges.
       const along = clamp(grade.x * cos + grade.y * sin, -0.13, 0.13);
+      roadSlope = along;
       const across = clamp(-grade.x * sin + grade.y * cos, -0.13, 0.13);
       const weight = mass * gravity / Math.hypot(1, along, across);
       const restraint = braking && Math.abs(speed) < 0.35 ? 0 : 1;
@@ -179,7 +222,7 @@
       accel: forceX / mass,
       contact,
       gear: manual?.gear ?? null,
-      rpm: manual?.rpm ?? null,
+      rpm: manual?.rpm ?? null, roadSlope,
     };
   }
 
@@ -312,7 +355,7 @@
       y: correction.y + (y - ny * intoObstacle) * ratio };
   }
 
-  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission, snowResistance, rebaseCorrection };
+  const api = { simulationSteps, step, gripFor, resolveMotion, boxContact, polygonNormal, vehicleContact, transmission, engineState, snowResistance, rebaseCorrection };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.DrivePhysics = api;
 })();
