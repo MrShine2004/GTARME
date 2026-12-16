@@ -1155,6 +1155,7 @@
   let soundPosition = null;
   let soundWalking = 0;
   let soundElapsed = 0;
+  let engineSound = {};
   let selectedStart = district.spawn;
   let crossing = null;
   const ferryRoutes = [];
@@ -5095,7 +5096,6 @@
   }
 
   function updateSound(elapsed, actor) {
-    if (audio?.context.state !== 'running') return;
     soundElapsed += elapsed;
     // Audio parameters already glide between updates. Keep their automation off the display refresh rate.
     if (soundElapsed < 1 / 30) return;
@@ -5106,6 +5106,19 @@
     const type = self ? self.vehicle && (actor.type || 'car') :
       playerMode === 'foot' || crossing ? null : playerMode === 'car' ? 'car' : actor.type || 'car';
     const speed = Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit;
+    const model = type === 'car' ? (actor === car ? selectedCar : actor.model) : null;
+    if (carModels[model] && !actor.engineOff) {
+      const driving = !passenger && !self?.seat;
+      const grade = actor.roadSlope == null ? groundGrade(actor.x, actor.y) : null;
+      window.DrivePhysics.engineState(engineSound, carModels[model], {
+        id: actor.id, speed: (actor.speed || 0) * metersPerUnit,
+        manual: driving && manualGearCount() ? (self ? actor.gear ?? requestedGear : requestedGear) : null,
+        rpm: actor.rpm, pedal: driving ? drivePedal() : 0, brake: driving && action('brake'),
+        boost: driving && (self ? actor.nitro : nitroActive),
+        slope: actor.roadSlope ?? (grade ? grade.x * Math.cos(actor.angle) + grade.y * Math.sin(actor.angle) : 0)
+      }, dt);
+    } else if (engineSound.model) engineSound = {};
+    if (audio?.context.state !== 'running') return;
     const travel = soundPosition ? distance(actor.x, actor.y, soundPosition.x, soundPosition.y) * metersPerUnit : 0;
     soundPosition = { x: actor.x, y: actor.y };
     soundWalking += ((travel < 2 ? travel / Math.max(dt, 0.001) : 0) - soundWalking) * (1 - Math.exp(-dt * 12));
@@ -5119,11 +5132,11 @@
         const gap = distance(actor.x, actor.y, source.x, source.y);
         if (gap >= closest) continue;
         closest = gap;
-        remote = { type: engine, pan:0.87*(source.x-actor.x)/Math.max(3,gap), speed: Math.abs(source.speed || source.vehicleSpeed || 0),
+        remote = { type: engine, model: source.model, id: source.id, pan:0.87*(source.x-actor.x)/Math.max(3,gap), speed: Math.abs(source.speed || source.vehicleSpeed || 0),
           level: 0.24 * (1 - gap / 28) ** 2 };
       }
     }
-    audio.update({ dt, type, speed, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
+    audio.update({ dt, type, speed, model, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
       shotLevel:Number(byId('shotVolume').value)/100,
@@ -5133,7 +5146,7 @@
   }
 
   function updateHud() {
-    const { topSpeedKph, gearCount } = carModels[selectedCar];
+    const { topSpeedKph } = carModels[selectedCar];
     const actor = activeActor();
     const lightButton = byId('lightToggle'), engineButton = byId('engineToggle');
     const vehicleControls = driverControls();
@@ -5185,7 +5198,8 @@
     const mounted = playerMode === 'transport';
     const flying = mounted && (actor.type === 'plane' || actor.type === 'helicopter');
     const speed = Math.round(Math.hypot(actor.speed || 0, actor.drift || 0) * metersPerUnit * 3.6);
-    const gear = car.speed < -0.45 ? 'R' : speed > 1 ? Math.min(gearCount, 1 + Math.floor(speed / topSpeedKph * gearCount * 1.3)) : 'N';
+    const currentGear = engineSound.model === carModels[selectedCar] ? engineSound.gear : 0;
+    const gear = currentGear < 0 ? 'R' : currentGear || 'N';
     const manualCount = manualGearCount();
     const actualGear = survivalWorld ? actor.gear ?? requestedGear : Math.min(requestedGear, manualCount);
     const gearText = actualGear === -1 ? 'R' : actualGear === 0 ? 'N' : String(actualGear);

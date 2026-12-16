@@ -93,6 +93,21 @@
     helicopter:['helicopter',0.98,0.055,1.7,45]
   };
 
+  // Base recording, loaded recording, tuning and level. These are sound design
+  // approximations, not measured engine curves. See audio-credits.html for donors.
+  const cars = {
+    vaz2107:['lada','running',1,3.1], vaz2109:['izh','running',1.04,3.3],
+    vaz:['compact','running',1.05,2.4], vaz2110:['compact','running',0.98,2.3],
+    granta:['compact','running',1.02,2.2], priora:['compact','running',1.09,2.4],
+    vesta:['compact','running',0.96,2.1], nexia:['compact','running',0.92,2.5],
+    niva:['traffic','running',0.94,2.7], 'chevrolet-niva':['traffic','running',0.9,2.5],
+    rio:['i20','running',1.02,2.1], solaris:['elantra','running',1,2.2],
+    focus:['mazda','running',1.06,1.7], octavia:['mazda','running',0.99,1.6],
+    camry:['camry','running',0.96,2.4], corolla:['corolla','running',1,1.6],
+    logan:['megane','renrev',1,2.25], sandero:['megane','renrev',1.03,2.2],
+    polo:['polo','running',1,2.45], duster:['duster','rev',0.96,1.8]
+  };
+
   function create(context) {
     const master = context.createGain();
     master.gain.value = 0;
@@ -133,7 +148,8 @@
 
     // Never replay a late event. The existing synth covers cold and failed loads.
     const cache = new Map(), pending = [], loops = new Map();
-    let activeMotor, activeRoll;
+    let activeMotor, activeRoll, activePower;
+    const remoteState = {};
     let loading = 0, voices = 0, warmed = false, stepIndex = 0;
     function pump() {
       while (loading < 2 && pending.length) {
@@ -272,7 +288,7 @@
       }
     }
 
-    function update({ dt, volume, type, speed, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
+    function update({ dt, volume, type, speed, model, engineState, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
       shotMix=limit(shotLevel);
       enclosed=!!indoor;
       time += dt;
@@ -286,7 +302,16 @@
       const vehicle = distant ? remote.type : type;
       const profile = engineOff && !distant ? null : profiles[vehicle];
       const spec = profile && engines[vehicle];
-      const revs = profile ? limit((distant ? remote.speed : speed) / (spec?.[4] || 32)) : 0;
+      const modelId = distant ? remote.model : model;
+      const car = vehicle === 'car' && profile && Object.hasOwn(cars,modelId) && cars[modelId];
+      if (car && distant && window.DrivePhysics && window.DriveCars) {
+        const gain = remoteState.model && remoteState.id === remote.id ? remote.speed - remoteState.speed : 0;
+        engineState = window.DrivePhysics.engineState(remoteState, window.DriveCars.models[modelId],
+          {id:remote.id, speed:remote.speed, pedal:limit(0.18 + gain / Math.max(dt * 4,0.01))},dt);
+      }
+      const drive = car && engineState;
+      const revs = drive ? limit((drive.rpm - 850) / 5550) :
+        profile ? limit((distant ? remote.speed : speed) / (spec?.[4] || 32)) : 0;
       if (profile) {
         const base = profile[0] * (1 + revs * 1.48 + (throttle && !distant ? 0.17 : 0));
         aim(motor.source.frequency, base);
@@ -295,13 +320,25 @@
         aim(harmonic.filter.frequency, profile[1] * 1.7);
       }
       const engine = profile ? profile[2] * (0.67 + revs * 0.33) * (distant ? remote.level : 1) : 0;
-      const nextMotor = volume && spec ? spec[0] : null;
+      const nextMotor = volume && spec ? (car ? car[0] : spec[0]) : null;
       if (volume && type && !cache.has('crash')) sample('crash', true);
       if (activeMotor && activeMotor !== nextMotor) bed(activeMotor, 0);
       activeMotor = nextMotor;
       const load = throttle && !distant ? 0.11 : 0;
-      const captured = activeMotor && bed(activeMotor, engine * spec[3],
-        spec[1] + spec[2] * (revs + load), bearing);
+      const demand = drive ? drive.load : load;
+      const shift = drive?.cut > 0 ? 0.63 : 1;
+      const power = drive ? limit(revs * 1.8 + demand * 0.32) * (0.22 + demand * 0.78) : 0;
+      // Keep the loaded loop through shifts and small throttle fluctuations.
+      const threshold = activePower && drive && activePower === car[1] ? 0.012 : 0.045;
+      const nextPower = activeMotor && drive && power > threshold ? car[1] : null;
+      if (activePower && activePower !== nextPower) bed(activePower, 0);
+      activePower = nextPower;
+      const loaded = activePower && bed(activePower, engine * shift * power * (activePower === 'rev' ? 1.4 : 2.45),
+        (0.61 + revs * 0.84) * car[2], bearing);
+      const captured = activeMotor && (car ?
+        bed(activeMotor, engine * car[3] * shift * (0.86 + demand * 0.44 - (loaded ? power * 0.62 : 0)),
+          car[2] * (0.92 + 1.55 * Math.sqrt(revs)), bearing) :
+        bed(activeMotor, engine * spec[3], spec[1] + spec[2] * (revs + load), bearing));
       aim(motor.gain.gain, captured ? 0 : engine);
       aim(harmonic.gain.gain, captured ? 0 : engine * 0.24);
       const roll = rolling[type];
