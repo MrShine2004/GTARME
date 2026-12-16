@@ -56,9 +56,10 @@ async function main() {
     await command('Page.enable');
     await until(async()=>{ const r=await fetch(url+'multiplayer');await r.body.cancel();return r.ok; });
     await command('Page.navigate',{url:url+'audio-credits.html'});
-    await until(()=>evaluate("document.querySelectorAll('option').length===24"));
+    await until(()=>evaluate("document.querySelector('audio')!==null"));
     await evaluate("new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='game-audio.js';s.onload=()=>resolve(true);s.onerror=reject;document.head.append(s)})");
     const result=await evaluate(`(async()=>{
+      const expected=document.querySelectorAll('option').length;
       const ctx=new OfflineAudioContext(2,48000,48000);
       const old=window.fetch, loaded=[], started=[];
       window.fetch=async (url,...args)=>{
@@ -80,7 +81,9 @@ async function main() {
       for(const surface of ['grass','snow','pavement','wet','slush','gravel','floor'])update({surface});
       update({type:'car',windSpeed:9,windLevel:1,rain:1,rainLevel:1});
       update({type:'bicycle',speed:6});
-      for(let i=0;i<80&&loaded.length<24;i++)await wait(100);
+      const fleet=['car','van','tractor','snowcat','snowmobile','scooter','motorcycle','plane','helicopter','motorboat','jetski','kayak','skis'];
+      for (const type of fleet) update({type,speed:8,surface:'pavement'});
+      for(let i=0;i<80&&loaded.length<expected;i++)await wait(100);
       await wait(350);
       const before=started.length;
       for(const surface of ['grass','snow','pavement','wet','slush','gravel','floor'])update({surface,footSpeed:15});
@@ -90,6 +93,14 @@ async function main() {
       for(let i=0;i<30;i++)update({type:'car',speed:i,windSpeed:9,windLevel:1,rain:1,rainLevel:1});
       update({type:'mountainbike',speed:6});
       const loops=started.slice(b);
+      const checkpoints=[];
+      for (const type of fleet) {
+        update({type,speed:0,engineOff:true});
+        const start=started.length;
+        update({type,speed:8,surface:'pavement'});
+        update({type,speed:12,surface:'pavement'});
+        checkpoints.push([type,started.length-start]);
+      }
       const shot=async level=>{
         const c=new OfflineAudioContext(2,48000,48000), m=GameAudio.create(c);
         m.update({dt:0.1,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,shotLevel:level,surface:'wet'});
@@ -101,13 +112,16 @@ async function main() {
       const urls=new Set(loaded.map(x=>x[0]));
       const missing=Array.from(document.querySelectorAll('option'),o=>'sfx-'+o.value+'.mp3').filter(url=>!urls.has(url));
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
-      return {missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0)};
+      return {expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0)};
     })()`);
     assert.deepEqual(result.missing,[]);
     assert.deepEqual(errors,[]);
     assert(result.events.every(([length,loop])=>!loop && length<1));
     assert(result.loops.every(([,loop])=>loop));
-    assert.equal(result.total,24);assert.equal(result.bad.length,0);assert.equal(result.muted,0);
+    for (const [type,count] of result.checkpoints) {
+      assert.equal(count,['car','van','tractor','snowcat','snowmobile','scooter','motorcycle'].includes(type)?2:1,type);
+    }
+    assert.equal(result.total,result.expected);assert.equal(result.bad.length,0);assert.equal(result.muted,0);
     assert.equal(result.events.length,12);assert.equal(result.loops.length,4);assert(result.left[0]>result.left[1]);assert.deepEqual(result.off,[0,0]);
     console.log('Chrome audio OK', result.total, 'clips, stereo RMS', result.left);
   } finally {

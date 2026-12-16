@@ -70,8 +70,15 @@
     pavement:['pavement'], grass:['grass','grass2'], floor:['floor','floor2'],
     wet:['wet'], gravel:['gravel'], snow:['snow1','snow2'], slush:['slush1','slush2']
   };
-  const pitchScale = {car:1, van:0.87, tractor:0.72, snowcat:0.69, motorboat:0.94,
-    motorcycle:1.28, scooter:1.47, snowmobile:1.21, jetski:1.18};
+  // Recording, idle playback rate, speed range, mix compensation, speed at full pitch (m/s).
+  const engines = {
+    car:['motor',0.85,1.22,1.25,32], van:['diesel',0.97,0.89,3.8,28],
+    tractor:['tractor',0.94,0.45,2.6,10], snowcat:['plow',0.89,0.4,2.6,12],
+    motorcycle:['bike',0.93,1.28,1.05,29], scooter:['scooter',0.76,0.65,2.1,16],
+    snowmobile:['snowmobile',0.78,0.62,2.4,24], jetski:['jetski',0.72,0.6,1.7,23],
+    motorboat:['boat',0.79,0.54,2.2,18], plane:['plane',0.9,0.27,2,58],
+    helicopter:['helicopter',0.98,0.055,1.7,45]
+  };
 
   function create(context) {
     const master = context.createGain();
@@ -113,6 +120,7 @@
 
     // Never replay a late event. The existing synth covers cold and failed loads.
     const cache = new Map(), pending = [], loops = new Map();
+    let activeMotor, activeRoll;
     let loading = 0, voices = 0, warmed = false, stepIndex = 0;
     function pump() {
       while (loading < 2 && pending.length) {
@@ -260,8 +268,10 @@
         aim(motor.pan.pan,bearing,0.07);
         aim(harmonic.pan.pan,bearing,0.07);
       }
-      const profile = engineOff ? null : profiles[type] || (distant ? profiles[remote.type] : null);
-      const revs = profile ? limit((distant ? remote.speed : speed) / 32) : 0;
+      const vehicle = distant ? remote.type : type;
+      const profile = engineOff && !distant ? null : profiles[vehicle];
+      const spec = profile && engines[vehicle];
+      const revs = profile ? limit((distant ? remote.speed : speed) / (spec?.[4] || 32)) : 0;
       if (profile) {
         const base = profile[0] * (1 + revs * 1.48 + (throttle && !distant ? 0.17 : 0));
         aim(motor.source.frequency, base);
@@ -270,16 +280,29 @@
         aim(harmonic.filter.frequency, profile[1] * 1.7);
       }
       const engine = profile ? profile[2] * (0.67 + revs * 0.33) * (distant ? remote.level : 1) : 0;
-      const pitch = pitchScale[distant ? remote.type : type];
-      const rate = (pitch || 1) * (0.85 + revs * 1.22 + (throttle && !distant ? 0.13 : 0));
-      const captured = bed('motor', volume && pitch ? engine * 1.35 : 0, rate, bearing);
-      aim(motor.gain.gain, engine * (captured ? 0.16 : 1));
-      aim(harmonic.gain.gain, engine * 0.24);
+      const nextMotor = volume && spec ? spec[0] : null;
+      if (activeMotor && activeMotor !== nextMotor) bed(activeMotor, 0);
+      activeMotor = nextMotor;
+      const load = throttle && !distant ? 0.11 : 0;
+      const captured = activeMotor && bed(activeMotor, engine * spec[3],
+        spec[1] + spec[2] * (revs + load), bearing);
+      aim(motor.gain.gain, captured ? 0 : engine);
+      aim(harmonic.gain.gain, captured ? 0 : engine * 0.24);
       const roll = rolling[type];
       aim(tyres.filter.frequency, roll?.[0] || (surface === 'pavement' ? 420 : 660));
-      aim(tyres.gain.gain, type ? limit(speed / (roll ? 9 : 28)) * (roll?.[1] || 0.024) : 0);
-      const bike = type === 'bicycle' || type === 'mountainbike';
-      bed('spokes', volume && bike ? limit(speed/7)*0.043 : 0, 0.5 + limit(speed/13)*0.86);
+      const wheels = type === 'car' || type === 'van' || type === 'tractor' ||
+        type === 'motorcycle' || type === 'scooter';
+      const trail = type === 'snowcat' || type === 'snowmobile' || type === 'skis';
+      const movement = trail ? 'glide' : type === 'kayak' ? 'paddle' : roll ? 'spokes' :
+        wheels && (surface === 'pavement' || surface === 'wet') ? 'road' : null;
+      const nextRoll = volume && speed > 0.12 ? movement : null;
+      if (activeRoll && activeRoll !== nextRoll) bed(activeRoll, 0);
+      activeRoll = nextRoll;
+      const pace = limit(speed / (type === 'kayak' ? 4 : roll ? 9 : 28));
+      const rollingLevel = pace * (roll?.[1] || 0.024);
+      const rollingClip = activeRoll && bed(activeRoll, rollingLevel *
+        (movement === 'road' ? 1.4 : movement === 'spokes' ? 3 : 4), 0.64 + pace * 0.65);
+      aim(tyres.gain.gain, !rollingClip && (wheels || roll || trail) ? rollingLevel : 0);
       const gust = 0.82 + Math.sin(time * 0.58) * 0.11 + Math.sin(time * 1.57) * 0.07;
       // Rain sounds softer under a roof and lower against the vehicle cabin.
       const shower=limit(rain)*limit(rainLevel);
