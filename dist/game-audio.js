@@ -60,6 +60,19 @@
   };
   const limit = (n, max = 1) => Math.max(0, Math.min(max, n));
 
+  const recorded = {
+    pistol:'report0', revolver:'report1', carbine:'report1', shotgun:'report2',
+    pumpShotgun:'report2', sniper:'report3', inventory:'item1', backpack:'item2',
+    cloth:'item2', bandage:'item2', kits:'item3', food:'item4', snacks:'item4',
+    optics:'item5', cartridge:'item5', shell:'item5'
+  };
+  const steps = {
+    pavement:['pavement'], grass:['grass','grass2'], floor:['floor','floor2'],
+    wet:['wet'], gravel:['gravel'], snow:['snow1','snow2'], slush:['slush1','slush2']
+  };
+  const pitchScale = {car:1, van:0.87, tractor:0.72, snowcat:0.69, motorboat:0.94,
+    motorcycle:1.28, scooter:1.47, snowmobile:1.21, jetski:1.18};
+
   function create(context) {
     const master = context.createGain();
     master.gain.value = 0;
@@ -98,6 +111,87 @@
     let lastReport=-Infinity, lastReflection=-Infinity;
     const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
 
+    // Never replay a late event. The existing synth covers cold and failed loads.
+    const cache = new Map(), pending = [], loops = new Map();
+    let loading = 0, voices = 0, warmed = false, stepIndex = 0;
+    function pump() {
+      while (loading < 2 && pending.length) {
+        const name = pending.shift();
+        loading++;
+        fetch('sfx-' + name + '.mp3')
+          .then(response => {
+            if (!response.ok) throw Error(response.status);
+            return response.arrayBuffer();
+          })
+          .then(bytes => context.decodeAudioData(bytes))
+          .then(buffer => cache.set(name, buffer))
+          .catch(() => { cache.set(name, null); })
+          .finally(() => { loading--; pump(); });
+      }
+    }
+    function sample(name) {
+      if (!name || !context.decodeAudioData || typeof fetch !== 'function') return null;
+      if (!cache.has(name)) {
+        cache.set(name, null);
+        pending.push(name);
+        pump();
+      }
+      return cache.get(name);
+    }
+    function voice(buffer, loop, bearing) {
+      const source = context.createBufferSource(), gain = context.createGain();
+      const pan = (loop || Math.abs(bearing)>0.02) && context.createStereoPanner?.();
+      source.buffer = buffer;
+      source.loop = loop;
+      source.connect(gain);
+      if (pan) {
+        pan.pan.value = Math.max(-1, Math.min(1, bearing));
+        gain.connect(pan).connect(master);
+      } else gain.connect(master);
+      source.onended = () => {
+        source.disconnect(); gain.disconnect();
+        if (pan) pan.disconnect();
+        if (!loop) voices--;
+      };
+      return {source, gain, pan};
+    }
+    function hit(name, level, bearing=0, rate=1) {
+      if (!name || level < 0.0001) return false;
+      const buffer = sample(name);
+      if (!buffer) return false;
+      if (voices >= 12) return true;
+      const v = voice(buffer, false, bearing);
+      voices++;
+      v.gain.gain.value = level;
+      v.source.playbackRate.value = rate * (0.97 + Math.random()*0.06);
+      v.source.start();
+      return true;
+    }
+    function bed(name, level, rate=1, bearing=0) {
+      let v = loops.get(name);
+      if (level < 0.0003) {
+        if (v) {
+          aim(v.gain.gain, 0, 0.045);
+          v.source.stop(context.currentTime + 0.27);
+          loops.delete(name);
+        }
+        return false;
+      }
+      if (!v) {
+        const buffer = sample(name);
+        if (!buffer) return false;
+        v = voice(buffer, true, bearing);
+        v.gain.gain.value = 0;
+        v.source.playbackRate.value = rate;
+        v.source.start();
+        loops.set(name, v);
+      }
+      aim(v.gain.gain, level);
+      aim(v.source.playbackRate, rate, 0.09);
+      if (v.pan) aim(v.pan.pan, bearing, 0.07);
+      return true;
+    }
+
     function transient(delay, frequency, duration, volume, pitch, bearing=0, attack=0.017) {
       if (volume <= 0.0001) return;
       const voice = channel(pitch ? 'sine' : 'noise', 'bandpass', false, Math.abs(bearing)>0.02);
@@ -116,6 +210,10 @@
 
     function footstep(surface, fast) {
       const [frequency, volume] = surfaces[surface];
+      const variants = steps[surface];
+      const name = variants[stepIndex++ % variants.length];
+      const level = surface === 'floor' ? 0.076 : 0.13;
+      if (hit(name, level * (fast ? 1.2 : 0.78), 0, fast ? 1.07 : 1)) return;
       transient(0, frequency, surface === 'snow' ? 0.17 : 0.12, volume * (fast ? 1.25 : 0.85));
     }
 
@@ -129,10 +227,14 @@
         if(strength<0.002)return;
         lastReport=now;
         const tint=(0.95+Math.random()*0.1)*(0.55+0.45*Math.sqrt(limit(level)));
-        for(const [delay,hz,length,gain] of effects[kind]){
-          transient(delay,hz*tint,length,gain*strength*0.9,null,bearing,0.003);
+        const captured = hit(recorded[kind], strength * (kind==='sniper'?0.36:0.48), bearing,
+          kind==='carbine'?1.13:kind==='pumpShotgun'?0.89:1);
+        if (!captured) {
+          for(const [delay,hz,length,gain] of effects[kind]){
+            transient(delay,hz*tint,length,gain*strength*0.9,null,bearing,0.003);
+          }
+          transient(0,2400*tint,0.038,0.125*strength,null,bearing,0.002);
         }
-        transient(0,2400*tint,0.038,0.125*strength,null,bearing,0.002);
         transient(0.004,tone*2,decay,0.054*strength,tone*tint,bearing,0.005);
         if(now-lastReflection>0.095 && strength>0.065){
           lastReflection=now;
@@ -141,6 +243,7 @@
         }
         return;
       }
+      if (hit(recorded[kind], 0.13 * limit(level), bearing)) return;
       for (const [delay, frequency, duration, volume, pitch] of effects[kind]) {
         transient(delay, frequency, duration, volume * limit(level), pitch, bearing);
       }
@@ -167,19 +270,33 @@
         aim(harmonic.filter.frequency, profile[1] * 1.7);
       }
       const engine = profile ? profile[2] * (0.67 + revs * 0.33) * (distant ? remote.level : 1) : 0;
-      aim(motor.gain.gain, engine);
+      const pitch = pitchScale[distant ? remote.type : type];
+      const rate = (pitch || 1) * (0.85 + revs * 1.22 + (throttle && !distant ? 0.13 : 0));
+      const captured = bed('motor', volume && pitch ? engine * 1.35 : 0, rate, bearing);
+      aim(motor.gain.gain, engine * (captured ? 0.16 : 1));
       aim(harmonic.gain.gain, engine * 0.24);
       const roll = rolling[type];
       aim(tyres.filter.frequency, roll?.[0] || (surface === 'pavement' ? 420 : 660));
       aim(tyres.gain.gain, type ? limit(speed / (roll ? 9 : 28)) * (roll?.[1] || 0.024) : 0);
+      const bike = type === 'bicycle' || type === 'mountainbike';
+      bed('spokes', volume && bike ? limit(speed/7)*0.043 : 0, 0.5 + limit(speed/13)*0.86);
       const gust = 0.82 + Math.sin(time * 0.58) * 0.11 + Math.sin(time * 1.57) * 0.07;
       // Rain sounds softer under a roof and lower against the vehicle cabin.
       const shower=limit(rain)*limit(rainLevel);
       aim(rainBed.filter.frequency, indoor ? 490 : type ? 980 : 1850, 0.32);
-      aim(rainBed.gain.gain, shower * (indoor ? 0.024 : 0.087) * gust, 0.38);
+      const raining = bed('rain', volume ? shower * gust * (indoor ? 0.035 : type ? 0.095 : 0.17) : 0);
+      aim(rainBed.gain.gain, (raining ? 0.22 : 1) * shower * (indoor ? 0.024 : 0.087) * gust, 0.38);
       const breeze = limit((windSpeed + speed * (type ? rolling[type] ? 0.35 : 0.10 : 0)) / 16);
       aim(wind.filter.frequency, 160 + 440 * breeze);
-      aim(wind.gain.gain, breeze * 0.055 * gust * windLevel * (indoor ? 0.15 : 1), 0.24);
+      const windy = bed('wind', volume ? breeze * gust * windLevel * (indoor ? 0.013 : 0.09) : 0);
+      aim(wind.gain.gain, (windy ? 0.25 : 1) * breeze * 0.055 * gust * windLevel * (indoor ? 0.15 : 1), 0.24);
+      if (!type && volume > 0) {
+        for (const name of steps[surface] || []) sample(name);
+        if (!warmed) {
+          warmed = true;
+          for (const name of new Set(Object.values(recorded))) sample(name);
+        }
+      }
       if (!type && footSpeed > 0.18 && volume > 0) {
         const length = gait === 'crouch' ? 0.61 : gait === 'slow' ? 0.76 : gait === 'sprint' ? 1.69 : 1.22;
         stride += dt * footSpeed / length;

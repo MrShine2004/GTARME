@@ -1,0 +1,119 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fsp = require('node:fs/promises');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { resolve } = require('node:path');
+
+async function until(read, limit = 90000) {
+  const deadline = Date.now() + limit;
+  do {
+    try { const value = await read(); if (value) return value; } catch (e) { if(process.env.DEBUG) console.log(e.message) }
+    await sleep(140);
+  } while (Date.now() < deadline);
+  throw Error('Timed out waiting for browser state '+String(read));
+}
+
+async function main() {
+  await fsp.mkdir('outputs',{recursive:true});
+  const profile = await fsp.mkdtemp(resolve('outputs/audio-chrome-'));
+  const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MAP_PROFILE: 'standard', GOOGLE_MAPS_BROWSER_KEY: '',
+      SURVIVAL_SAVE_FILE: '' }, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+  });
+  const chrome = spawn(process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--no-first-run',
+    '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1280,850',
+    '--disable-background-timer-throttling', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+  let ws;
+  try {
+    let logs = '';
+    server.stdout.on('data', (chunk) => { logs += chunk; });
+    const url = await until(() => logs.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]);
+    const port = await until(async () => (await fsp.readFile(`${profile}/DevToolsActivePort`, 'utf8')).split(/\r?\n/)[0]);
+    const [{ webSocketDebuggerUrl }] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    ws = new WebSocket(webSocketDebuggerUrl);
+    await new Promise((ok) => ws.addEventListener('open', ok, { once: true }));
+    const pending = new Map(), errors = [];
+    let sequence = 0;
+    ws.addEventListener('message', ({ data }) => {
+      const packet = JSON.parse(data);
+      if (packet.method === 'Runtime.exceptionThrown') errors.push(packet.params.exceptionDetails);
+
+      pending.get(packet.id)?.(packet);
+    });
+    const command = (method, params = {}) => new Promise((ok, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => { pending.delete(id); reject(Error(method)); }, 20000);
+      pending.set(id, (packet) => { clearTimeout(timer); pending.delete(id); packet.error ? reject(Error(packet.error.message)) : ok(packet.result); });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async (expression) => {
+      const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    await command('Runtime.enable');
+    await command('Page.enable');
+    await until(async()=>{ const r=await fetch(url+'multiplayer');await r.body.cancel();return r.ok; });
+    await command('Page.navigate',{url:url+'audio-credits.html'});
+    await until(()=>evaluate("document.querySelectorAll('option').length===24"));
+    await evaluate("new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='game-audio.js';s.onload=()=>resolve(true);s.onerror=reject;document.head.append(s)})");
+    const result=await evaluate(`(async()=>{
+      const ctx=new OfflineAudioContext(2,48000,48000);
+      const old=window.fetch, loaded=[], started=[];
+      window.fetch=async (url,...args)=>{
+        const r=await old(url,...args);
+        if(String(url).includes('sfx-'))loaded.push([url,r.status,r.headers.get('content-type')]);
+        return r;
+      };
+      const orig=ctx.createBufferSource.bind(ctx);
+      ctx.createBufferSource=()=>{
+        const s=orig(), start=s.start.bind(s);
+        s.start=(...args)=>{started.push([s.buffer.duration,s.loop,s.playbackRate.value]);start(...args)};
+        return s;
+      };
+      const mix=GameAudio.create(ctx);
+      const update=(fields={})=>mix.update({dt:0.1,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,surface:'snow',...fields});
+      const wait=ms=>new Promise(r=>setTimeout(r,ms));
+      update({volume:0});
+      const muted=loaded.length;
+      for(const surface of ['grass','snow','pavement','wet','slush','gravel','floor'])update({surface});
+      update({type:'car',windSpeed:9,windLevel:1,rain:1,rainLevel:1});
+      update({type:'bicycle',speed:6});
+      for(let i=0;i<80&&loaded.length<24;i++)await wait(100);
+      await wait(350);
+      const before=started.length;
+      for(const surface of ['grass','snow','pavement','wet','slush','gravel','floor'])update({surface,footSpeed:15});
+      for(const kind of ['inventory','backpack','kits','food','optics'])mix.play(kind);
+      const events=started.slice(before);
+      const b=started.length;
+      for(let i=0;i<30;i++)update({type:'car',speed:i,windSpeed:9,windLevel:1,rain:1,rainLevel:1});
+      update({type:'mountainbike',speed:6});
+      const loops=started.slice(b);
+      const shot=async level=>{
+        const c=new OfflineAudioContext(2,48000,48000), m=GameAudio.create(c);
+        m.update({dt:0.1,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,shotLevel:level,surface:'wet'});
+        await wait(450);
+        m.play('pistol',1,-0.75);
+        const r=await c.startRendering();
+        return [0,1].map(i=>Math.sqrt(r.getChannelData(i).reduce((a,x)=>a+x*x,0)/r.length));
+      };
+      const urls=new Set(loaded.map(x=>x[0]));
+      const missing=Array.from(document.querySelectorAll('option'),o=>'sfx-'+o.value+'.mp3').filter(url=>!urls.has(url));
+      const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
+      return {missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0)};
+    })()`);
+    assert.deepEqual(result.missing,[]);
+    assert.deepEqual(errors,[]);
+    assert(result.events.every(([length,loop])=>!loop && length<1));
+    assert(result.loops.every(([,loop])=>loop));
+    assert.equal(result.total,24);assert.equal(result.bad.length,0);assert.equal(result.muted,0);
+    assert.equal(result.events.length,12);assert.equal(result.loops.length,4);assert(result.left[0]>result.left[1]);assert.deepEqual(result.off,[0,0]);
+    console.log('Chrome audio OK', result.total, 'clips, stereo RMS', result.left);
+  } finally {
+    ws?.close();
+    chrome.kill();
+    server.kill();
+  }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; });

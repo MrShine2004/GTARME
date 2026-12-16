@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звуки мира · GTA 7 MP</title>
+<style>
+  body{max-width:48rem;margin:auto;padding:1rem 5vw 6rem;background:#101e21;color:#f8eedc;font:1rem/1.5 system-ui;color-scheme:dark}
+  a{color:#ffb36b}h1{margin-bottom:0}h2{font-size:1.15rem;margin:1.5rem 0 .25rem}
+  p{color:#bfd1cf;margin:.4rem 0}audio{width:100%;margin-top:.5rem}
+  section{background:#183035;border:1px solid #33545a;border-radius:1rem;padding:1rem;margin:1rem 0}
+  select{font:inherit;width:100%;background:#102326;color:inherit;padding:.6rem;border-radius:.5rem}
+</style>
+<h1>Звуки мира</h1>
+<p>Здесь можно послушать фрагменты без игрового окружения. В игре их громкость, темп и направление меняются.</p>
+<section>
+<label for="clip">Выберите запись</label>
+<select id="clip">
+<optgroup label="Движение и погода">
+<option value="motor">Двигатель</option><option value="spokes">Велосипедные спицы</option>
+<option value="rain">Дождь</option><option value="wind">Ветер в парке</option>
+</optgroup>
+<optgroup label="Шаги">
+<option value="floor">Дерево · 1</option><option value="floor2">Дерево · 2</option>
+<option value="grass">Листва · 1</option><option value="grass2">Листва · 2</option>
+<option value="gravel">Гравий</option><option value="pavement">Камень</option><option value="wet">Грязь</option>
+<option value="snow1">Снег · 1</option><option value="snow2">Снег · 2</option>
+<option value="slush1">Снег со льдом · 1</option><option value="slush2">Снег со льдом · 2</option>
+</optgroup>
+<optgroup label="Предметы">
+<option value="item1">Инвентарь</option><option value="item2">Рюкзак и ткань</option>
+<option value="item3">Аптечка</option><option value="item4">Еда</option><option value="item5">Мелкие предметы</option>
+</optgroup>
+<optgroup label="Выстрелы">
+<option value="report0">Выстрел · 1</option><option value="report1">Выстрел · 2</option>
+<option value="report2">Выстрел · 3</option><option value="report3">Выстрел · 4</option>
+</optgroup>
+</select>
+<audio controls preload="none" src="sfx-motor.mp3"></audio>
+</section>
+<h2>Записи под <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></h2>
+<ul>
+<li>domasx2 · <a href="https://opengameart.org/content/racing-car-engine-sound-loops">Racing Car Engine Sound Loops</a> (PDsounds)</li>
+<li>AntumDeluge · <a href="https://opengameart.org/content/bicycle-sounds">Bicycle Sounds</a></li>
+<li>XeonFolf · <a href="https://opengameart.org/content/amb-rain-loop-2">AMB Rain Loop 2</a></li>
+<li>Thimras · <a href="https://opengameart.org/content/park-ambiences">Park Ambiences</a></li>
+<li>TinyWorlds · <a href="https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud">Different Steps</a></li>
+<li>Corsica_S, нарезка qubodup · <a href="https://opengameart.org/content/42-snow-and-gravel-footsteps">42 Snow and Gravel Footsteps</a></li>
+<li>kurt · <a href="https://opengameart.org/content/gunshots">Gunshots</a></li>
+</ul>
+<h2>Предметы · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></h2>
+<p><a href="https://opengameart.org/content/item-handling">Item Handling</a> by <a href="https://opengameart.org/users/qubodup">Iwan 'qubodup' Gabovitch</a> · <a href="https://freesound.org/people/qubodup/sounds/191575/">Исходная запись</a></p>
+<p>Для игры фрагменты обрезаны, выровнены по пику, обработаны плавными переходами и переведены в моно MP3. Фоновые звуки зациклены.</p>
+<script>
+  const player = document.querySelector('audio');
+  player.volume = 0.3;
+  document.querySelector('select').onchange = e => {
+    player.src = 'sfx-' + e.target.value + '.mp3';
+    player.play().catch(() => {});
+  };
+</script>
+</html>
