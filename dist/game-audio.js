@@ -64,7 +64,20 @@
     pistol:'report0', revolver:'report1', carbine:'report1', shotgun:'report2',
     pumpShotgun:'report2', sniper:'report3', inventory:'item1', backpack:'item2',
     cloth:'item2', bandage:'item2', kits:'item3', food:'item4', snacks:'item4',
-    optics:'item5', cartridge:'item5', shell:'item5'
+    optics:'item5', cartridge:'item5', shell:'item5',
+    bump:'crash', flashlight:'switch', shutter:'shutter', repair:'ratchet',
+    water:'drink', thermos:'drink', fuel:'pour', boards:'wood',
+    'zombie-growl':'growl', 'zombie-swipe':'swing', 'zombie-hit':'punch',
+    fists:'punch', throw:'swing', knife:'swing', spear:'swing', bat:'wood',
+    hammer:'clang', crowbar:'clang', hatchet:'wood', crossbow:'twang',
+    reload:'latch', 'reload-bolt':'latch', 'reload-shell':'latch', dry:'switch'
+  };
+  const variations = {
+    bump:[0.33,1], 'zombie-growl':[0.074,0.87], 'zombie-hit':[0.19,0.8],
+    'zombie-swipe':[0.17,0.76], knife:[0.14,1.3], spear:[0.14,0.9],
+    bat:[0.23,0.76], hammer:[0.1,0.82], crowbar:[0.09,1.13],
+    hatchet:[0.23,1.09], fists:[0.2,1], thermos:[0.15,0.89], dry:[0.18,0.76],
+    reload:[0.2,1], 'reload-bolt':[0.21,0.77], 'reload-shell':[0.18,1.18]
   };
   const steps = {
     pavement:['pavement'], grass:['grass','grass2'], floor:['floor','floor2'],
@@ -137,11 +150,12 @@
           .finally(() => { loading--; pump(); });
       }
     }
-    function sample(name) {
+    function sample(name, background=false) {
       if (!name || !context.decodeAudioData || typeof fetch !== 'function') return null;
       if (!cache.has(name)) {
         cache.set(name, null);
-        pending.push(name);
+        if (background) pending.push(name);
+        else pending.unshift(name);
         pump();
       }
       return cache.get(name);
@@ -251,7 +265,8 @@
         }
         return;
       }
-      if (hit(recorded[kind], 0.13 * limit(level), bearing)) return;
+      const variation = variations[kind];
+      if (hit(recorded[kind], (variation?.[0] ?? 0.13) * limit(level), bearing, variation?.[1])) return;
       for (const [delay, frequency, duration, volume, pitch] of effects[kind]) {
         transient(delay, frequency, duration, volume * limit(level), pitch, bearing);
       }
@@ -281,6 +296,7 @@
       }
       const engine = profile ? profile[2] * (0.67 + revs * 0.33) * (distant ? remote.level : 1) : 0;
       const nextMotor = volume && spec ? spec[0] : null;
+      if (volume && type && !cache.has('crash')) sample('crash', true);
       if (activeMotor && activeMotor !== nextMotor) bed(activeMotor, 0);
       activeMotor = nextMotor;
       const load = throttle && !distant ? 0.11 : 0;
@@ -308,16 +324,16 @@
       const shower=limit(rain)*limit(rainLevel);
       aim(rainBed.filter.frequency, indoor ? 490 : type ? 980 : 1850, 0.32);
       const raining = bed('rain', volume ? shower * gust * (indoor ? 0.035 : type ? 0.095 : 0.17) : 0);
-      aim(rainBed.gain.gain, (raining ? 0.22 : 1) * shower * (indoor ? 0.024 : 0.087) * gust, 0.38);
+      aim(rainBed.gain.gain, (raining ? 0 : shower) * (indoor ? 0.024 : 0.087) * gust, 0.38);
       const breeze = limit((windSpeed + speed * (type ? rolling[type] ? 0.35 : 0.10 : 0)) / 16);
       aim(wind.filter.frequency, 160 + 440 * breeze);
       const windy = bed('wind', volume ? breeze * gust * windLevel * (indoor ? 0.013 : 0.09) : 0);
-      aim(wind.gain.gain, (windy ? 0.25 : 1) * breeze * 0.055 * gust * windLevel * (indoor ? 0.15 : 1), 0.24);
+      aim(wind.gain.gain, (windy ? 0 : breeze) * 0.055 * gust * windLevel * (indoor ? 0.15 : 1), 0.24);
       if (!type && volume > 0) {
         for (const name of steps[surface] || []) sample(name);
         if (!warmed) {
           warmed = true;
-          for (const name of new Set(Object.values(recorded))) sample(name);
+          for (const name of new Set(Object.values(recorded))) sample(name, true);
         }
       }
       if (!type && footSpeed > 0.18 && volume > 0) {

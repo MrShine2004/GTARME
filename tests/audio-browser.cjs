@@ -30,7 +30,10 @@ async function main() {
     server.stdout.on('data', (chunk) => { logs += chunk; });
     const url = await until(() => logs.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]);
     const port = await until(async () => (await fsp.readFile(`${profile}/DevToolsActivePort`, 'utf8')).split(/\r?\n/)[0]);
-    const [{ webSocketDebuggerUrl }] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const { webSocketDebuggerUrl } = await until(async () => {
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      return targets.find(target => target.type === 'page' && target.url === 'about:blank');
+    });
     ws = new WebSocket(webSocketDebuggerUrl);
     await new Promise((ok) => ws.addEventListener('open', ok, { once: true }));
     const pending = new Map(), errors = [];
@@ -67,10 +70,17 @@ async function main() {
         if(String(url).includes('sfx-'))loaded.push([url,r.status,r.headers.get('content-type')]);
         return r;
       };
+      const decoded=[];
+      const decode=ctx.decodeAudioData.bind(ctx);
+      ctx.decodeAudioData=async bytes=>{
+        const buffer=await decode(bytes);
+        decoded.push(buffer);
+        return buffer;
+      };
       const orig=ctx.createBufferSource.bind(ctx);
       ctx.createBufferSource=()=>{
         const s=orig(), start=s.start.bind(s);
-        s.start=(...args)=>{started.push([s.buffer.duration,s.loop,s.playbackRate.value]);start(...args)};
+        s.start=(...args)=>{started.push([s.buffer.duration,s.loop,s.playbackRate.value,decoded.includes(s.buffer)]);start(...args)};
         return s;
       };
       const mix=GameAudio.create(ctx);
@@ -83,12 +93,19 @@ async function main() {
       update({type:'bicycle',speed:6});
       const fleet=['car','van','tractor','snowcat','snowmobile','scooter','motorcycle','plane','helicopter','motorboat','jetski','kayak','skis'];
       for (const type of fleet) update({type,speed:8,surface:'pavement'});
-      for(let i=0;i<80&&loaded.length<expected;i++)await wait(100);
+      for(let i=0;i<80&&decoded.length<expected;i++)await wait(100);
       await wait(350);
       const before=started.length;
       for(const surface of ['grass','snow','pavement','wet','slush','gravel','floor'])update({surface,footSpeed:15});
       for(const kind of ['inventory','backpack','kits','food','optics'])mix.play(kind);
       const events=started.slice(before);
+      const paused=ctx.suspend(0.9);
+      const rendered=ctx.startRendering();
+      await paused;
+      await wait(50);
+      const effectsStart=started.length;
+      for(const kind of ['zombie-growl','zombie-swipe','zombie-hit','flashlight','bump','repair','water','fuel','hammer','boards','shutter','reload'])mix.play(kind);
+      const actions=started.slice(effectsStart);
       const b=started.length;
       for(let i=0;i<30;i++)update({type:'car',speed:i,windSpeed:9,windLevel:1,rain:1,rainLevel:1});
       update({type:'mountainbike',speed:6});
@@ -101,6 +118,9 @@ async function main() {
         update({type,speed:12,surface:'pavement'});
         checkpoints.push([type,started.length-start]);
       }
+      await ctx.resume();
+      const mixed=await rendered;
+      const peak=mixed.getChannelData(0).reduce((max,x)=>Math.max(max,Math.abs(x)),0);
       const shot=async level=>{
         const c=new OfflineAudioContext(2,48000,48000), m=GameAudio.create(c);
         m.update({dt:0.1,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,shotLevel:level,surface:'wet'});
@@ -112,10 +132,14 @@ async function main() {
       const urls=new Set(loaded.map(x=>x[0]));
       const missing=Array.from(document.querySelectorAll('option'),o=>'sfx-'+o.value+'.mp3').filter(url=>!urls.has(url));
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
-      return {expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0)};
+      return {peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0)};
     })()`);
     assert.deepEqual(result.missing,[]);
     assert.deepEqual(errors,[]);
+    assert(result.peak>0 && result.peak<1);
+    assert.equal(result.actions.length,12);
+    assert([...result.events,...result.actions,...result.loops].every(entry=>entry[3]));
+    assert(result.seconds<90,'decoded audio stays under 90 mono seconds');
     assert(result.events.every(([length,loop])=>!loop && length<1));
     assert(result.loops.every(([,loop])=>loop));
     for (const [type,count] of result.checkpoints) {
@@ -123,7 +147,7 @@ async function main() {
     }
     assert.equal(result.total,result.expected);assert.equal(result.bad.length,0);assert.equal(result.muted,0);
     assert.equal(result.events.length,12);assert.equal(result.loops.length,4);assert(result.left[0]>result.left[1]);assert.deepEqual(result.off,[0,0]);
-    console.log('Chrome audio OK', result.total, 'clips, stereo RMS', result.left);
+    console.log('Chrome audio OK', result.total, 'clips, seconds',result.seconds,'stereo RMS', result.left);
   } finally {
     ws?.close();
     chrome.kill();
