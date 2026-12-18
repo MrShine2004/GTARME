@@ -90,7 +90,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
-    pedestrian, action, car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
+    paintBuildingFootprint, satelliteSceneCache, pedestrian, action, car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
     placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
@@ -117,6 +117,24 @@ const ready = performance.now() - boot;
 const city=window.DistrictData, game=window.test, car=game.car;
 assert.equal(storage.has('hm-drive-yandex-key'), false, 'legacy key override is removed');
 assert.equal(storage.has('hm-drive-satellite-season'), false, 'legacy winter setting is removed');
+{
+  const calls = [];
+  const ctx = new Proxy({}, {get: (_,key) => () => calls.push(key)});
+  for (const enabled of [false,true]) {
+    game.satelliteSceneCache.set('probe',true);
+    elements.overlayOutlines.checked=enabled;
+    elements.overlayOutlines.dispatch('change');
+    assert.equal(game.satelliteSceneCache.size,0);
+    assert.equal(storage.get('hm-drive-overlay-outlines'),enabled?'on':'off');
+    for (const fill of [false,true]) {
+      calls.length=0;
+      game.paintBuildingFootprint(ctx,{x:0,y:0,width:4,height:4},fill);
+      game.paintBuildingFootprint(ctx,{points:true,rings:[[0,0,4,0,4,4]]},fill);
+      for (const method of ['stroke','strokeRect']) assert.equal(calls.includes(method),enabled);
+      for (const method of ['fill','fillRect']) assert.equal(calls.includes(method),fill);
+    }
+  }
+}
 const firstHud=elements.hudMode.value;
 const layouts=new Set();
 for(let i=0;i<3;i++){

@@ -688,6 +688,8 @@
   }
 
   function paintBuildingFootprint(ctx, building, fill) {
+    const outline = satelliteOverlays.outlines;
+    if (!outline && !fill) return;
     ctx.save();
     ctx.fillStyle = 'rgba(214, 194, 160, .36)';
     ctx.strokeStyle = fill ? 'rgba(34, 44, 39, .9)' : 'rgba(252, 226, 174, .85)';
@@ -695,12 +697,12 @@
     if (building.points) {
       traceBuilding(ctx, building);
       if (fill) ctx.fill('evenodd');
-      ctx.stroke();
+      if (outline) ctx.stroke();
     } else {
       ctx.translate(building.x, building.y);
       ctx.rotate(building.angle || 0);
       if (fill) ctx.fillRect(-building.width / 2, -building.height / 2, building.width, building.height);
-      ctx.strokeRect(-building.width / 2, -building.height / 2, building.width, building.height);
+      if (outline) ctx.strokeRect(-building.width / 2, -building.height / 2, building.width, building.height);
     }
     ctx.restore();
   }
@@ -756,6 +758,7 @@
   const satelliteSceneCache = new Map();
   const satelliteOverlays = {
     roads: readPreference('hm-drive-overlay-roads') !== 'off',
+    outlines: readPreference('hm-drive-overlay-outlines') !== 'off',
     buildings: readPreference('hm-drive-overlay-buildings') !== 'off',
     trees: readPreference('hm-drive-overlay-trees') !== 'off',
   };
@@ -4659,6 +4662,7 @@
   function setupSatelliteOverlays() {
     const controls = [
       ['overlayRoads', 'roads'],
+      ['overlayOutlines', 'outlines'],
       ['overlayBuildings', 'buildings'],
       ['overlayTrees', 'trees'],
     ];
