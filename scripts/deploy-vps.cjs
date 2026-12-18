@@ -106,7 +106,7 @@ async function main() {
     action = ({1:'deploy',2:'status',3:'stop'})[await ask('1 — установить/обновить, 2 — состояние, 3 — остановить игру','1')];
     if (!action) throw Error('Неизвестная команда.');
     const sameServer = saved.target === target && saved.sshPort === sshPort;
-    let bind = sameServer ? saved.bind : '127.0.0.1', port = sameServer ? saved.port : 18080;
+    let bind = sameServer ? saved.bind : '0.0.0.0', port = sameServer ? saved.port : 18080;
     if (action === 'deploy') {
       console.log('127.0.0.1 — только сервер и прокси. Внутренний IP сервера — для выбранной сети.');
       console.log('0.0.0.0 — публичный HTTP на всех интерфейсах. Публикация Docker может обходить UFW.');
