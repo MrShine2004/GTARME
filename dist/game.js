@@ -1286,6 +1286,7 @@
     gameMenuButton.setAttribute('aria-expanded', String(open));
     if (open) {
       clearInput();
+      refreshQuickPlay();
       gameMenu.hidden = false;
       gameMenu.showModal();
       closeGameMenu.focus();
@@ -1644,6 +1645,7 @@
     return '✧ '+lights.total+'/'+lights.points.length+' · '+(lights.holding?'Зажигаем…':meters+' м · задержитесь на секунду');
   }
   const streetTitles = {
+    lap:'Круг по району · старт, две точки и обратно на время',
     signal:'Тайники · пешком по сигналу, подсказка стоит 15 с',
     cargo:'Хрупкий груз · остановки у стрелок, берегите груз после 60 км/ч',
     grid:'Вдвоём · запитайте все узлы, заряд держится 21 с',
@@ -1652,6 +1654,65 @@
   };
   function streetGame(){
     return !survivalWorld && !battleUI.state && excursion.game;
+  }
+  const quickSolo=byId('quickSolo'), quickPair=byId('quickPair'), quickQuit=byId('quickQuit');
+  let quickAction, quickSignature, lapResult='';
+  function refreshQuickPlay() {
+    const g=streetGame(), onFoot=playerMode==='foot';
+    const hidden=!!(survivalWorld || battleUI.state || races.teleportLocked() ||
+      passenger || crossing || location.protocol==='file:' || (playerMode!=='car' && !onFoot && !g));
+    const signature=[hidden,onFoot,g?.kind,g?.end,lapResult,excursion.run?.started].join('|');
+    if(signature===quickSignature) return;
+    quickSignature=signature;
+    byId('quickPlay').hidden=hidden;
+    if(hidden) return;
+    const active=!!g?.kind;
+    quickPair.hidden=active;
+    quickQuit.hidden=!active;
+    quickQuit.textContent=g?.end?'Закрыть результат':'Выйти из раунда';
+    quickAction=!active ? onFoot?'play-signal':'play-lap' :
+      g.end ? g.kind==='lap' && !onFoot ? 'retry' : null :
+      g.kind==='signal'?'scan':g.kind==='cargo'?'cash':null;
+    quickSolo.hidden=!quickAction;
+    quickSolo.textContent=({retry:'Ещё круг',scan:'Взять пеленг (+15 с)',cash:'Забрать очки',
+      'play-lap':'Круг по району','play-signal':'Поиск тайников'})[quickAction] || '';
+    byId('quickHeading').textContent=active?'Текущий раунд':'Быстрый старт';
+    byId('quickInfo').textContent=active ? (g.end ? lapResult || g.end : streetTitles[g.kind]) :
+      (onFoot?'Найдите три тайника по расстоянию.':'Проедьте через старт, точки 2 и 3 и вернитесь к старту.')+
+      ' Для погони выберите её с другом в радиусе 650 м.';
+  }
+  function quickStart(action) {
+    if(!action) return;
+    sendExcursion(action);
+    setGameMenu(false);
+    canvas.focus();
+    showActivityNotice('Ждём ответ сервера…');
+  }
+  quickSolo.addEventListener('click',()=>quickStart(quickAction));
+  quickPair.addEventListener('click',()=>quickStart('play-crown'));
+  quickQuit.addEventListener('click',()=>quickStart('quit'));
+
+  // Point at the objective without projecting it onto an unrelated road.
+  function paintObjective(actor,scene) {
+    const game=streetGame();
+    if(!game?.marks?.length || game.end || !byId('showHints').checked) return;
+    let target, nearest=Infinity;
+    for(const mark of game.marks){
+      if(mark.own || mark.label==='★') continue;
+      const d=distance(actor.x,actor.y,mark.x,mark.y);
+      if(d<nearest){ nearest=d; target=mark; }
+    }
+    if(!target || nearest<12) return;
+    const a=Math.atan2(target.y-actor.y,target.x-actor.x);
+    const x=(actor.x-scene.left)*camera.zoom, y=(actor.y-scene.top)*camera.zoom;
+    const offset=Math.min(nearest*camera.zoom,Math.max(48,Math.min(viewportWidth,viewportHeight)*0.16));
+    view.save();
+    view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
+    view.rotate(a);
+    view.translate(offset,0);
+    view.fillStyle='#ffcb70'; view.strokeStyle='#17242b'; view.lineWidth=2.5;
+    view.beginPath();view.moveTo(11,0);view.lineTo(-8,-9);view.lineTo(-4,0);view.lineTo(-8,9);
+    view.closePath();view.fill();view.stroke();view.restore();
   }
   function streetMarker(ctx,p,x,y,r){
     ctx.save();
@@ -4883,7 +4944,14 @@
         const previousExcursion=excursion;
         excursion=data.excursion || {};
         const match=streetGame();
+        if(!match?.end) lapResult='';
         if(match?.end && !previousExcursion.game?.end){
+          if(match.kind==='lap' && Number.isFinite(match.time)){
+            const key='hm-lap-'+match.course;
+            const best=Number(readPreference(key)) || Infinity;
+            if(match.time<best) storePreference(key,String(match.time));
+            lapResult=match.end+(best===Infinity?' · первый круг':match.time<best?' · личный рекорд!':' · лучшее '+trialTime(best));
+          }
           if(match.result){
             const key='street-best-'+match.kind;
             if(match.result>Number(readPreference(key)||0)) storePreference(key,String(match.result));
@@ -5045,6 +5113,10 @@
       } catch {
         if (performance.now() - lastPacketAt < 700) return;
         multiplayerPlayers.clear();
+        if (excursionCommand?.action?.startsWith('play-')) {
+          excursionCommand=null;
+          showActivityNotice('Нет связи с сервером. Повторите запуск из меню.');
+        }
         if (vehicleCommand && performance.now() - vehicleCommand.started > 5500) {
           vehicleCommand = null;
           showActivityNotice('Сервер не ответил. Повторите действие после подключения.');
@@ -5278,9 +5350,10 @@
     const routes = byId('nearbyActivities');
     const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Игры и маршруты' : 'Игры и маршруты';
     if (routes.textContent!==label) routes.textContent=label;
+    if(gameMenu.open) refreshQuickPlay();
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, streetGame()?.end || streetGame()?.hint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor)), hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, lapResult || streetGame()?.end || streetGame()?.hint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor)), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const interactionLabel = nearAmmo ? 'Пополнить запас патронов' : playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
@@ -5476,6 +5549,7 @@
         }
         view.restore();
       }
+      paintObjective(sceneFocus,scene);
       if(aimTouch && playerMode==='foot'){
         const sx=(sceneFocus.x-scene.left)*camera.zoom, sy=(sceneFocus.y-scene.top)*camera.zoom;
         const hot=touch.has(aimTouch.id);

@@ -1,0 +1,106 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fsp = require('node:fs/promises');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { resolve } = require('node:path');
+
+async function until(read, limit = 90000) {
+  const deadline = Date.now() + limit;
+  do {
+    try { const value = await read(); if (value) return value; } catch (e) { if(process.env.DEBUG) console.log(e.message) }
+    await sleep(140);
+  } while (Date.now() < deadline);
+  throw Error('Timed out waiting for browser state '+String(read));
+}
+
+async function main() {
+  await fsp.mkdir('outputs',{recursive:true});
+  const profile = await fsp.mkdtemp(resolve('outputs/quick-chrome-'));
+  const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MAP_PROFILE: 'standard', GOOGLE_MAPS_BROWSER_KEY: '',
+      SURVIVAL_SAVE_FILE: '' }, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+  });
+  const chrome = spawn(process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--no-first-run',
+    '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1280,850',
+    '--disable-background-timer-throttling', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+  let ws;
+  try {
+    let logs = '';
+    server.stdout.on('data', (chunk) => { logs += chunk; });
+    const url = await until(() => logs.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]);
+    const port = await until(async () => (await fsp.readFile(`${profile}/DevToolsActivePort`, 'utf8')).split(/\r?\n/)[0]);
+    const { webSocketDebuggerUrl } = await until(async () => {
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      return targets.find(target => target.type === 'page' && target.url === 'about:blank');
+    });
+    ws = new WebSocket(webSocketDebuggerUrl);
+    await new Promise((ok) => ws.addEventListener('open', ok, { once: true }));
+    const pending = new Map(), errors = [];
+    let sequence = 0;
+    ws.addEventListener('message', ({ data }) => {
+      const packet = JSON.parse(data);
+      if (packet.method === 'Runtime.exceptionThrown') errors.push(packet.params.exceptionDetails);
+
+      pending.get(packet.id)?.(packet);
+    });
+    const command = (method, params = {}) => new Promise((ok, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => { pending.delete(id); reject(Error(method)); }, 20000);
+      pending.set(id, (packet) => { clearTimeout(timer); pending.delete(id); packet.error ? reject(Error(packet.error.message)) : ok(packet.result); });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async (expression) => {
+      const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    await command('Runtime.enable');
+    await command('Page.enable');
+    await until(async()=>{ const r=await fetch(url+'multiplayer');await r.body.cancel();return r.ok; });
+
+    const metrics=(width,height)=>command('Emulation.setDeviceMetricsOverride',{width,height,mobile:true,deviceScaleFactor:1});
+    await command('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('hm-drive-imagery','vector')"});
+    await command('Emulation.setTouchEmulationEnabled',{enabled:true});
+    await metrics(390,844);
+    await command('Page.navigate',{url});
+    await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
+    const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    async function tap(id){
+      const point=await evaluate(`(()=>{const b=document.getElementById('${id}').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
+      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+      await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await sleep(350);
+    }
+    await shot('start');
+    await tap('gameMenuButton');
+    await shot('menu');
+    assert(await evaluate("gameMenu.open && quickSolo.offsetWidth>0"));
+    await tap('quickSolo');
+    await sleep(1700);
+    await shot('lap');
+    console.log(await evaluate("activityHint.textContent"),errors.slice(0,1));
+    assert.match(await evaluate("activityHint.textContent"),/старту/);
+    await tap('gameMenuButton');
+    await tap('quickQuit');
+    await until(()=>evaluate("!activityHint.textContent.includes('старту')"));
+    await tap('vehicleToggle');
+    await sleep(500);
+    await shot('foot');
+    await tap('gameMenuButton');
+    assert.equal(await evaluate('quickSolo.innerText'),'Поиск тайников');
+    await tap('closeGameMenu');
+    for(const [w,h] of [[844,390],[320,640],[1280,720]]){
+      if(w===1280)await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await metrics(w,h); await sleep(700);
+      await shot(w);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('Quick play OK');
+  } finally {
+    ws?.close();
+    chrome.kill();
+    server.kill();
+  }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1,9 +1,9 @@
 'use strict';
-const kinds = ['signal','cargo','grid','crown','blocks'];
+const kinds = ['lap','signal','cargo','grid','crown','blocks'];
 const gap = (a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const seconds = ms=>Math.max(0,Math.ceil(ms/1000));
 const pos = p=>({x:p.x,y:p.y});
-const solo = kind=>kind==='signal'||kind==='cargo';
+const solo = kind=>kind==='lap'||kind==='signal'||kind==='cargo';
 
 class StreetGames {
   constructor(route) {
@@ -27,6 +27,13 @@ class StreetGames {
       this.leave(id);
       r=null;
     }
+    if (r?.end && action==='retry' && r.kind==='lap' && gap(p,r)<850) {
+      r.end=null;
+      r.step=0;
+      r.clock=null;
+      r.expires=now+660000;
+      Object.assign(r.team.get(id),pos(p),{stamp:now});
+    }
     const kind=action?.startsWith?.('play-') && action.slice(5);
     if (!r && kinds.includes(kind) && now>=(member.cooldown||0)) {
       member.cooldown=now+1200;
@@ -35,7 +42,11 @@ class StreetGames {
       if (!r) {
         const points=this.route(p).map(pos);
         if(points.length<3) return {end:'Нужны связанные улицы. Попробуйте ближе к центру.'};
-        for(let i=points.length-1;i>0;i--){
+        if (kind==='lap') {
+          // A repeatable circuit. Start at the closest gate, then visit the other two.
+          points.sort((a,b)=>gap(a,p)-gap(b,p));
+          points.length=3;
+        } else for(let i=points.length-1;i>0;i--){
           const j=Math.floor(Math.random()*(i+1));
           [points[i],points[j]]=[points[j],points[i]];
         }
@@ -58,10 +69,15 @@ class StreetGames {
     const me=r.team.get(id), team=[...r.team.values()], other=team.find(s=>s!==me);
     const {points,kind:k}=r;
     const state={kind:k,serial:r.serial,center:pos(r),marks:[]};
+    if(k==='lap') {
+      state.course=points.map(m=>Math.round(m.x)+','+Math.round(m.y)).join('/');
+      if(r.step===4) state.time=r.time;
+    }
     const elapsed=now-r.start;
     const finish=(message,score)=>{r.end=message;r.result=score;r.expires=now+45000;};
     if (!r.end && (gap(p,r)>850 || p.health<=0 || p.altitude>2 ||
       gap(me,p)>12+Math.min(3,(now-me.stamp)/1000)*100)) finish(me.name+' вне игры · граница 850 м, без полётов и ТП');
+    const previousX=me.x, previousY=me.y;
     Object.assign(me,pos(p),{stamp:now});
     if (r.end) return {...state,end:r.end,result:r.result};
     if (!r.start) return {...state,hint:'Другу нужно выбрать ту же игру в радиусе 650 м · '+seconds(r.expires-now)+' с'};
@@ -74,7 +90,27 @@ class StreetGames {
       me.sample={...pos(p),time:now};
     }
     const speed=me.velocity||0;
-    if(k==='signal'){
+    if(k==='lap'){
+      if (p.mode!=='car') finish('Заезд прерван · нужен автомобиль');
+      else {
+        const gate=points[r.step%3];
+        const dx=p.x-previousX, dy=p.y-previousY;
+        const t=Math.max(0,Math.min(1,((gate.x-previousX)*dx+(gate.y-previousY)*dy)/(dx*dx+dy*dy||1)));
+        if(Math.hypot(previousX+t*dx-gate.x,previousY+t*dy-gate.y)<=12){
+          if(!r.step) r.clock=now;
+          if(++r.step===4){
+            state.time=r.time=now-r.clock;
+            finish('Финиш · '+(r.time/1000).toFixed(1)+' с');
+          }
+        }
+        if(!r.end){
+          const next=points[r.step%3];
+          state.marks=[{...next,label:['С','2','3','Ф'][r.step]}];
+          state.hint=(r.step ? (r.step===3?'Финиш':'Точка '+(r.step+1)+'/3')+' · '+Math.floor((now-r.clock)/1000)+' с' : 'К старту · время ещё не идёт')+
+            ' · '+Math.round(gap(p,next))+' м';
+        }
+      }
+    } else if(k==='signal'){
       const point=points[r.step], d=gap(point,p);
       if(action==='scan' && now>=(r.scan||0)){
         r.scan=now+8000;
@@ -148,7 +184,7 @@ class StreetGames {
         finish(me.score===other.score?'Ничья':'Победил '+(me.score>other.score?me:other).name);
     }
     if (gap(p,r)>700) state.hint='К центру! До границы '+Math.round(850-gap(p,r))+' м · '+state.hint;
-    if(state.marks.length && k!=='crown' && k!=='signal')
+    if(state.marks.length && k!=='lap' && k!=='crown' && k!=='signal')
       state.hint+=' · '+Math.round(gap(p,state.marks[0]))+' м до '+state.marks[0].label;
     return {...state,end:r.end,result:r.result};
   }

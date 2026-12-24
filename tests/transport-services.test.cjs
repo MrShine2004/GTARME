@@ -151,6 +151,22 @@ function playground(kind){
   sync('a',0,'play-'+kind);
   return {games,sync,room:games.players.get('a')};
 }
+test('lap follows gates in order, ignores approach time and supports retry',()=>{
+  const {sync}=playground('lap');
+  assert.match(sync('a',0).hint,/К старту/);
+  assert.equal(sync('a',60,null,5000).marks[0].x,120);
+  assert.equal(sync('a',60,null,1000).marks[0].x,120);
+  assert.equal(sync('a',140,null,1000).marks[0].x,180);
+  assert.equal(sync('a',180,null,1000).marks[0].x,60);
+  const win=sync('a',60,null,2000);
+  assert.equal(win.time,5000);
+  assert.equal(sync('a',60).time,5000);
+  const replay=sync('a',60,'retry');
+  assert.equal(replay.course,win.course);
+  assert.equal(replay.time,undefined);
+  assert.match(sync('a',500).end,/вне игры/);
+  assert.equal(sync('a',500,'quit'),undefined);
+});
 test('hidden caches require searching on foot and scans cost time',()=>{
   const {sync,room}=playground('signal');
   const first=sync('a',0,'scan');
