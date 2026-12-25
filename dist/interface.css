@@ -151,7 +151,10 @@
 .is-earth-view .map-dialog { grid-template-rows: auto 0 minmax(0, 1fr) 0; }
 .world-actors-dialogue { color: var(--ink); background: var(--surface); border-color: var(--line); }
 .world-actors-dialogue button { color: var(--ink); background: var(--control); border-color: var(--line); }
-#servicesMenu {max-height:min(62dvh,520px);overflow:auto;overscroll-behavior:contain;max-width:min(94vw,420px);bottom:18dvh}
+#servicesMenu {max-height:min(62dvh,520px);overflow:auto;overscroll-behavior:contain;width:min(94vw,370px);max-width:94vw;bottom:18dvh}
+#servicesMenu details {clear:both;border-top:1px solid var(--line);margin-top:6px}
+#servicesMenu summary {font-weight:650;cursor:pointer;padding:14px 4px;color:var(--accent)}
+#servicesMenu details button {width:100%;margin:3px 0;text-align:left}
 #servicesMenu strong {display:block;color:#ace8d6;margin:.6rem 0}
 #servicesMenu button:first-child {position:sticky;top:0;float:right;z-index:1}
 @media(pointer:coarse){#servicesMenu button,#shelterTools button{min-height:44px}}

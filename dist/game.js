@@ -1861,7 +1861,7 @@
     manualGear: () => manualGearboxInput.checked ? requestedGear : null,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
-      if (site.broken || site.emptyTank) showActivityNotice('Нужна помощь · откройте Рейсы для ремонта или заправки');
+      if (site.broken || site.emptyTank) showActivityNotice('Нужна помощь · откройте Дела для ремонта или заправки');
       else if (site.service?.kind === 'shuttle') toggleSeatMenu();
       else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
     },
@@ -2239,21 +2239,33 @@
     const { lines, orders, job, delivered, life } = transportServices;
     const van = controlledVehicle();
     const at = (point) => van?.type === 'van' && van.speed <= 1.1 && distance(van.x, van.y, point.x, point.y) <= 14;
-    const signature = JSON.stringify([life,transportServices.serviceAck,playerMode,orders.map(({ id, pickup }) => [id, at(pickup)]), job, delivered, job && at(job.order.drop)]);
+    const homeNear=life?.home && distance(pedestrian.x,pedestrian.y,life.home.x,life.home.y)<14;
+    const stationNear=life?.station && distance(pedestrian.x,pedestrian.y,life.station.x,life.station.y)<55;
+    const signature = JSON.stringify([life,transportServices.serviceAck,playerMode,homeNear,stationNear,localPoliceCall?.id,orders.map(({ id, pickup }) => [id, at(pickup)]), job, delivered, job && at(job.order.drop)]);
     if (signature === serviceSignature) return;
     serviceSignature = signature;
+    const expanded=new Set([...servicesMenu.querySelectorAll('details[open]')].map(el=>el.dataset.name));
+    const scroll=servicesMenu.scrollTop;
     servicesMenu.replaceChildren();
+    let panel=servicesMenu;
+    function group(label){
+      panel=document.createElement('details');
+      panel.dataset.name=label;
+      panel.open=expanded.has(label);
+      servicesMenu.append(panel);
+      text('summary',label);
+    }
     function text(tag, value) {
       const item = document.createElement(tag);
       item.textContent = value;
-      servicesMenu.append(item);
+      panel.append(item);
     }
     function button(label, action) {
       const item = document.createElement('button');
       item.type = 'button';
       item.textContent = label;
       item.addEventListener('click', action);
-      servicesMenu.append(item);
+      panel.append(item);
     }
     const send = (action, order) => {
       serviceCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, order };
@@ -2263,49 +2275,59 @@
       const act=(label,key)=>button(label,()=>send('life',key));
       text('strong','Свободная поездка · '+life.cash+' ₽');
       if(transportServices.serviceAck?.message) text('p',transportServices.serviceAck.message);
+      if(!life.goal && !life.towing){
+        if(playerMode==='foot') act('Обратиться к прохожему','help');
+        else if(passenger) act('Передать водителю 100 ₽','fare');
+        else if(playerMode==='car' || van?.type==='van') act('Подвезти прохожего · +250 ₽','taxi');
+      }
+      if(life.towing) act('Отцепить трос','stop');
+      else if(life.goal){
+        button(life.goal.name,()=>showServicePoint(life.goal));
+        act('Отменить дело','stop');
+      }
+      group('Попутчики и стоянка');
+      if(playerMode==='foot'){
+        act('Разбить лагерь · 100 ₽','camp');
+        act('Отдохнуть у дома или лагеря','rest');
+      }
       act(life.beacon?'Отключить сбор':'Позвать попутчиков · 10 мин','beacon');
       for(const peer of life.group||[]) button('Сбор · '+peer.name,()=>showServicePoint(peer));
+      if(playerMode==='foot' || life.duty) group('Полиция и ограбления');
       if(life.duty){
         act('Завершить дежурство','duty');
         if(playerMode==='foot') act('Задержать разыскиваемого','detain');
         if(localPoliceCall) button('К месту вызова',()=>showServicePoint({...localPoliceCall,name:'Вызов'}));
       }else if(life.station && playerMode==='foot'){
         button('Участок · '+life.station.name,()=>showServicePoint(life.station));
-        if(distance(pedestrian.x,pedestrian.y,life.station.x,life.station.y)<55) act('Заступить на дежурство','duty');
+        if(stationNear) act('Заступить на дежурство','duty');
       }
+      if(playerMode==='foot'){
+        if(life.market) button('Карта · '+life.market.name,()=>showServicePoint(life.market));
+        act('Ограбить кассу у продавца','rob');
+      }
+      if(playerMode==='foot' || life.home || life.wreck || playerMode==='car') group('Дом и транспорт');
       if(life.home) button('Дом · '+life.home.ammo+' патр.',()=>showServicePoint(life.home));
       if(life.wreck) button('Карта · '+life.wreck.name,()=>showServicePoint(life.wreck));
-      if(life.towing) act('Отцепить трос','stop');
-      else if(life.goal){
-        button(life.goal.name,()=>showServicePoint(life.goal));
-        act('Отменить дело','stop');
-      }else if(playerMode==='foot'){
+      if(playerMode==='foot'){
         if(life.wreck){
-          act('Починить · авария +150 ₽ / купе −200 ₽','fix');
-          act('Заправить купе · 80 ₽','fuel');
+          act('Починить · авария +150 ₽ / Camry −200 ₽','fix');
+          act('Заправить Camry · 80 ₽','fuel');
         }
-        act('Обратиться к прохожему','help');
         if(!life.home) act('Арендовать дом рядом · 500 ₽','rent');
-        else if(distance(pedestrian.x,pedestrian.y,life.home.x,life.home.y)<14){
+        else if(homeNear){
           act('В шкаф · 8 патронов','store');act('Забрать из шкафа','take');
           if(life.garage) act('Снять бронь машины','unlock');
         }
-        act('Разбить лагерь · 100 ₽','camp');
-        act('Отдохнуть у дома или лагеря','rest');
-        if(life.market) button('Карта · '+life.market.name,()=>showServicePoint(life.market));
-        act('Ограбить кассу у продавца','rob');
-      }else if(passenger) act('Передать водителю 100 ₽','fare');
-      else {
+      }else if(!passenger){
+        if(life.wreck && !life.towing) act('Взять на буксир','tow');
+        if(life.home && !life.garage) act('Закрепить авто у дома','park');
         if(playerMode==='car'){
           act('Вызвать ближайшего игрока на гонку','signal');
           act('Заезд с водителем из потока','duel');
         }
-        if(life.wreck) act('Взять на буксир','tow');
-        act('Подвезти прохожего · +250 ₽','taxi');
-        if(life.home && !life.garage) act('Закрепить авто у дома','park');
       }
     }
-    text('strong', 'Игровые шаттлы');
+    group('Шаттлы и доставка');
     for (const line of lines) {
       text('p', `${line.city} · ${line.stops.map((stop) => stop.name).join(' → ')}`);
       for (const stop of line.stops) button(stop.name, () => showServicePoint(stop));
@@ -2322,6 +2344,7 @@
         if (at(order.pickup)) button('Принять груз', () => send('pickup', order.id));
       }
     }
+    servicesMenu.scrollTop=scroll;
   }
 
   function reset(position = selectedStart) {
@@ -2358,7 +2381,7 @@
       showActivityNotice('Дождитесь ответа сервера о транспорте.');
       return true;
     }
-    if (transportServices?.life?.goal || transportServices?.life?.towing) {showActivityNotice('Сначала завершите дело или отмените его в рейсах.');return true;}
+    if (transportServices?.life?.goal || transportServices?.life?.towing) {showActivityNotice('Сначала завершите дело или отмените его в разделе «Дела».');return true;}
     if (transportServices?.job) {
       showActivityNotice('Завершите или отмените доставку перед переездом.');
       return true;

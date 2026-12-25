@@ -104,6 +104,13 @@ async function main() {
     await tap('servicesButton');
     await until(()=>evaluate("servicesMenu.innerText.includes('300 ₽') && servicesMenu.innerText.includes('прохожему')"));
     await shot('services');
+    await evaluate("servicesMenu.querySelector('summary').click()");
+    await evaluate("[...servicesMenu.querySelectorAll('button')].find(b=>b.textContent.includes('Позвать попутчиков')).click()");
+    await until(()=>evaluate("servicesMenu.innerText.includes('Отключить сбор')"),5000);
+    await sleep(650);
+    await evaluate("[...servicesMenu.querySelectorAll('button')].find(b=>b.textContent.includes('Разбить лагерь')).click()");
+    await until(()=>evaluate("servicesMenu.innerText.includes('200 ₽')"),5000);
+    await shot('camp');
     await evaluate("servicesButton.click()");
     const [local]=(await (await fetch(url+'multiplayer')).json()).players;
     const host={id:randomUUID(),sessionToken:randomBytes(24).toString('hex'),name:'Сосед',mode:'foot',
@@ -114,6 +121,9 @@ async function main() {
       assert(response.ok);
       return (await response.json()).excursion.game;
     };
+    const peerView=await (await fetch(url+'multiplayer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(host)})).json();
+    assert.equal(peerView.services.life.camps.length,1);
+    assert.equal(peerView.services.life.group.length,1);
     const open=await sync('open-grid');
     assert(open.waiting);
     await onMap('Войти · Энергосеть');
@@ -143,6 +153,26 @@ async function main() {
         try {
           await until(()=>evaluate("Number(speedValue.textContent)>2"),5000);
           await shot('drive');
+          if(process.env.QUICK_TIMINGS){
+            try{
+              for(const rate of [1,4]){
+                await command('Emulation.setCPUThrottlingRate',{rate});
+                const timing=await evaluate(`new Promise(resolve=>{
+                  const gaps=[]; let first,last;
+                  function frame(t){
+                    first??=t;
+                    if(last) gaps.push(t-last);
+                    last=t;
+                    if(t-first<4000) return requestAnimationFrame(frame);
+                    gaps.sort((a,b)=>a-b);
+                    resolve({frames:gaps.length,fps:Math.round(gaps.length*1000/(t-first)),p95ms:Math.round(gaps[Math.floor(gaps.length*.95)]),over100:gaps.filter(d=>d>100).length});
+                  }
+                  requestAnimationFrame(frame);
+                })`);
+                console.log('320x640 vector, gas held, CPU slowdown x'+rate,timing);
+              }
+            }finally{await command('Emulation.setCPUThrottlingRate',{rate:1});}
+          }
         } finally {
           await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
         }

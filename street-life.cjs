@@ -57,7 +57,7 @@ class StreetLife {
       const parked=all.filter(v=>v.type==='car' && !v.driver && !v.drivenAt && !v.locked && v.siteId &&
         !Object.keys(v.passengers).length && distance(driver,v)<1600 && viewers.every(p=>distance(p,v)>70));
       if(parked.length>=3) Object.assign(parked.at(-1),{derelict:true,locked:true,broken:true,emptyTank:true,
-        model:'sport',color:'#ba7641',siteName:'Заброшенное спорткупе'});
+        model:'camry',color:'#ba7641',siteName:'Заброшенная Camry'});
     }
   }
   account(id){
@@ -201,7 +201,7 @@ class StreetLife {
         a.cash-=80;delete wreck.emptyTank;
       }else return 'Проверьте баланс и состояние автомобиля.';
       if(wreck.emptyTank || wreck.broken) return wreck.emptyTank?'Осталось заправить.':'Осталось отремонтировать.';
-      wreck.locked=false;wreck.siteName=wreck.derelict?'Восстановленное спорткупе':'После ремонта';
+      wreck.locked=false;wreck.siteName=wreck.derelict?'Восстановленная Camry':'После ремонта';
       return 'Можно садиться за руль.';
     }
     if(action==='rob'){
@@ -374,14 +374,17 @@ class StreetLife {
     }
     if(a.group.length) state.group=a.group;
     if(a.duty) state.duty=true;
-    if(open){
+    if(open && now>=(a.nextLocal||0)){
+      a.nextLocal=now+900;
+      a.local={};
       const station=closest(this.police.stations||[],p,50000);
-      if(station) state.station=point(station,station.name||'Полиция');
+      if(station) a.local.station=point(station,station.name||'Полиция');
       const wreck=closest(this.fleet.vehicles.values(),p,3000,w=>w.broken||w.emptyTank);
-      if(wreck) state.wreck=point(wreck,wreck.siteName);
+      if(wreck) a.local.wreck=point(wreck,wreck.siteName);
       const vendor=closest(this.vendors,p,30000);
-      if(vendor) state.market=point(vendor,vendor.name);
+      if(vendor) a.local.market=point(vendor,vendor.name);
     }
+    if(open) Object.assign(state,a.local);
     return state;
   }
 }
