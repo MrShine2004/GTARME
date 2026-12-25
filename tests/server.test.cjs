@@ -97,7 +97,10 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     excursion:action && {id:randomUUID(),action}})).excursion.game;
   const waiting=await duel(first,'play-crown');
   assert.match(waiting.hint,/650/);
-  const joined=await duel(second,'play-crown');
+  const offers=(await snapshot({...second,x:171995,y:338357})).excursion.offers;
+  assert.equal(offers[0].serial,waiting.serial);
+  assert.equal(offers[0].kind,'crown');
+  const joined=await duel(second,'join-'+offers[0].serial);
   assert.equal(joined.serial,waiting.serial);
   assert.match((await duel(first)).hint,/старт/);
   await duel(second,'quit');

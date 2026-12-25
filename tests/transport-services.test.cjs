@@ -195,6 +195,28 @@ test('cargo can bank after a stop or lose the shipment to excess speed',()=>{
     }
   }
 });
+test('nearby rooms respect mode, distance, exact choice, expiry and occupied seats',()=>{
+  const games=new StreetGames(()=>[60,120,180].map(x=>({x,y:0})));
+  const p={x:0,y:0,health:3,mode:'car'};
+  const a=games.sync('a',p,'open-crown',100,{});
+  const b=games.sync('b',p,'open-crown',101,{});
+  const list=(patch={},at=102)=>games.offers('c',{...p,...patch},at,{});
+  assert.equal(list({x:651}),undefined);
+  assert.equal(list({exploring:true}),undefined);
+  assert.equal(list({},121000),undefined);
+  assert.deepEqual(list().map(o=>o.serial),[a.serial,b.serial]);
+  const join='join-'+b.serial;
+  assert(games.sync('c',{...p,x:690},join,103,{}).end);
+  assert.equal(games.sync('c',p,join,104,{}).serial,b.serial);
+  assert(games.sync('d',p,join,104,{}).end);
+  assert.equal(games.players.has('d'),false);
+  assert.equal(list(),undefined); // C has already joined.
+  assert.equal(games.offers('d',p,105,{}).length,1);
+  games.leave('a');
+  assert.equal(games.offers('d',p,106,{}),undefined);
+  games.leave('b');
+  assert.match(games.sync('c',p,null,105,{}).end,/отменён/);
+});
 test('grid supports simultaneous charging and a common win',()=>{
   const {sync,room}=playground('grid');
   sync('b',0,'play-grid');

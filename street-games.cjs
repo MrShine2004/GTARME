@@ -10,12 +10,34 @@ class StreetGames {
     this.route=route;
     this.players=new Map();
     this.rooms=new Set();
+    this.waiting=new Map();
+    this.revision=0;
     this.serial=0;
+  }
+  eligible(room,p,now) {
+    return room && !room.start && !room.end && room.mode===!!p.exploring && now<room.expires &&
+      p.health>0 && !(p.altitude>2) && p.mode!=='passenger' && gap(room,p)<650;
+  }
+  offers(id,p,now,member) {
+    if (!this.waiting.size || this.players.has(id)) return;
+    // Cache discovery only. Joining always checks the live room and position.
+    if (member.revision===this.revision && member.refresh>now) return member.offers;
+    member.revision=this.revision;
+    member.refresh=now+800;
+    const offers=[];
+    for (const room of this.waiting.values()) {
+      if (!this.eligible(room,p,now)) continue;
+      const host=room.team.values().next().value;
+      offers.push({serial:room.serial,kind:room.kind,host:host.name,distance:Math.round(gap(room,p)/10)*10});
+    }
+    offers.sort((a,b)=>a.distance-b.distance || a.serial-b.serial);
+    return member.offers=offers.length ? offers.slice(0,3) : undefined;
   }
   leave(id) {
     const room=this.players.get(id);
     if (!room) return;
     this.players.delete(id);
+    if (this.waiting.delete(room.serial)) this.revision++;
     const seat=room.team.get(id);
     room.team.delete(id);
     if (!room.team.size) this.rooms.delete(room);
@@ -34,11 +56,23 @@ class StreetGames {
       r.expires=now+660000;
       Object.assign(r.team.get(id),pos(p),{stamp:now});
     }
-    const kind=action?.startsWith?.('play-') && action.slice(5);
-    if (!r && kinds.includes(kind) && now>=(member.cooldown||0)) {
+    const join=typeof action==='string' && action.startsWith('join-');
+    const open=typeof action==='string' && action.startsWith('open-');
+    const target=join && this.waiting.get(Number(action.slice(5)));
+    if (!r && join && !this.eligible(target,p,now)) {
+      member.refresh=0;
+      return {end:'Раунд уже занят, закрыт или слишком далеко. Выберите другой в меню.'};
+    }
+    const kind=join ? target?.kind : (open || action?.startsWith?.('play-')) && action.slice(5);
+    if (!r && kinds.includes(kind)) {
+      if(now<(member.cooldown||0)) return {end:'Подождите секунду и повторите выбор.'};
       member.cooldown=now+1200;
-      if (!solo(kind)) r=[...this.rooms].find(t=>t.mode===!!p.exploring && t.kind===kind &&
-        !t.start && !t.end && now<t.expires && gap(t,p)<650);
+      if (join) r=target;
+      else if (!open && !solo(kind)) {
+        for(const candidate of this.waiting.values()){
+          if(candidate.kind===kind && this.eligible(candidate,p,now)){r=candidate;break;}
+        }
+      }
       if (!r) {
         const points=this.route(p).map(pos);
         if(points.length<3) return {end:'Нужны связанные улицы. Попробуйте ближе к центру.'};
@@ -53,11 +87,16 @@ class StreetGames {
         r={...pos(p),mode:!!p.exploring,kind,points,team:new Map(),expires:now+120000,
           serial:++this.serial,step:0,last:now,lock:0};
         this.rooms.add(r);
+        if (!solo(kind)) {
+          this.waiting.set(r.serial,r);
+          this.revision++;
+        }
       }
       const number=r.team.size+1;
       r.team.set(id,{...pos(p),name:(p.name||'Игрок')+' №'+number,score:0,stamp:now});
       this.players.set(id,r);
       if (solo(kind)||number===2) {
+        if(this.waiting.delete(r.serial)) this.revision++;
         r.start=now+(solo(kind)?0:4000);
         r.last=r.start;
         r.expires=r.start+660000;
@@ -74,13 +113,13 @@ class StreetGames {
       if(r.step===4) state.time=r.time;
     }
     const elapsed=now-r.start;
-    const finish=(message,score)=>{r.end=message;r.result=score;r.expires=now+45000;};
+    const finish=(message,score)=>{if(this.waiting.delete(r.serial)) this.revision++;r.end=message;r.result=score;r.expires=now+45000;};
     if (!r.end && (gap(p,r)>850 || p.health<=0 || p.altitude>2 ||
       gap(me,p)>12+Math.min(3,(now-me.stamp)/1000)*100)) finish(me.name+' вне игры · граница 850 м, без полётов и ТП');
     const previousX=me.x, previousY=me.y;
     Object.assign(me,pos(p),{stamp:now});
     if (r.end) return {...state,end:r.end,result:r.result};
-    if (!r.start) return {...state,hint:'Другу нужно выбрать ту же игру в радиусе 650 м · '+seconds(r.expires-now)+' с'};
+    if (!r.start) return {...state,waiting:true,hint:'Ждём напарника · рядом в радиусе 650 м откройте Меню → Войти · '+seconds(r.expires-now)+' с'};
     if (elapsed<0) return {...state,hint:'Пара собрана · старт через '+seconds(-elapsed)};
     const dt=Math.max(0,Math.min(300,now-r.last));
     r.last=now;

@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fsp = require('node:fs/promises');
+const { randomUUID,randomBytes } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { resolve } = require('node:path');
 
@@ -67,7 +68,7 @@ async function main() {
     await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
     async function tap(id){
-      const point=await evaluate(`(()=>{const b=document.getElementById('${id}').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
+      const point=await evaluate(`(()=>{const b=document.querySelector('#${id}').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
       await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       await sleep(350);
@@ -100,7 +101,29 @@ async function main() {
     await tap('toolDrawer');
     await tap('gameMenuButton');
     assert.equal(await evaluate('quickSolo.innerText'),'Поиск тайников');
-    await tap('closeGameMenu');
+    const [local]=(await (await fetch(url+'multiplayer')).json()).players;
+    const host={id:randomUUID(),sessionToken:randomBytes(24).toString('hex'),name:'Сосед',mode:'foot',
+      x:local.x+5,y:local.y,angle:0,model:'vaz'};
+    const sync=async action=>{
+      const response=await fetch(url+'multiplayer',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...host,excursion:action && {id:randomUUID(),action}})});
+      assert(response.ok);
+      return (await response.json()).excursion.game;
+    };
+    const open=await sync('open-grid');
+    assert(open.waiting);
+    await until(()=>evaluate("nearbyRounds.innerText.includes('Сосед')"),5000);
+    await shot('join');
+    await tap('nearbyRounds button');
+    await until(()=>evaluate("activityHint.textContent.includes('Пара собрана')"),3000);
+    const joined=await sync();
+    assert.equal(joined.serial,open.serial);
+    assert.equal(joined.kind,'grid');
+    assert(!joined.waiting);
+    await sync('quit');
+    await until(()=>evaluate("activityHint.textContent.includes('отменён')"),5000);
+    await tap('gameMenuButton');
+    await tap('quickQuit');
     for(const [w,h] of [[844,390],[320,640],[1280,720]]){
       if(w===1280)await command('Emulation.setTouchEmulationEnabled',{enabled:false});
       await metrics(w,h); await sleep(700);

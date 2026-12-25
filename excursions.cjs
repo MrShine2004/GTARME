@@ -122,7 +122,7 @@ class Excursions {
     }
     const game=this.games.sync(id,player,action,now,member);
     const lights=this.illumination(member,player,action,now,live);
-    return {game,lights,run:member.run,invitation:member.invitation,ack:member.ack};
+    return {game,offers:this.games.offers(id,player,now,member),lights,run:member.run,invitation:member.invitation,ack:member.ack};
   }
 }
 module.exports=Excursions;
