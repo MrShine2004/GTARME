@@ -1861,11 +1861,13 @@
     manualGear: () => manualGearboxInput.checked ? requestedGear : null,
     canInteract: () => !mapOpen && !settingsOpen && !races.isDialogOpen(),
     onClaim: (site) => {
-      if (site.service?.kind === 'shuttle') toggleSeatMenu();
+      if (site.broken || site.emptyTank) showActivityNotice('Нужна помощь · откройте Рейсы для ремонта или заправки');
+      else if (site.service?.kind === 'shuttle') toggleSeatMenu();
       else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
     },
     drawSharedCar: (site) => {
       paintVehicle(site, { model: site.model, color: site.color });
+      if(site.broken || site.emptyTank) streetMarker(view,{label:'!',enemy:true},site.x,site.y-3,1.5);
       if (site.service?.kind !== 'police' && !site.anomalous) return;
       view.save();
       view.translate(site.x, site.y);
@@ -2260,10 +2262,16 @@
       act(life.beacon?'Отключить сбор':'Позвать попутчиков · 10 мин','beacon');
       for(const peer of life.group||[]) button('Сбор · '+peer.name,()=>showServicePoint(peer));
       if(life.home) button('Дом · '+life.home.ammo+' патр.',()=>showServicePoint(life.home));
-      if(life.goal){
+      if(life.wreck) button('Карта · '+life.wreck.name,()=>showServicePoint(life.wreck));
+      if(life.towing) act('Отцепить трос','stop');
+      else if(life.goal){
         button(life.goal.name,()=>showServicePoint(life.goal));
         act('Отменить дело','stop');
       }else if(playerMode==='foot'){
+        if(life.wreck){
+          act('Починить · авария +150 ₽ / купе −200 ₽','fix');
+          act('Заправить купе · 80 ₽','fuel');
+        }
         act('Обратиться к прохожему','help');
         if(!life.home) act('Арендовать дом рядом · 500 ₽','rent');
         else if(distance(pedestrian.x,pedestrian.y,life.home.x,life.home.y)<14){
@@ -2276,6 +2284,7 @@
         act('Ограбить кассу у продавца','rob');
       }else if(passenger) act('Передать водителю 100 ₽','fare');
       else {
+        if(life.wreck) act('Взять на буксир','tow');
         act('Подвезти прохожего · +250 ₽','taxi');
         if(life.home && !life.garage) act('Закрепить авто у дома','park');
       }
@@ -2333,7 +2342,7 @@
       showActivityNotice('Дождитесь ответа сервера о транспорте.');
       return true;
     }
-    if (transportServices?.life?.goal) {showActivityNotice('Сначала завершите дело или отмените его в рейсах.');return true;}
+    if (transportServices?.life?.goal || transportServices?.life?.towing) {showActivityNotice('Сначала завершите дело или отмените его в рейсах.');return true;}
     if (transportServices?.job) {
       showActivityNotice('Завершите или отмените доставку перед переездом.');
       return true;

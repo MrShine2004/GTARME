@@ -66,6 +66,7 @@ class TransportServices {
   }
 
   update(viewers, obstacles, now, dt) {
+    this.life?.roadside(now,viewers);
     for (const line of this.lines) {
       const live = this.active.get(line.id);
       if (!live) {

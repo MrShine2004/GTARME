@@ -84,3 +84,27 @@ test('shared camp, rendezvous, home storage and reserved parking',()=>{
   assert(!car.storedBy && !life.properties.size);
   assert(!life.snapshot('b',b,2000,true).group);
 });
+test('traffic breakdown, towing, safety disconnect, repair and fuel',()=>{
+  const {life,p,car,fleet}=setup();
+  fleet.npc={attempts:new Map(),road:{remove(){}}};
+  const w={id:'npc',x:-7,y:0,type:'car',traffic:true,driver:'n',npcDriver:'n',passengers:{}};
+  fleet.vehicles.set(w.id,w);
+  life.breakdown(w,100);
+  assert(w.broken && w.locked && !w.driver);
+  life.action('a',{...p,mode:'car'},'tow',300);
+  assert(w.towed);
+  car.x=2;
+  life.update('a',p,500);
+  assert.equal(w.x,-4);
+  car.speed=14;life.update('a',p,700);
+  assert(!w.towed);
+  life.action('a',p,'fix',900);
+  assert(!w.locked);
+  assert.equal(life.account('a').cash,450);
+  Object.assign(w,{locked:true,broken:true,derelict:true,emptyTank:true});
+  life.action('a',p,'fix',1000);
+  assert(w.locked);
+  life.action('a',p,'fuel',2000);
+  assert(!w.locked && !w.emptyTank && !w.broken);
+  assert.equal(life.account('a').cash,170);
+});

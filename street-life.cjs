@@ -18,7 +18,39 @@ class StreetLife {
     this.accounts=new Map();
     this.cooldowns=new Map();
     this.properties=new Map();
+    this.nextBreak=0;
+    this.nextCheck=0;
     this.vendors=civilians.sites.filter(s=>s.type==='vendor');
+  }
+  // Turn an existing traffic car into a physical obstruction, without adding another vehicle.
+  breakdown(v,now){
+    if(!v?.traffic || !v.npcDriver || v.service || Object.keys(v.passengers).length ||
+        this.fleet.npc.attempts.has(v.id)) return;
+    delete v.npcDriver;
+    this.fleet.npc.road.remove(v);
+    for(const key of ['traffic','segment','progress','style','forward','npcHealth']) delete v[key];
+    Object.assign(v,{speed:0,driver:null,locked:true,broken:true,parkedAt:now,siteName:'Авария · нужен ремонт'});
+  }
+  roadside(now,viewers){
+    if(now<this.nextCheck || !viewers.length) return;
+    this.nextCheck=now+3000;
+    const all=[...this.fleet.vehicles.values()];
+    if(all.filter(v=>v.broken).length>=3) return;
+    const driver=viewers[0];
+    if(now>=this.nextBreak){
+      const v=all.find(v=>v.traffic && distance(driver,v)>70 && distance(driver,v)<220 && v.speed<18);
+      if(v){
+        this.breakdown(v,now);
+        this.nextBreak=now+240000;
+      }
+    }
+    // A single derelict replaces an unused parked car. Never change a used or occupied vehicle.
+    if(!all.some(v=>v.derelict)){
+      const parked=all.filter(v=>v.type==='car' && !v.driver && !v.drivenAt && !v.locked && v.siteId &&
+        !Object.keys(v.passengers).length && distance(driver,v)<1600 && viewers.every(p=>distance(p,v)>70));
+      if(parked.length>=3) Object.assign(parked.at(-1),{derelict:true,locked:true,broken:true,emptyTank:true,
+        model:'sport',color:'#ba7641',siteName:'Заброшенное спорткупе'});
+    }
   }
   account(id){
     if(!this.accounts.has(id)) this.accounts.set(id,{cash:300,recent:new Set()});
@@ -34,6 +66,7 @@ class StreetLife {
   }
   cancel(a){
     const job=a.job;
+    if(job?.tow) delete job.tow.towed;
     if(job?.rider){
       const {vehicle,seat,rider}=job;
       if(vehicle.passengers[seat]===rider.id) delete vehicle.passengers[seat];
@@ -115,6 +148,30 @@ class StreetLife {
       if(!foot || (!atHome && !camp) || a.rest>now || this.police.wantedFor(id,now)) return 'Отдых у дома или лагеря доступен раз в минуту вне погони.';
       p.health=3;a.rest=now+60000;return 'Здоровье восстановлено.';
     }
+    if(action==='fix' || action==='fuel' || action==='tow'){
+      const wreck=closest(this.fleet.vehicles.values(),p,foot?6:10,w=>
+        !w.driver && !w.towed && (w.broken||w.emptyTank) && !Object.keys(w.passengers).length &&
+        this.wall(p.x,p.y,Math.atan2(w.y-p.y,w.x-p.x),distance(p,w))===null);
+      if(!wreck) return 'Подойдите к неисправному авто.';
+      if(action==='tow'){
+        if(!v || !['car','van','tractor'].includes(v.type) || v.speed>1 || distance(v,wreck)<4.5)
+          return 'Остановитесь в 5–10 м от машины.';
+        wreck.towed=true;
+        a.job={kind:'tow',tow:wreck,vehicle:v,until:now+180000};
+        return 'Трос закреплён. Двигайтесь медленно до 30 км/ч.';
+      }
+      if(!foot) return 'Выйдите из транспорта.';
+      if(action==='fix' && wreck.broken){
+        if(wreck.derelict && a.cash<200) return 'Нужно 200 ₽ на ремонт.';
+        a.cash+=wreck.derelict?-200:150;
+        delete wreck.broken;wreck.parkedAt=now;
+      }else if(action==='fuel' && wreck.emptyTank && a.cash>=80){
+        a.cash-=80;delete wreck.emptyTank;
+      }else return 'Проверьте баланс и состояние автомобиля.';
+      if(wreck.emptyTank || wreck.broken) return wreck.emptyTank?'Осталось заправить.':'Осталось отремонтировать.';
+      wreck.locked=false;wreck.siteName=wreck.derelict?'Восстановленное спорткупе':'После ремонта';
+      return 'Можно садиться за руль.';
+    }
     if(action==='rob'){
       const shop=foot && this.nearby(p,6,n=>n.siteType==='vendor');
       if(!shop) return 'Подойдите пешком к продавцу на расстояние до 6 м.';
@@ -168,6 +225,20 @@ class StreetLife {
       this.cancel(a);a.cash+=reward;a.notice=msg;a.until=now+5000;
     };
     if(!p.health) return end('Дело прервано');
+    if(j.kind==='tow'){
+      const v=this.fleet.drivenBy(id),w=j.tow;
+      if(v!==j.vehicle || v.speed>9 || now>j.until || distance(w,v)>13) return end('Трос отсоединён');
+      const gap=distance(w,v);
+      if(gap<=6 || now<j.next) return;
+      j.next=now+80;
+      const angle=Math.atan2(v.y-w.y,v.x-w.x);
+      const x=w.x+Math.cos(angle)*(gap-6),y=w.y+Math.sin(angle)*(gap-6);
+      if(!this.fleet.exitClear({x,y}) || this.wall(w.x,w.y,angle,gap-6)!==null ||
+        closest(this.fleet.vehicles.values(),{x,y},4,other=>other!==v && other!==w) ||
+        closest(this.players.values(),{x,y},2,other=>other!==p)) return end('Трос отсоединён у препятствия');
+      Object.assign(w,{x,y,angle,parkedAt:now});
+      return;
+    }
     if(j.kind==='rob'){
       if(p.mode!=='foot'||distance(p,j.goal)>8) return end('Вы ушли без добычи');
       if(now>=j.until) end('Добыча 900 ₽ · уходите от погони',900);
@@ -190,6 +261,7 @@ class StreetLife {
   snapshot(id,p,now,open){
     const a=this.account(id),j=a.job;
     const state={cash:a.cash,goal:j?.goal,notice:a.until>now?a.notice:undefined};
+    if(j?.tow) state.towing=true;
     if(a.home) state.home=a.home;
     if(a.garage) state.garage=a.garage.id;
     if(now>=(a.refresh||0)){
@@ -210,6 +282,8 @@ class StreetLife {
     }
     if(a.group.length) state.group=a.group;
     if(open){
+      const wreck=closest(this.fleet.vehicles.values(),p,3000,w=>w.broken||w.emptyTank);
+      if(wreck) state.wreck=point(wreck,wreck.siteName);
       const vendor=closest(this.vendors,p,30000);
       if(vendor) state.market=point(vendor,vendor.name);
     }

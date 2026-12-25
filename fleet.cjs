@@ -59,7 +59,7 @@ class Fleet {
   }
 
   retire(vehicle, now) {
-    if (vehicle.storedBy || vehicle.driver || Object.keys(vehicle.passengers).length) return;
+    if (vehicle.towed || vehicle.storedBy || vehicle.driver || Object.keys(vehicle.passengers).length) return;
     this.vehicles.delete(vehicle.id);
     if (vehicle.siteId) this.cooldown.set(vehicle.siteId, now + 2500);
   }
@@ -129,6 +129,10 @@ class Fleet {
       if (nearby.length) result = resolveMotion({ ...from, speed: vehicle.speed, drift: 0 }, moving, model, elapsed, meters, contactAt).pose;
       const struck = altitude < 1 && this.bodyContact?.(vehicle, player, model, from, result, now);
       if (struck || distance(result, target) > 0.025) {
+        if(vehicle.speed>12 && this.npc?.services?.life){
+          const hit=nearby.find(v=>v.traffic && distance(v,result)<5);
+          if(hit) this.npc.services.life.breakdown(hit,now);
+        }
         const car = vehicle.type === 'car';
         const speed = car ? result.speed : Math.sign(result.speed) * Math.hypot(result.speed, result.drift);
         player.vehicleCorrection = { vehicleId: vehicle.id, ...pose(result), speed, drift: car ? result.drift : 0 };
@@ -243,7 +247,7 @@ class Fleet {
       this.personalById.delete(vehicle.id);
     }
     for (const vehicle of this.vehicles.values()) {
-      if (vehicle.storedBy || vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < this.idleMs) continue;
+      if (vehicle.towed || vehicle.storedBy || vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < this.idleMs) continue;
       const near = everyone.some((player) => distance(vehicle, player) <
         (airborne(vehicle.type) ? 16000 : localRanges[vehicle.type] || 8000));
       const site = this.siteById.get(vehicle.siteId);
