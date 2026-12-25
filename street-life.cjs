@@ -1,4 +1,5 @@
 'use strict';
+const {advance,trip}=require('./route-motion.cjs');
 const { distance }=require('./road-routes.cjs');
 const { capacity,exitPositions }=require('./dist/vehicle-seats.js');
 const point=(p,name)=>({x:p.x,y:p.y,name});
@@ -17,6 +18,7 @@ class StreetLife {
     Object.assign(this,{fleet,civilians,police,players,routes,destinations,wall});
     this.accounts=new Map();
     this.cooldowns=new Map();
+    this.duels=new Set();
     this.properties=new Map();
     this.nextBreak=0;
     this.nextCheck=0;
@@ -31,7 +33,13 @@ class StreetLife {
     for(const key of ['traffic','segment','progress','style','forward','npcHealth']) delete v[key];
     Object.assign(v,{speed:0,driver:null,locked:true,broken:true,parkedAt:now,siteName:'Авария · нужен ремонт'});
   }
-  roadside(now,viewers){
+  roadside(now,viewers,obstacles=[],dt=0){
+    for(const job of this.duels){
+      if(now>=job.start && !job.arrived){
+        advance(job.rival,job.run,now,dt,obstacles);
+        if(distance(job.rival,job.goal)<12) job.arrived=now;
+      }
+    }
     if(now<this.nextCheck || !viewers.length) return;
     this.nextCheck=now+3000;
     const all=[...this.fleet.vehicles.values()];
@@ -66,6 +74,14 @@ class StreetLife {
   }
   cancel(a){
     const job=a.job;
+    if(job?.rival){
+      this.duels.delete(job);
+      const v=job.rival;
+      if(v.service?.kind==='duel'){
+        delete v.npcDriver;delete v.service;
+        Object.assign(v,{driver:null,locked:false,speed:0,parkedAt:job.last});
+      }
+    }
     if(job?.tow) delete job.tow.towed;
     if(job?.rider){
       const {vehicle,seat,rider}=job;
@@ -197,6 +213,35 @@ class StreetLife {
       p.health=Math.min(3,p.health+1);
       return 'Прохожий оказал первую помощь. Если нужна работа, подвезите его.';
     }
+    if(action==='signal' || action==='duel'){
+      if(v?.type!=='car' || v.speed>4) return 'Для вызова сбавьте скорость до 14 км/ч.';
+      if(a.horn>now) return 'Подождите перед следующим вызовом.';
+      a.horn=now+4000;
+      const goal=this.finish(v);
+      if(!goal) return 'Нет связанного маршрута поблизости.';
+      if(action==='signal'){
+        let peer, reach=34;
+        for(const [key,other] of this.players){
+          if(key===id || other.exploring || !other.health || other.mode!=='car') continue;
+          if(distance(p,other)<reach){reach=distance(p,other);peer=key;}
+        }
+        if(!peer) return 'Подъедьте к автомобилю другого игрока ближе 34 м.';
+        a.challenge={peer,points:[point(v,'Старт'),point(goal,'Финиш')]};
+        return 'Приглашение на гонку отправлено.';
+      }
+      const rival=closest(this.fleet.vehicles.values(),v,40,w=>w.traffic && w.npcDriver && !w.service &&
+        !this.fleet.npc.attempts.has(w.id) && !Object.keys(w.passengers).length);
+      if(!rival || this.duels.size>=6) return 'Нет свободного соперника из потока в 40 м.';
+      const route=this.routes.path(rival,goal,{type:'car',maxDistance:1200});
+      if(!route?.length || route.length<2) return 'Соперник едет в другую сторону.';
+      this.fleet.npc.road.remove(rival,true);
+      for(const key of ['traffic','segment','progress','style','forward']) delete rival[key];
+      rival.service={kind:'duel'};rival.speed=0;
+      a.job={kind:'duel',vehicle:v,rival,run:trip(route,{speed:19}),goal:point(goal,'Финиш'),
+        start:now+3500,from:point(v),last:now,until:now+120000};
+      this.duels.add(a.job);
+      return 'Старт через 3,5 с. Не трогайтесь!';
+    }
     if(action==='taxi'){
       if(!v || !['car','van'].includes(v.type) || v.speed>1.1 || v.locked) return 'Остановитесь у прохожего и откройте двери.';
       const rider=this.nearby(v,13,n=>!n.siteType && !(n.nextRide>now));
@@ -225,6 +270,17 @@ class StreetLife {
       this.cancel(a);a.cash+=reward;a.notice=msg;a.until=now+5000;
     };
     if(!p.health) return end('Дело прервано');
+    if(j.kind==='duel'){
+      const v=this.fleet.drivenBy(id);
+      if(j.vehicle!==v || now>j.until || distance(j.from,v)>12+Math.min(now-j.last,2000)*0.09) return end('Заезд прерван');
+      if(now<j.start && distance(j.from,v)>4) return end('Фальстарт');
+      if(now>=j.start){
+        j.last=now;j.from=point(v);
+        if(j.arrived) return end('Соперник финишировал первым');
+        if(distance(v,j.goal)<12) return end('Победа в заезде · +350 ₽',350);
+      }
+      return;
+    }
     if(j.kind==='tow'){
       const v=this.fleet.drivenBy(id),w=j.tow;
       if(v!==j.vehicle || v.speed>9 || now>j.until || distance(w,v)>13) return end('Трос отсоединён');
@@ -262,6 +318,10 @@ class StreetLife {
     const a=this.account(id),j=a.job;
     const state={cash:a.cash,goal:j?.goal,notice:a.until>now?a.notice:undefined};
     if(j?.tow) state.towing=true;
+    if(j?.rival){
+      state.rival=j.rival.id;
+      if(now<j.start) state.notice='Старт через '+Math.ceil((j.start-now)/1000);
+    }
     if(a.home) state.home=a.home;
     if(a.garage) state.garage=a.garage.id;
     if(now>=(a.refresh||0)){

@@ -108,3 +108,23 @@ test('traffic breakdown, towing, safety disconnect, repair and fuel',()=>{
   assert(!w.locked && !w.emptyTank && !w.broken);
   assert.equal(life.account('a').cash,170);
 });
+test('street challenge selects the nearby driver and AI rival actually drives a routed vehicle',()=>{
+  const {life,p,car,fleet}=setup();
+  life.players.set('b',{...p,mode:'car',x:20});
+  life.action('a',p,'signal',1000);
+  assert.equal(life.account('a').challenge.peer,'b');
+  const v={x:8,y:0,speed:0,type:'car',id:'r',traffic:true,npcDriver:'npc',driver:'npc',passengers:{}};
+  fleet.vehicles.set('r',v);
+  fleet.npc={attempts:new Map(),road:{remove(w,keep){assert(keep && w===v);}}};
+  life.action('a',p,'duel',7000);
+  assert.equal(life.duels.size,1);
+  life.roadside(8000,[],[],.1);
+  assert.equal(v.x,8);
+  for(let t=10600;t<42000;t+=100){
+    life.roadside(t,[],[],.1);
+    life.update('a',p,t);
+  }
+  assert(v.x>225);
+  assert(!v.driver && !v.service && !life.duels.size);
+  assert.match(life.account('a').notice,/первым/);
+});

@@ -1953,6 +1953,10 @@
           cancelled: 'Доставка отменена.', unavailable: 'Нужен остановившийся фургон у указанного пункта.' };
         const msg=data.services.serviceAck.message || messages[data.services.serviceAck.status];
         if(msg) showActivityNotice(msg);
+        if(data.services.serviceAck.challenge){
+          closeServices();
+          races.challenge(data.services.serviceAck.challenge);
+        }
         serviceCommand = null;
       }
     }
@@ -2284,6 +2288,10 @@
         act('Ограбить кассу у продавца','rob');
       }else if(passenger) act('Передать водителю 100 ₽','fare');
       else {
+        if(playerMode==='car'){
+          act('Вызвать ближайшего игрока на гонку','signal');
+          act('Заезд с водителем из потока','duel');
+        }
         if(life.wreck) act('Взять на буксир','tow');
         act('Подвезти прохожего · +250 ₽','taxi');
         if(life.home && !life.garage) act('Закрепить авто у дома','park');
@@ -3133,6 +3141,8 @@
       view.beginPath();view.moveTo(-1.6,1);view.lineTo(0,-1.3);view.lineTo(1.6,1);view.closePath();view.fill();view.stroke();
       view.fillStyle='#f6c979';view.beginPath();view.arc(2,0,.36,0,tau);view.fill();view.restore();
     }
+    const rival=fleetById.get(transportServices?.life?.rival);
+    if(rival) streetMarker(view,{label:'⚑',enemy:true},rival.x,rival.y-4,1.7);
     paintGuide(view,0,0,1,1/camera.zoom);
     for (const p of streetGame()?.marks || []) {
       if(p.x<bounds.left-16 || p.x>bounds.right+16 || p.y<bounds.top-16 || p.y>bounds.bottom+16) continue;

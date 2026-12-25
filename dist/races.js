@@ -475,6 +475,11 @@
     init, sync, teleportLocked, waitingForStart, pickPoint, drawMap, drawWorld, playerName,
     isPicking: () => picking,
     isDialogOpen: () => Boolean(dialog?.open),
+    challenge({peer,points}){
+      if(state.room || state.command) return showDialog();
+      queue('create',{mode:'free',points,invitees:[peer]});
+      showDialog();
+    },
     pendingCommand: () => state.command || undefined,
   };
 })();

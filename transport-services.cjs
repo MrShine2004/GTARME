@@ -66,7 +66,7 @@ class TransportServices {
   }
 
   update(viewers, obstacles, now, dt) {
-    this.life?.roadside(now,viewers);
+    this.life?.roadside(now,viewers,obstacles,dt);
     for (const line of this.lines) {
       const live = this.active.get(line.id);
       if (!live) {
@@ -126,7 +126,8 @@ class TransportServices {
       account.recent.add(command.id);
       const message=now<(account.next||0)?'Подождите секунду.':this.life.action(id,player,command.order,now,locked);
       account.next=now+550;
-      this.replies.set(id,{id:command.id,message});
+      this.replies.set(id,{id:command.id,message,challenge:account.challenge});
+      delete account.challenge;
       return;
     }
     const van = this.fleet.drivenBy(id);

@@ -111,11 +111,11 @@
       return speed;
     }
 
-    function remove(vehicle) {
+    function remove(vehicle, retained = false) {
       const index = vehicles.indexOf(vehicle);
       if (index >= 0) {
         vehicles.splice(index, 1);
-        onRemove(vehicle);
+        if(!retained) onRemove(vehicle);
       }
     }
 
