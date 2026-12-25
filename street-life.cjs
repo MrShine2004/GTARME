@@ -17,6 +17,7 @@ class StreetLife {
     Object.assign(this,{fleet,civilians,police,players,routes,destinations,wall});
     this.accounts=new Map();
     this.cooldowns=new Map();
+    this.properties=new Map();
     this.vendors=civilians.sites.filter(s=>s.type==='vendor');
   }
   account(id){
@@ -27,6 +28,8 @@ class StreetLife {
     const a=this.accounts.get(id);
     if(!a) return;
     this.cancel(a);
+    if(a.home) this.properties.delete(a.home.key);
+    if(a.garage){delete a.garage.storedBy;a.garage.locked=false;}
     this.accounts.delete(id);
   }
   cancel(a){
@@ -60,6 +63,58 @@ class StreetLife {
       return 'Водителю передано 100 ₽.';
     }
     if(a.job) return 'Сначала завершите текущее дело.';
+    const atHome=a.home && foot && distance(a.home,p)<14;
+    if(action==='rent'){
+      if(!foot || a.home || a.cash<500) return 'Нужно 500 ₽ и свободный дом рядом. Одна аренда на игрока.';
+      const {buildingsIn}=require('./building-geometry.cjs');
+      const shapes=buildingsIn({left:p.x-12,right:p.x+12,top:p.y-12,bottom:p.y+12});
+      for(const shape of shapes){
+        if(this.properties.has(shape.key) || /church|hospital|school|retail|industrial|commercial|warehouse/.test(shape.kind)) continue;
+        const edges=shape.rings[0];
+        let gap=Infinity;
+        for(let i=0;i<edges.length;i++){
+          const [x,y]=edges[i],b=edges[(i+1)%edges.length],dx=b[0]-x,dy=b[1]-y;
+          const t=Math.max(0,Math.min(1,((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy||1)));
+          gap=Math.min(gap,Math.hypot(p.x-x-t*dx,p.y-y-t*dy));
+        }
+        if(gap>9) continue;
+        a.home={...point(p,'Дом и гараж'),key:shape.key,ammo:0};
+        this.properties.set(shape.key,id);a.cash-=500;
+        return 'Дом арендован до выхода. Возвращайтесь к метке пешком.';
+      }
+      return 'Подойдите к свободному жилому зданию ближе 9 м.';
+    }
+    if(action==='store' || action==='take'){
+      if(!atHome) return 'Подойдите к дому.';
+      const out=action==='take',max=require('./street-supplies.cjs').reserveLimit;
+      const n=Math.min(8,out?a.home.ammo:p.combat.ammo,out?max-p.combat.ammo:80-a.home.ammo);
+      if(!(n>0)) return 'Нет патронов для переноса или места.';
+      a.home.ammo+=out?-n:n;p.combat.ammo+=out?n:-n;
+      return 'В доме '+a.home.ammo+' патронов.';
+    }
+    if(action==='park'){
+      if(!a.home || !v || v.owner || v.type!=='car' || v.speed>1 || distance(a.home,v)>20 || a.garage ||
+        v.service || Object.keys(v.passengers).length) return 'Остановите общий автомобиль без пассажиров у дома.';
+      v.storedBy=id;a.garage=v;return 'Выйдите из машины. Место в гараже закреплено за вами.';
+    }
+    if(action==='unlock' && a.garage && atHome){
+      delete a.garage.storedBy;a.garage.locked=false;delete a.garage;return 'Машина снова доступна всем.';
+    }
+    if(action==='beacon'){
+      if(a.beacon>now){a.beacon=0;return 'Сбор завершён.';}
+      a.beacon=now+600000;
+      return 'Попутчики видят вашу метку 10 минут. Соберитесь и садитесь через «Места».';
+    }
+    if(action==='camp'){
+      if(!foot || a.cash<100 || !this.fleet.exitClear(p)) return 'Выйдите на сушу, нужен запас 100 ₽.';
+      a.camp={...point(p,'Лагерь'),until:now+900000};
+      a.cash-=100;return 'Стоянка открыта на 15 минут. Отдых доступен всем.';
+    }
+    if(action==='rest'){
+      const camp=this.camps(p,now,7)[0];
+      if(!foot || (!atHome && !camp) || a.rest>now || this.police.wantedFor(id,now)) return 'Отдых у дома или лагеря доступен раз в минуту вне погони.';
+      p.health=3;a.rest=now+60000;return 'Здоровье восстановлено.';
+    }
     if(action==='rob'){
       const shop=foot && this.nearby(p,6,n=>n.siteType==='vendor');
       if(!shop) return 'Подойдите пешком к продавцу на расстояние до 6 м.';
@@ -125,9 +180,35 @@ class StreetLife {
       if(distance(j.goal,v)<12 && v.speed<1.1) end('Пассажир вышел · +250 ₽',250);
     }
   }
+  camps(p,now,radius){
+    const camps=[];
+    for(const {camp} of this.accounts.values()) if(camp?.until>now && distance(p,camp)<radius){
+      camps.push(camp);if(camps.length>=6) break;
+    }
+    return camps;
+  }
   snapshot(id,p,now,open){
     const a=this.account(id),j=a.job;
     const state={cash:a.cash,goal:j?.goal,notice:a.until>now?a.notice:undefined};
+    if(a.home) state.home=a.home;
+    if(a.garage) state.garage=a.garage.id;
+    if(now>=(a.refresh||0)){
+      a.refresh=now+850;
+      a.camps=this.camps(p,now,1200);
+    }
+    if(a.camps?.length) state.camps=a.camps;
+    if(a.beacon>now) state.beacon=true;
+    if(now>=(a.nextGroup||0)){
+      a.nextGroup=now+1000;
+      a.group=[];
+      for(const [peer,other] of this.accounts){
+        if(peer===id || !(other.beacon>now)) continue;
+        const host=this.players.get(peer);
+        if(host && !host.exploring && distance(host,p)<50000) a.group.push(point(host,host.name||'Попутчик'));
+        if(a.group.length>=4) break;
+      }
+    }
+    if(a.group.length) state.group=a.group;
     if(open){
       const vendor=closest(this.vendors,p,30000);
       if(vendor) state.market=point(vendor,vendor.name);

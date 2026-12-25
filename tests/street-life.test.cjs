@@ -10,7 +10,7 @@ function setup(){
   const car={x:0,y:0,id:'vehicle',type:'car',speed:0,driver:'a',angle:0,passengers:{}};
   const calls=[];
   const fleet={vehicles:new Map(),drivenBy:id=>car.driver===id?car:null,byPassenger:new Map(),exitClear:()=>true};
-  const life=new Life({civilians,fleet,wall:()=>null,police:{report(...args){calls.push(args);}},
+  const life=new Life({players:new Map(),civilians,fleet,wall:()=>null,police:{report(...args){calls.push(args);}},
     routes:{path:(a,b)=>[a,b]},destinations:()=>[{x:240,y:0}]});
   const p={x:0,y:0,mode:'foot',health:3,combat:{weapon:'pistol',gear:{pistol:{rounds:1}}}};
   return {life,p,car,rider,vendor,calls,fleet};
@@ -52,4 +52,35 @@ test('passenger payment cannot be repeated by a retried request',()=>{
   svc.sync('b',data,1010,false,p);
   assert.equal(life.account('b').cash,200);
   assert.equal(life.account('a').cash,400);
+});
+test('shared camp, rendezvous, home storage and reserved parking',()=>{
+  const {life,p,car}=setup();
+  life.police.wantedFor=()=>null;
+  life.players.set('a',p);
+  life.action('a',p,'camp',10);
+  life.action('a',p,'beacon',20);
+  const b={...p,health:1};
+  life.action('b',b,'rest',30);
+  assert.equal(b.health,3);
+  const view=life.snapshot('b',b,40,true);
+  assert.equal(view.camps.length,1);assert.equal(view.group.length,1);
+  const {district}=require('../world-geography.cjs');
+  const {buildingsIn}=require('../building-geometry.cjs');
+  const {x,y}=district.spawn;
+  const shape=[...buildingsIn({left:x-120,right:x+120,top:y-120,bottom:y+120})].find(s=>! /retail|commercial|school|hospital|industrial|warehouse|church/.test(s.kind));
+  [p.x,p.y]=shape.rings[0][0];
+  life.account('a').cash=600;
+  life.action('a',p,'rent',100);
+  assert(life.account('a').home);
+  p.combat.ammo=12;
+  life.action('a',p,'store',120);
+  assert.equal(p.combat.ammo,4);
+  life.action('a',p,'take',130);
+  assert.equal(p.combat.ammo,12);
+  car.x=p.x;car.y=p.y;
+  life.action('a',p,'park',150);
+  assert.equal(car.storedBy,'a');
+  life.forget('a');
+  assert(!car.storedBy && !life.properties.size);
+  assert(!life.snapshot('b',b,2000,true).group);
 });

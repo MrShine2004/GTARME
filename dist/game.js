@@ -2257,15 +2257,28 @@
       const act=(label,key)=>button(label,()=>send('life',key));
       text('strong','Свободная поездка · '+life.cash+' ₽');
       if(transportServices.serviceAck?.message) text('p',transportServices.serviceAck.message);
+      act(life.beacon?'Отключить сбор':'Позвать попутчиков · 10 мин','beacon');
+      for(const peer of life.group||[]) button('Сбор · '+peer.name,()=>showServicePoint(peer));
+      if(life.home) button('Дом · '+life.home.ammo+' патр.',()=>showServicePoint(life.home));
       if(life.goal){
         button(life.goal.name,()=>showServicePoint(life.goal));
         act('Отменить дело','stop');
       }else if(playerMode==='foot'){
         act('Обратиться к прохожему','help');
+        if(!life.home) act('Арендовать дом рядом · 500 ₽','rent');
+        else if(distance(pedestrian.x,pedestrian.y,life.home.x,life.home.y)<14){
+          act('В шкаф · 8 патронов','store');act('Забрать из шкафа','take');
+          if(life.garage) act('Снять бронь машины','unlock');
+        }
+        act('Разбить лагерь · 100 ₽','camp');
+        act('Отдохнуть у дома или лагеря','rest');
         if(life.market) button('Карта · '+life.market.name,()=>showServicePoint(life.market));
         act('Ограбить кассу у продавца','rob');
       }else if(passenger) act('Передать водителю 100 ₽','fare');
-      else act('Подвезти прохожего · +250 ₽','taxi');
+      else {
+        act('Подвезти прохожего · +250 ₽','taxi');
+        if(life.home && !life.garage) act('Закрепить авто у дома','park');
+      }
     }
     text('strong', 'Игровые шаттлы');
     for (const line of lines) {
@@ -3103,6 +3116,13 @@
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
     if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
       window.Festivals.decorate(view, localBuildings(bounds), festival, bounds, camera.zoom, sun?.night > 0.2);
+    }
+    for(const site of transportServices?.life?.camps||[]){
+      if(site.x<bounds.left-4 || site.x>bounds.right+4 || site.y<bounds.top-4 || site.y>bounds.bottom+4) continue;
+      view.save();view.translate(site.x,site.y);
+      view.fillStyle='#a45129';view.strokeStyle='#432c22';view.lineWidth=.14;
+      view.beginPath();view.moveTo(-1.6,1);view.lineTo(0,-1.3);view.lineTo(1.6,1);view.closePath();view.fill();view.stroke();
+      view.fillStyle='#f6c979';view.beginPath();view.arc(2,0,.36,0,tau);view.fill();view.restore();
     }
     paintGuide(view,0,0,1,1/camera.zoom);
     for (const p of streetGame()?.marks || []) {
@@ -4066,6 +4086,10 @@
     }
     const goal=transportServices?.life?.goal;
     if(goal) streetMarker(ctx,{label:'⚑'},left+goal.x*scale,top+goal.y*scale,10);
+    const local=transportServices?.life;
+    for(const peer of local?.group||[]) streetMarker(ctx,{label:'+',own:true},left+peer.x*scale,top+peer.y*scale,10);
+    if(local?.home) streetMarker(ctx,{label:'⌂',own:true},left+local.home.x*scale,top+local.home.y*scale,9);
+    for(const site of local?.camps||[]) streetMarker(ctx,{label:'△',own:true},left+site.x*scale,top+site.y*scale,8);
     const arena=streetGame()?.center;
     if(arena && !streetGame().end){
       ctx.save();ctx.strokeStyle='#ff996a';ctx.lineWidth=2;

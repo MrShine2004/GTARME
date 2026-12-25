@@ -59,7 +59,7 @@ class Fleet {
   }
 
   retire(vehicle, now) {
-    if (vehicle.driver || Object.keys(vehicle.passengers).length) return;
+    if (vehicle.storedBy || vehicle.driver || Object.keys(vehicle.passengers).length) return;
     this.vehicles.delete(vehicle.id);
     if (vehicle.siteId) this.cooldown.set(vehicle.siteId, now + 2500);
   }
@@ -76,7 +76,7 @@ class Fleet {
     vehicle.driver = null;
     vehicle.speed = 0;
     vehicle.parkedAt = now;
-    if (!vehicle.owner && !Object.keys(vehicle.passengers).length) vehicle.locked = false;
+    if (!vehicle.owner && !Object.keys(vehicle.passengers).length) vehicle.locked = !!vehicle.storedBy;
     if (!vehicle.owner && (returnHome || vehicle.altitude > 0.15)) this.retire(vehicle, now);
   }
 
@@ -163,6 +163,7 @@ class Fleet {
     const target = this.vehicles.get(vehicleId) || this.personalById.get(vehicleId);
     const driving = this.drivenBy(id);
     const riding = this.byPassenger.get(id);
+    if (target?.storedBy && !target.driver && target.storedBy!==id) return 'unavailable';
     if (!target || player.health <= 0) return 'unavailable';
     if (action === 'takeover' && this.npc && !lockReturn && !driving && !riding && previous?.mode === 'foot' && this.inWorld(player)) {
       return this.npc.stage(target, id, data.vehicleCommand.id, player, now);
@@ -214,7 +215,7 @@ class Fleet {
       return 'boarded';
     }
     if (canBoard && action === 'claim' && !target.driver && (!target.owner || target.owner === id) &&
-        (!target.locked || target.owner === id)) {
+        (!target.locked || target.owner === id || target.storedBy===id)) {
       target.driver = id;
       target.drivenAt = now;
       if (!target.owner || target.owner !== id) this.byDriver.set(id, target);
@@ -242,7 +243,7 @@ class Fleet {
       this.personalById.delete(vehicle.id);
     }
     for (const vehicle of this.vehicles.values()) {
-      if (vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < this.idleMs) continue;
+      if (vehicle.storedBy || vehicle.driver || Object.keys(vehicle.passengers).length || now - vehicle.parkedAt < this.idleMs) continue;
       const near = everyone.some((player) => distance(vehicle, player) <
         (airborne(vehicle.type) ? 16000 : localRanges[vehicle.type] || 8000));
       const site = this.siteById.get(vehicle.siteId);
