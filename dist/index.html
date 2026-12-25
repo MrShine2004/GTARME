@@ -147,6 +147,7 @@
           </div>
         </section>
         <div class="menu-utilities">
+          <button id="menuHud" type="button" title="Сменить вид интерфейса">Интерфейс</button>
           <button id="settingsButton" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
           <button id="soundButton" type="button" title="Звук игры (V)" aria-label="Выключить звук" aria-pressed="true">Звук включён</button>
           <button id="findAmmoButton" type="button" hidden>Найти патроны</button>
@@ -170,21 +171,21 @@
       </div>
     </dialog>
 
-    <button id="toolDrawer" class="panel" type="button" aria-label="Дополнительные действия" aria-expanded="false">•••</button>
+    <button id="toolDrawer" class="panel" type="button" aria-label="Дополнительные действия" aria-expanded="false">Ещё</button>
     <section class="driving-tools" aria-label="Управление">
-      <button id="resetButton" class="tool-button panel" type="button" title="Вернуть машину на старт (R)" aria-label="Вернуть машину на старт" aria-keyshortcuts="R">
+      <button id="resetButton" data-label="На старт" class="tool-button panel" type="button" title="Вернуть машину на старт (R)" aria-label="Вернуть машину на старт" aria-keyshortcuts="R">
         <span class="reset-icon" aria-hidden="true"></span>
       </button>
       <button id="vehicleToggle" class="tool-button panel" type="button" title="Выйти или сесть в машину (E)" aria-label="Выйти или сесть в машину">
-        <span aria-hidden="true">⇥</span>
+        <span aria-hidden="true">⇥</span><span id="touchInteract" aria-hidden="true">Выйти</span>
       </button>
-      <button id="seatButton" class="tool-button panel" type="button" title="Места и доступ (Q)" aria-label="Места и доступ"
+      <button id="seatButton" data-label="Места" class="tool-button panel" type="button" title="Места и доступ (Q)" aria-label="Места и доступ"
         aria-expanded="false" aria-controls="seatMenu" aria-keyshortcuts="Q" hidden>♟</button>
-      <button id="servicesButton" class="tool-button panel" type="button" title="Маршруты и доставка" aria-label="Маршруты и доставка"
+      <button id="servicesButton" data-label="Рейсы" class="tool-button panel" type="button" title="Маршруты и доставка" aria-label="Маршруты и доставка"
         aria-expanded="false" aria-controls="servicesMenu" hidden>⇄</button>
       <button id="lightToggle" class="tool-button panel" type="button" aria-keyshortcuts="L" hidden>☼</button>
-      <button id="engineToggle" class="tool-button panel" type="button" aria-keyshortcuts="K" hidden>⏻</button>
-      <button id="policeStatus" class="tool-button panel" type="button" aria-label="Показать вызов полиции на карте" hidden>●</button>
+      <button id="engineToggle" data-label="Мотор" class="tool-button panel" type="button" aria-keyshortcuts="K" hidden>⏻</button>
+      <button id="policeStatus" data-label="Вызов" class="tool-button panel" type="button" aria-label="Показать вызов полиции на карте" hidden>●</button>
       <button id="rescueButton" class="tool-button panel" type="button" title="Воскреситься на ближайшей дороге (T)" aria-label="Воскреситься на ближайшей дороге" aria-keyshortcuts="T">
         <span class="rescue-icon" aria-hidden="true">↗</span>
       </button>
@@ -414,7 +415,7 @@
           <label class="setting-row">Приборы<input id="showGauges" type="checkbox" checked></label>
           <label class="setting-row">Погода и часы<input id="showClimate" type="checkbox" checked></label>
           <label class="setting-row">Подсказки<input id="showHints" type="checkbox" checked></label>
-          <label class="setting-row">Контур игрока ночью<input id="showOutline" type="checkbox" checked></label>
+          <label class="setting-row">Указатель персонажа и ночной контур<input id="showOutline" type="checkbox" checked></label>
           <label class="setting-row">Вибрация при взаимодействии<input id="hapticFeedback" type="checkbox"></label>
         </details>
         <label class="setting-row" for="calmCamera">

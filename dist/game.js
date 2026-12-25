@@ -1285,6 +1285,10 @@
     if (Boolean(gameMenu.open) === open) return;
     gameMenuButton.setAttribute('aria-expanded', String(open));
     if (open) {
+      if (welcomeUntil > 0) {
+        welcomeUntil = -1;
+        storePreference(welcomeKey, 'seen');
+      }
       clearInput();
       refreshQuickPlay();
       gameMenu.hidden = false;
@@ -1356,7 +1360,14 @@
     touchSwap.hidden = !armedOnStreet;
     touchWeapon.hidden = survivalWorld ? !onFoot || !spec : !armedOnStreet || !spec?.ammo;
     touchWeapon.textContent = spec?.ammo ? 'Зарядить' : 'Бросить';
-    touchBrake.hidden = onFoot || playerMode === 'foot';
+    const riding = survivalWorld?.self.vehicle;
+    const airborne = survivalWorld?.self.airborne;
+    touchBrake.hidden = survivalWorld ? !riding || survivalWorld.self.seat !== 0 : playerMode === 'foot' || Boolean(passenger || crossing);
+    byId('touchNitro').hidden = Boolean(riding || airborne || passenger || crossing);
+    if (airborne) {
+      touchPace.hidden = touchDodge.hidden = touchWeapon.hidden = paceLabel.hidden = true;
+      return;
+    }
     if (!onFoot) return;
     const label = paceNames[survivalWorld.self.gait] || paceNames[survivalPace()];
     if (paceName.textContent !== label) paceName.textContent = label;
@@ -5221,6 +5232,22 @@
       volume: muted || mapOpen || settingsOpen || gameMenu.open || document.hidden ? 0 : Number(audioVolume.value) / 100 });
   }
 
+  const welcomeKey = compactTouch ? 'hm-touch-welcome' : 'hm-desktop-welcome';
+  let welcomeUntil = readPreference(welcomeKey) ? -1 : 0;
+  function welcomeHint(speed) {
+    if (welcomeUntil < 0 || !byId('showHints').checked || gameMenu.open || settingsOpen || mapOpen ||
+        playerMode !== 'car' || exploring || passenger || crossing || races.teleportLocked()) return '';
+    const now = performance.now();
+    if (speed > 2 || (welcomeUntil && now > welcomeUntil)) {
+      welcomeUntil = -1;
+      storePreference(welcomeKey, 'seen');
+      return '';
+    }
+    if (!welcomeUntil) welcomeUntil = now + 14000;
+    return compactTouch ? 'Слева руль, справа газ. Для заезда откройте Меню → Быстрый старт.' :
+      'WASD или стрелки — ехать · E — выйти · Esc → Быстрый старт';
+  }
+
   function updateHud() {
     const { topSpeedKph } = carModels[selectedCar];
     const actor = activeActor();
@@ -5231,6 +5258,7 @@
     lightButton.hidden = !vehicleControls && !footLight;
     engineButton.hidden = !vehicleControls;
     const lightLabel = vehicleControls ? 'Фары' : 'Фонарик';
+    lightButton.dataset.label = lightLabel;
     lightButton.title = lightLabel + ' (L)';
     lightButton.setAttribute('aria-label', lightLabel);
     lightButton.setAttribute('aria-pressed', String(vehicleControls ? !vehicleControls.headlightsOff :
@@ -5324,7 +5352,7 @@
     const touchNitro = byId('touchNitro');
     byId('touchDrivePedals').hidden = !(playerMode === 'car' || mounted || drivingSurvival) || Boolean(passenger || crossing ||
       drivingSurvival && survivalWorld.self.seat !== 0);
-    byId('touchFire').hidden = playerMode !== 'foot' || exploring || drivingSurvival;
+    byId('touchFire').hidden = playerMode !== 'foot' || exploring || drivingSurvival || Boolean(survivalWorld?.self.airborne);
     if(byId('touchFire').hidden) releaseAim();
     const actorType = mounted ? window.WorldActors.types[actor.type] : null;
     touchNitro.disabled = Boolean(actorType?.paving || actorType?.water && !actorType.water.boost);
@@ -5353,10 +5381,17 @@
     if(gameMenu.open) refreshQuickPlay();
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, lapResult || streetGame()?.end || streetGame()?.hint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor)), hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, lapResult || streetGame()?.end || streetGame()?.hint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor) || (!wantedLabel && welcomeHint(speed))), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
-    const interactionLabel = nearAmmo ? 'Пополнить запас патронов' : playerMode === 'foot' && !drivingSurvival ? 'Взаимодействовать' : 'Выйти из транспорта';
+    const drop = survivalWorld?.self.airborne;
+    const walking = playerMode === 'foot' && !drivingSurvival && !passenger;
+    const shortLabel = drop === 'plane' ? 'Прыжок' : drop === 'fall' ? 'Купол' : nearAmmo ? 'Патроны' :
+      !walking ? 'Выйти' : !survivalWorld && distance(pedestrian.x, pedestrian.y, car.x, car.y) <= 7 ? 'Сесть' : 'Действие';
+    const interactionLabel = drop === 'plane' ? 'Выпрыгнуть' : drop === 'fall' ? 'Раскрыть парашют' :
+      nearAmmo ? 'Пополнить запас патронов' : walking ? 'Взаимодействовать' : 'Выйти из транспорта';
+    const interact = byId('touchInteract');
+    if (interact.textContent !== shortLabel) interact.textContent = shortLabel;
     vehicleToggle.setAttribute('aria-label', interactionLabel);
     vehicleToggle.title = `${interactionLabel} (E)`;
     worldActors.updateProximity(playerMode === 'foot' && !survivalWorld && !battleUI.state ? pedestrian : null);
@@ -5398,6 +5433,7 @@
     if (rescueButton.dataset.recovery !== recovery) {
       const label = skiRecovery ? 'Восстановить управление лыжами' : 'Воскреситься на ближайшей дороге';
       rescueButton.dataset.recovery = recovery;
+      rescueButton.dataset.label = skiRecovery ? 'Лыжи' : 'На дорогу';
       rescueButton.setAttribute('aria-label', label);
       rescueButton.title = `${label} (T)`;
     }
@@ -5531,8 +5567,23 @@
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
           fixtures, conditions, headlamps, localHour < 5, urbanGlow);
         });
-      // A steady pair of heading ticks survives darkness without brightening hidden scenery.
-      if (sun.night>0.1 && byId('showOutline').checked && !visionMode) {
+      // A small screen-space marker stays readable without illuminating the world.
+      const self = survivalWorld?.self;
+      const walking = playerMode === 'foot' && !passenger && !self?.vehicle && !self?.airborne &&
+        (self?.health ?? playerHealth) > 0;
+      if (walking && byId('showOutline').checked && camera.zoom < 16) {
+        const x=(sceneFocus.x-scene.left)*camera.zoom, y=(sceneFocus.y-scene.top)*camera.zoom;
+        view.save();
+        view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
+        view.rotate(sceneFocus.angle || 0);
+        view.beginPath();
+        view.arc(0,0,10,0.42,tau-0.42);
+        view.lineWidth=3.5; view.strokeStyle='#091719cc'; view.stroke();
+        view.lineWidth=1.6; view.strokeStyle='#effff9'; view.stroke();
+        view.beginPath(); view.moveTo(15,0); view.lineTo(8,-4); view.lineTo(8,4); view.closePath();
+        view.fillStyle='#ffbd73'; view.fill(); view.strokeStyle='#0c1920'; view.stroke();
+        view.restore();
+      } else if (!walking && sun.night>0.1 && byId('showOutline').checked && !visionMode) {
         const scale=camera.zoom;
         const x=(sceneFocus.x-scene.left)*scale, y=(sceneFocus.y-scene.top)*scale;
         const span=playerMode==='car'?2.65:1;
@@ -5745,7 +5796,7 @@
     const y = (event.clientY - box.top - box.height / 2) / radius;
     const length = Math.hypot(x, y);
     const power = clamp((length - 0.14) / 0.86, 0, 1);
-    if (playerMode === 'car') {
+    if (playerMode === 'car' || survivalWorld?.self.vehicle) {
       stick.x = Math.sign(x) * clamp((Math.abs(x) - 0.14) / 0.86, 0, 1);
       stick.y = Math.sign(y) * clamp((Math.abs(y) - 0.14) / 0.86, 0, 1);
     } else {
@@ -5756,7 +5807,7 @@
     stick.sprint=playerMode==='foot' && !survivalWorld?.self.vehicle && length>(stick.sprint?1.32:1.55)
       && (!survivalWorld || walkingStance==='walk');
     touchStick.classList.toggle('is-sprinting',stick.sprint);
-    if (playerMode === 'foot' && power > 0 && !aimTouch) {
+    if (playerMode === 'foot' && !survivalWorld?.self.vehicle && power > 0 && !aimTouch) {
       aimPointer = null;
       pedestrian.angle = Math.atan2(stick.y, stick.x);
     }
@@ -6126,6 +6177,7 @@
   function applyHud(){
     gameRoot.dataset.hud=hudMode.value;
     hudSwitch.textContent='◫ '+({full:'Подробный',compact:'Компактный',focus:'Минимум'})[hudMode.value];
+    byId('menuHud').textContent='Экран · '+hudSwitch.textContent.slice(2);
     for(const id of panels) gameRoot.classList.toggle('hide-'+id,!byId(id).checked);
     radarVisible=byId('showRadar').checked && hudMode.value!=='focus';
     lastMap=0;
@@ -6142,11 +6194,12 @@
   }
   hudMode.addEventListener('change',()=>{storePreference(hudKey,hudMode.value);applyHud();});
   hudSwitch.addEventListener('click',cycleHud);
+  byId('menuHud').addEventListener('click',cycleHud);
   let expandedTools=false, nextImpactCue=0;
   function showTools(open){
     expandedTools=open;
     drawer.setAttribute('aria-expanded',String(open));
-    drawer.textContent=open?'×':'•••';
+    drawer.textContent=open?'×':'Ещё';
     gameRoot.classList.toggle('tools-open',open);
   }
   drawer.addEventListener('click',()=>showTools(!expandedTools));

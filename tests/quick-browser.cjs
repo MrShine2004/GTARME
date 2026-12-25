@@ -59,7 +59,7 @@ async function main() {
     await command('Page.enable');
     await until(async()=>{ const r=await fetch(url+'multiplayer');await r.body.cancel();return r.ok; });
 
-    const metrics=(width,height)=>command('Emulation.setDeviceMetricsOverride',{width,height,mobile:true,deviceScaleFactor:1});
+    const metrics=(width,height)=>command('Emulation.setDeviceMetricsOverride',{width,height,mobile:width<1000,deviceScaleFactor:1});
     await command('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('hm-drive-imagery','vector')"});
     await command('Emulation.setTouchEmulationEnabled',{enabled:true});
     await metrics(390,844);
@@ -72,10 +72,16 @@ async function main() {
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       await sleep(350);
     }
+    await until(()=>evaluate("activityHint.textContent.includes('Быстрый старт')"),30000);
     await shot('start');
+    assert(await evaluate("!hudSwitch.offsetWidth && touchInteract.innerText==='Выйти'"));
     await tap('gameMenuButton');
     await shot('menu');
     assert(await evaluate("gameMenu.open && quickSolo.offsetWidth>0"));
+    for (const mode of ['focus','full','compact']) {
+      await tap('menuHud');
+      assert.equal(await evaluate("document.querySelector('main').dataset.hud"),mode);
+    }
     await tap('quickSolo');
     await sleep(1700);
     await shot('lap');
@@ -87,12 +93,22 @@ async function main() {
     await tap('vehicleToggle');
     await sleep(500);
     await shot('foot');
+    assert.equal(await evaluate("touchInteract.innerText"),"Сесть");
+    await tap('toolDrawer');
+    await shot('tools');
+    assert(await evaluate("lightToggle.offsetWidth && engineToggle.hidden && !engineToggle.offsetWidth"));
+    await tap('toolDrawer');
     await tap('gameMenuButton');
     assert.equal(await evaluate('quickSolo.innerText'),'Поиск тайников');
     await tap('closeGameMenu');
     for(const [w,h] of [[844,390],[320,640],[1280,720]]){
       if(w===1280)await command('Emulation.setTouchEmulationEnabled',{enabled:false});
       await metrics(w,h); await sleep(700);
+      if(w===1280){
+        await command('Page.reload');
+        await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online') && activityHint.textContent.includes('WASD')"),30000);
+        assert(await evaluate("hudSwitch.offsetWidth>0 && !touchInteract.offsetWidth"));
+      }
       await shot(w);
     }
     assert.deepEqual(errors,[]);

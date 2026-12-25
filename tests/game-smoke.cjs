@@ -95,7 +95,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
     survivalPace, updateSurvivalPace, receiveSurvival, anomalyMotion,
-    setSurvivalForControls(self) { survivalWorld = { self }; },
+    setSurvivalForControls(self) { survivalWorld = { self }; playerMode = 'foot'; },
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
   }; })();`);
   vm.runInContext(code,sandbox,{filename:script});
@@ -474,8 +474,13 @@ assert.equal(game.survivalPace(), 'slow', 'the touch control cycles to quiet wal
 elements.touchSurvivalPace.dispatch('click');
 assert.equal(game.survivalPace(), 'crouch', 'the touch control cycles to crouching');
 survivor.vehicle = 'test-vehicle';
+survivor.seat = 0;
 game.updateSurvivalPace();
 assert(elements.touchSurvivalPace.hidden && !elements.touchBrake.hidden, 'seats restore the handbrake button');
+assert(elements.touchNitro.hidden, 'driving in survival has neither sprint nor nitro');
+survivor.seat = 1;
+game.updateSurvivalPace();
+assert(elements.touchBrake.hidden && elements.touchNitro.hidden, 'passengers cannot brake or sprint');
 assert.equal(game.survivalPace(), 'walk', 'seats ignore the on-foot stance');
 game.receiveSurvival(null);
 game.setSurvivalForControls({ gait: 'walk' });
