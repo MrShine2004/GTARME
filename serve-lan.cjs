@@ -183,7 +183,8 @@ function ipv4Bits(address) {
   return address.split('.').reduce((bits, octet) => (bits << 8) | Number(octet), 0);
 }
 
-const excursions = new (require('./excursions.cjs'))();
+const excursions = new (require('./excursions.cjs'))((from, to) =>
+  npc.routes.path(from, to, { type: 'car', maxDistance: 1700 }));
 function prunePlayers(now) {
   if (now < nextPlayerPrune) return;
   nextPlayerPrune = Infinity;

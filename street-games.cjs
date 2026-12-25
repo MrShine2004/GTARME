@@ -77,9 +77,14 @@ class StreetGames {
         const points=this.route(p).map(pos);
         if(points.length<3) return {end:'Нужны связанные улицы. Попробуйте ближе к центру.'};
         if (kind==='lap') {
-          // A repeatable circuit. Start at the closest gate, then visit the other two.
-          points.sort((a,b)=>gap(a,p)-gap(b,p));
-          points.length=3;
+          // Prefer an approach ahead of the driver, without sending them far out of town.
+          const dx=Math.cos(p.angle||0), dy=Math.sin(p.angle||0);
+          const approach=q=>gap(q,p)+((q.x-p.x)*dx+(q.y-p.y)*dy < 0 ? 240 : 0);
+          points.sort((a,b)=>approach(a)-approach(b));
+          const start=points.shift();
+          points.sort((a,b)=>gap(a,start)-gap(b,start));
+          points.length=2;
+          points.unshift(start);
         } else for(let i=points.length-1;i>0;i--){
           const j=Math.floor(Math.random()*(i+1));
           [points[i],points[j]]=[points[j],points[i]];

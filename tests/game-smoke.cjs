@@ -94,7 +94,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
     placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
     updateCrossing, paintScene, paintPedestrian, cameraTargetZoom, pickMapPoint, localImagery, drivingSatellite, mapSatellite,
-    survivalPace, updateSurvivalPace, receiveSurvival, anomalyMotion,
+    survivalPace, updateSurvivalPace, receiveSurvival, anomalyMotion, followGuide,
     setSurvivalForControls(self) { survivalWorld = { self }; playerMode = 'foot'; },
     get crossing() { return crossing; }, get start() { return selectedStart; }, get color() { return carColor; }
   }; })();`);
@@ -672,5 +672,17 @@ paintCalls = null;
 battle.receive({ ...activeBattle, phase: 'finished', winner: { team: 1, ids: ['first'] } });
 assert.equal(battle.open, true, 'the panel shows the result of the finished match');
 assert.equal(battle.summary(), 'Победа!');
+
+const bend={segments:[
+  {x:0,y:0,dx:50,dy:0,length:50,end:{x:50,y:0}},
+  {x:50,y:0,dx:0,dy:50,length:50,end:{x:50,y:50}}
+]};
+game.followGuide({x:5,y:0},bend);
+assert.equal(bend.ahead.y,0,'guide follows the first street instead of pointing through the block');
+game.followGuide({x:48,y:0},bend);
+assert.equal(bend.ahead.x,50);
+assert(bend.ahead.y>0,'show the upcoming turn');
+game.followGuide({x:-100,y:0},bend);
+assert.equal(bend.ahead,null,'no fake road line away from the planned street');
 
 console.log(`Game smoke OK: driving, controls, settings, map, ferry, touch, audio and inventory (${Math.round(ready + firstFrames)} ms startup)`);

@@ -167,6 +167,72 @@ test('lap follows gates in order, ignores approach time and supports retry',()=>
   assert.match(sync('a',500).end,/вне игры/);
   assert.equal(sync('a',500,'quit'),undefined);
 });
+test('lap prefers a nearby gate ahead and retains the same course on retry',()=>{
+  const games=new StreetGames(()=>[-80,150,310,480].map(x=>({x,y:0})));
+  const p={x:0,y:0,angle:0,health:3,mode:'car'};
+  const game=games.sync('a',p,'play-lap',100,{});
+  assert.equal(game.marks[0].x,150);
+  const other=games.sync('b',{...p,angle:Math.PI},'play-lap',100,{});
+  assert.equal(other.marks[0].x,-80);
+});
+test('the default spawn has a complete guided lap over the packaged road graph',()=>{
+  const {district}=require('../world-geography.cjs');
+  const {createRoadRoutes}=require('../road-routes.cjs');
+  const roads=createRoadRoutes(p=>!isWater(p.x,p.y) && shotBlocked(p.x,p.y,0,0)===null);
+  const Excursions=require('../excursions.cjs');
+  const rounds=new Excursions((a,b)=>roads.path(a,b,{type:'car',maxDistance:1700}));
+  const player={...district.spawn,mode:'car',health:3};
+  let now=1000;
+  const sync=command=>rounds.sync('driver',player,command,{},new Map(),now,false).game;
+  let game=sync({id:'lap',action:'play-lap'});
+  for(const label of ['С','2','3','Ф']){
+    assert.equal(game.marks[0].label,label);
+    const {path,guide}=game;
+    assert(path?.length>1,'road guidance to '+label);
+    for(const next of path.slice(1)){
+      const dx=next.x-player.x,dy=next.y-player.y;
+      const steps=Math.ceil(Math.hypot(dx,dy)/5);
+      for(let j=0;j<steps;j++){
+        player.x+=dx/steps;
+        player.y+=dy/steps;
+        now+=400;
+        game=sync({guide});
+        if(game.end || game.guide!==guide) break;
+        assert.equal(game.path,undefined,'acknowledged guidance is not retransmitted');
+      }
+      if(game.end || game.guide!==guide) break;
+    }
+  }
+  assert.match(game.end,/Финиш/);
+  assert(game.time>0);
+});
+test('lap guidance follows streets, retries a lost reply and recalculates only off route',()=>{
+  const Excursions=require('../excursions.cjs');
+  const player={x:0,y:0};
+  const member={};
+  let queries=0;
+  const tours=new Excursions((from,to)=>{
+    queries++;
+    return [from,{x:from.x,y:to.y},to];
+  });
+  const state=(where,at,ack,label='С')=>{
+    const game={serial:1,kind:'lap',center:player,marks:[{x:100,y:100,label}]};
+    tours.guide(member,where,game,ack,at);
+    return game;
+  };
+  const initial=state(player,0);
+  assert.equal(initial.path.length,3);
+  assert.deepEqual(state(player,50).path,initial.path);
+  assert.equal(state({x:0,y:48},1700,initial.guide).path,undefined);
+  assert.equal(queries,1);
+  const updated=state({x:60,y:40},3000,initial.guide);
+  assert.notEqual(updated.guide,initial.guide);
+  assert.equal(queries,2);
+  assert(state({x:70,y:50},3040,updated.guide,'2').path);
+  assert.equal(queries,3);
+  tours.guide(member,player,undefined,null,4000);
+  assert.equal(member.leg,undefined);
+});
 test('hidden caches require searching on foot and scans cost time',()=>{
   const {sync,room}=playground('signal');
   const first=sync('a',0,'scan');

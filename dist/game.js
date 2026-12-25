@@ -1720,7 +1720,65 @@
   byId('quickTeam').addEventListener('click',()=>quickStart('open-grid'));
   quickQuit.addEventListener('click',()=>quickStart('quit'));
 
-  // Point at the objective without projecting it onto an unrelated road.
+  // Keep the remaining part of the current road leg, including bends, in world coordinates.
+  let lapGuide=null;
+  function acceptGuide(match) {
+    if(!match?.guide) lapGuide=null;
+    else if(match.guide!==lapGuide?.id && match.path){
+      const segments=[];
+      for(let i=1;i<match.path.length;i++){
+        const a=match.path[i-1], b=match.path[i], dx=b.x-a.x, dy=b.y-a.y;
+        const length=Math.hypot(dx,dy);
+        if(length>0) segments.push({x:a.x,y:a.y,dx,dy,length,end:b});
+      }
+      lapGuide={id:match.guide,segments};
+    }
+    if(lapGuide) followGuide(activeActor(),lapGuide);
+  }
+  function followGuide(actor,guide) {
+    const {segments}=guide;
+    let best=Infinity, index=0, t=0;
+    for(let i=0;i<segments.length;i++){
+      const s=segments[i], d=segmentDistance(actor.x,actor.y,s);
+      if(d<best){best=d;index=i;t=segmentPosition(actor.x,actor.y,s);}
+    }
+    guide.ahead=null;
+    if(best>19) return;
+    const s=segments[index];
+    guide.index=index;
+    guide.x=s.x+s.dx*t;
+    guide.y=s.y+s.dy*t;
+    let ahead=clamp(14+Math.abs(actor.speed||0)*0.7,14,34);
+    let remaining=0;
+    for(let i=index;i<segments.length;i++){
+      const part=segments[i], start=i===index?t:0;
+      const length=(1-start)*part.length;
+      remaining+=length;
+      if(!guide.ahead && (ahead<=length || i===segments.length-1)){
+        const at=Math.min(1,start+ahead/part.length);
+        guide.ahead={x:part.x+at*part.dx,y:part.y+at*part.dy};
+      }
+      ahead-=length;
+    }
+    guide.meters=Math.round((remaining+best)*metersPerUnit);
+  }
+  function paintGuide(ctx,left,top,scale,unit) {
+    const g=lapGuide;
+    if(!g?.ahead || !byId('showHints').checked || streetGame()?.guide!==g.id) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(left+g.x*scale,top+g.y*scale);
+    for(let i=g.index;i<g.segments.length;i++){
+      const p=g.segments[i].end;
+      ctx.lineTo(left+p.x*scale,top+p.y*scale);
+    }
+    ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.strokeStyle='#132439b0';ctx.lineWidth=5*unit;ctx.stroke();
+    ctx.strokeStyle='#68f3de';ctx.lineWidth=2.5*unit;ctx.stroke();
+    ctx.restore();
+  }
+
+  // Point at the next bend for a guided lap, otherwise at the visible objective.
   function paintObjective(actor,scene) {
     const game=streetGame();
     if(!game?.marks?.length || game.end || !byId('showHints').checked) return;
@@ -1731,6 +1789,7 @@
       if(d<nearest){ nearest=d; target=mark; }
     }
     if(!target || nearest<12) return;
+    if(game.guide && lapGuide?.id===game.guide && lapGuide.ahead) target=lapGuide.ahead;
     const a=Math.atan2(target.y-actor.y,target.x-actor.x);
     const x=(actor.x-scene.left)*camera.zoom, y=(actor.y-scene.top)*camera.zoom;
     const offset=Math.min(nearest*camera.zoom,Math.max(48,Math.min(viewportWidth,viewportHeight)*0.16));
@@ -3074,6 +3133,7 @@
     if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
       window.Festivals.decorate(view, localBuildings(bounds), festival, bounds, camera.zoom, sun?.night > 0.2);
     }
+    paintGuide(view,0,0,1,1/camera.zoom);
     for (const p of streetGame()?.marks || []) {
       if(p.x<bounds.left-16 || p.x>bounds.right+16 || p.y<bounds.top-16 || p.y>bounds.bottom+16) continue;
       const radius=streetGame().kind==='blocks'?16:streetGame().kind==='signal'?6:streetGame().kind==='crown'?9:12;
@@ -4038,6 +4098,7 @@
       ctx.save();ctx.strokeStyle='#ff996a';ctx.lineWidth=2;
       ctx.beginPath();ctx.arc(left+arena.x*scale,top+arena.y*scale,850*scale,0,tau);ctx.stroke();ctx.restore();
     }
+    paintGuide(ctx,left,top,scale,1);
     for(const p of streetGame()?.marks || []) streetMarker(ctx,p,left+p.x*scale,top+p.y*scale,full?11:8);
     const nextTourPoint = !survivalWorld && tourOf(excursion.run?.tour)?.points[excursion.run.next];
     if(nextTourPoint) {
@@ -4946,7 +5007,7 @@
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
           bodyAck, exploreCollisions: explorationCollision.checked, supplyMap: ammoSupplyMap ? 1 : undefined,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
-          serviceCommand, excursion:excursionCommand,
+          serviceCommand, excursion:excursionCommand || (lapGuide ? {guide:lapGuide.id} : undefined),
           exploring: sentExploration,
           liveCalendar: !sentExploration || explorationTime.value==='live' && explorationSeason.value==='live',
           exploreSpawn: sentExploration ? exploreSpawn : null,
@@ -4972,6 +5033,7 @@
         const previousExcursion=excursion;
         excursion=data.excursion || {};
         const match=streetGame();
+        acceptGuide(match);
         if(!match?.end) lapResult='';
         if(match?.end && !previousExcursion.game?.end){
           if(match.kind==='lap' && Number.isFinite(match.time)){
@@ -5398,9 +5460,12 @@
     const roundsNearby=Boolean(excursion.offers?.length && canQuickPlay(streetGame()));
     gameMenuButton.classList.toggle('has-rounds',roundsNearby);
     if(gameMenu.open) refreshQuickPlay();
+    const round=streetGame();
+    const roundHint=round?.guide && round.hint ? round.hint.replace(/\d+ м$/,lapGuide?.ahead ?
+      lapGuide.meters+' м по дороге' : '$& по прямой') : round?.hint;
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, lapResult || streetGame()?.end || streetGame()?.hint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor) || (!wantedLabel && (roundsNearby && !speed ? 'Есть игра рядом · Меню → Войти' : welcomeHint(speed)))), hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, lapResult || round?.end || roundHint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor) || (!wantedLabel && (roundsNearby && !speed ? 'Есть игра рядом · Меню → Войти' : welcomeHint(speed)))), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const drop = survivalWorld?.self.airborne;

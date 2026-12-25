@@ -87,7 +87,7 @@ async function main() {
     await sleep(1700);
     await shot('lap');
     console.log(await evaluate("activityHint.textContent"),errors.slice(0,1));
-    assert.match(await evaluate("activityHint.textContent"),/старту/);
+    assert.match(await evaluate("activityHint.textContent"),/старту.*по дороге/);
     await tap('gameMenuButton');
     await tap('quickQuit');
     await until(()=>evaluate("!activityHint.textContent.includes('старту')"));
@@ -133,6 +133,18 @@ async function main() {
         assert(await evaluate("hudSwitch.offsetWidth>0 && !touchInteract.offsetWidth"));
       }
       await shot(w);
+      if(w===320){
+        await tap('vehicleToggle');
+        await until(()=>evaluate("touchInteract.innerText==='Выйти'"),5000);
+        const gas=await evaluate("(()=>{const b=touchDrivePedals.firstElementChild.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
+        await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[gas]});
+        try {
+          await until(()=>evaluate("Number(speedValue.textContent)>2"),5000);
+          await shot('drive');
+        } finally {
+          await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        }
+      }
     }
     assert.deepEqual(errors,[]);
     console.log('Quick play OK');

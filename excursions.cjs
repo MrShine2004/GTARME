@@ -31,9 +31,43 @@ function circuit(player, region) {
   return points;
 }
 
+function onRoute(player,path) {
+  for(let i=1;i<path.length;i++){
+    const a=path[i-1], b=path[i], dx=b.x-a.x, dy=b.y-a.y;
+    const t=Math.max(0,Math.min(1,((player.x-a.x)*dx+(player.y-a.y)*dy)/(dx*dx+dy*dy||1)));
+    if(Math.hypot(player.x-a.x-dx*t,player.y-a.y-dy*t)<=19) return true;
+  }
+  return false;
+}
+
 const StreetGames=require('./street-games.cjs');
 class Excursions {
-  constructor() { this.games=new StreetGames(p=>circuit(p,district.locations.locate(p.x,p.y))); this.members = new Map(); this.squares = new Set(); }
+  constructor(directions) {
+    this.games=new StreetGames(p=>circuit(p,district.locations.locate(p.x,p.y)));
+    this.members = new Map();
+    this.squares = new Set();
+    this.directions=directions;
+    this.guideSerial=0;
+  }
+  guide(member,player,game,ack,now) {
+    const gate=game?.kind==='lap' && !game.end && game.marks[0];
+    if (!gate || !this.directions) {
+      delete member.leg;
+      return;
+    }
+    let leg=member.leg;
+    // The path is advisory. Gate validation never depends on the client or its route.
+    if (!leg || leg.round!==game.serial || leg.label!==gate.label ||
+        (now>=leg.check && distance(leg.from,player)>12 && !onRoute(player,leg.path))) {
+      const path=this.directions(player,gate);
+      const safe=path?.length>=2 && path.length<=192 && path.every(p=>distance(p,game.center)<835);
+      leg=member.leg={round:game.serial,label:gate.label,id:++this.guideSerial,
+        path:safe ? path : [],from:{x:player.x,y:player.y},check:now+1600};
+    }
+    if(now>=leg.check) leg.check=now+800;
+    game.guide=leg.id;
+    if(ack!==leg.id) game.path=leg.path;
+  }
   forget(id) { this.games.leave(id); this.members.delete(id); }
   illumination(member, player, action, now, live) {
     if (!live || !Number.isFinite(player.x) || !Number.isFinite(player.y)) {
@@ -121,6 +155,7 @@ class Excursions {
       }
     }
     const game=this.games.sync(id,player,action,now,member);
+    this.guide(member,player,game,command?.guide,now);
     const lights=this.illumination(member,player,action,now,live);
     return {game,offers:this.games.offers(id,player,now,member),lights,run:member.run,invitation:member.invitation,ack:member.ack};
   }
