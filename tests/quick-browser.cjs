@@ -73,23 +73,26 @@ async function main() {
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       await sleep(350);
     }
-    await until(()=>evaluate("activityHint.textContent.includes('Быстрый старт')"),30000);
+    await until(()=>evaluate("activityHint.textContent.includes('Слева руль')"),30000);
     await shot('start');
     assert(await evaluate("!hudSwitch.offsetWidth && touchInteract.innerText==='Выйти'"));
     await tap('gameMenuButton');
     await shot('menu');
-    assert(await evaluate("gameMenu.open && quickSolo.offsetWidth>0"));
+    assert(await evaluate("gameMenu.open && !gameMenu.querySelector('#quickPlay')"));
     for (const mode of ['focus','full','compact']) {
       await tap('menuHud');
       assert.equal(await evaluate("document.querySelector('main').dataset.hud"),mode);
     }
-    await tap('quickSolo');
-    await sleep(1700);
+    await tap('closeGameMenu');
+    const onMap=async label=>{
+      await evaluate("mapButton.click(); if(nearbyList.hidden) nearbyActivities.click()");
+      await until(()=>evaluate(`Array.from(nearbyList.children).some(b=>b.textContent.includes('${label}'))`),7000);
+      await evaluate(`Array.from(nearbyList.children).find(b=>b.textContent.includes('${label}')).click()`);
+    };
+    await onMap('Круг по району');
+    await until(()=>evaluate("activityHint.textContent.includes('по дороге')"),7000);
     await shot('lap');
-    console.log(await evaluate("activityHint.textContent"),errors.slice(0,1));
-    assert.match(await evaluate("activityHint.textContent"),/старту.*по дороге/);
-    await tap('gameMenuButton');
-    await tap('quickQuit');
+    await onMap('Выйти ·');
     await until(()=>evaluate("!activityHint.textContent.includes('старту')"));
     await tap('vehicleToggle');
     await sleep(500);
@@ -99,8 +102,6 @@ async function main() {
     await shot('tools');
     assert(await evaluate("lightToggle.offsetWidth && engineToggle.hidden && !engineToggle.offsetWidth"));
     await tap('toolDrawer');
-    await tap('gameMenuButton');
-    assert.equal(await evaluate('quickSolo.innerText'),'Поиск тайников');
     const [local]=(await (await fetch(url+'multiplayer')).json()).players;
     const host={id:randomUUID(),sessionToken:randomBytes(24).toString('hex'),name:'Сосед',mode:'foot',
       x:local.x+5,y:local.y,angle:0,model:'vaz'};
@@ -112,9 +113,7 @@ async function main() {
     };
     const open=await sync('open-grid');
     assert(open.waiting);
-    await until(()=>evaluate("nearbyRounds.innerText.includes('Сосед')"),5000);
-    await shot('join');
-    await tap('nearbyRounds button');
+    await onMap('Войти · Энергосеть');
     await until(()=>evaluate("activityHint.textContent.includes('Пара собрана')"),3000);
     const joined=await sync();
     assert.equal(joined.serial,open.serial);
@@ -122,8 +121,8 @@ async function main() {
     assert(!joined.waiting);
     await sync('quit');
     await until(()=>evaluate("activityHint.textContent.includes('отменён')"),5000);
-    await tap('gameMenuButton');
-    await tap('quickQuit');
+    await onMap('Закрыть');
+    await evaluate('closeMapButton.click()');
     for(const [w,h] of [[844,390],[320,640],[1280,720]]){
       if(w===1280)await command('Emulation.setTouchEmulationEnabled',{enabled:false});
       await metrics(w,h); await sleep(700);

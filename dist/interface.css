@@ -314,21 +314,3 @@
 #battleClimate select { max-width:64%; min-height:40px; }
 #battleClimate small { display:block; line-height:1.4; color:var(--muted); }
 #battleApplyClimate { width:100%; margin-top:6px; }
-
-/* Quick rounds are available from the menu without opening the atlas. */
-#quickPlay { margin-bottom:14px; padding:12px; border:1px solid #63988875; background:#123534; border-radius:12px; }
-#quickPlay h3 {color:#ace8d6}
-#gameMenuButton.has-rounds .menu-icon {color:#71edc6;box-shadow:0 0 0 4px #64f3c233;border-radius:3px}
-#nearbyRounds:not([hidden]) {display:grid;gap:6px;margin-top:10px}
-#nearbyRounds button {background:#0b2426;border:1px solid #65cdb0a0;padding:8px;
-  min-height:44px;font:600 .82rem/1.35 system-ui;color:#b8ffe6;border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
-#nearbyRounds button:hover {background:#24514a}
-@media(max-width:440px){
-  #quickPlay .quick-actions {flex-wrap:wrap}
-  #quickPlay #quickSolo:not([hidden]) {flex-basis:100%}
-}
-.quick-actions { display:flex; gap:7px; }
-.quick-actions button {flex:1; min-height:44px; padding:6px; border-radius:8px; background:#234947; color:#f7faf6; border:1px solid #85b4aa75; font:650 .88rem/1.2 system-ui;cursor:pointer}
-.quick-actions #quickSolo { background:#acf1d7; color:#102d2c; }
-.quick-actions button:hover {filter:brightness(1.12)}
-#quickInfo {margin:8px 0 0;color:#c5ded9;font:400 .8rem/1.4 system-ui}

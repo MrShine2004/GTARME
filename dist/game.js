@@ -1290,7 +1290,7 @@
         storePreference(welcomeKey, 'seen');
       }
       clearInput();
-      refreshQuickPlay();
+
       gameMenu.hidden = false;
       gameMenu.showModal();
       closeGameMenu.focus();
@@ -1666,60 +1666,8 @@
   function streetGame(){
     return !survivalWorld && !battleUI.state && excursion.game;
   }
-  const quickSolo=byId('quickSolo'), quickPair=byId('quickPair'), quickQuit=byId('quickQuit');
-  let quickAction, quickSignature, lapResult='';
+  let lapResult='';
   const roundNames={grid:'Энергосеть',crown:'Погоня',blocks:'Кварталы'};
-  const nearbyRounds=byId('nearbyRounds');
-  function canQuickPlay(g) {
-    return !(survivalWorld || battleUI.state || races.teleportLocked() || passenger || crossing ||
-      location.protocol==='file:' || (playerMode!=='car' && playerMode!=='foot' && !g?.kind));
-  }
-  function refreshQuickPlay() {
-    const g=streetGame(), onFoot=playerMode==='foot';
-    const hidden=!canQuickPlay(g);
-    const offers=g?.kind ? [] : excursion.offers || [];
-    const signature=[hidden,onFoot,g?.kind,g?.waiting,g?.end,lapResult,JSON.stringify(offers)].join('|');
-    if(signature===quickSignature) return;
-    quickSignature=signature;
-    byId('quickPlay').hidden=hidden;
-    if(hidden) return;
-    const active=!!g?.kind;
-    quickPair.hidden=byId('quickTeam').hidden=active;
-    nearbyRounds.hidden=!offers.length;
-    nearbyRounds.textContent='';
-    for(const offer of offers){
-      const button=document.createElement('button');
-      button.type='button';
-      button.textContent='Войти · '+roundNames[offer.kind]+' · '+offer.host+' · '+offer.distance+' м';
-      button.addEventListener('click',()=>quickStart('join-'+offer.serial));
-      nearbyRounds.appendChild(button);
-    }
-    quickQuit.hidden=!active;
-    quickQuit.textContent=g?.end?'Закрыть результат':'Выйти из раунда';
-    quickAction=!active ? onFoot?'play-signal':'play-lap' :
-      g.end ? g.kind==='lap' && !onFoot ? 'retry' : null :
-      g.kind==='signal'?'scan':g.kind==='cargo'?'cash':null;
-    quickSolo.hidden=!quickAction;
-    quickSolo.textContent=({retry:'Ещё круг',scan:'Взять пеленг (+15 с)',cash:'Забрать очки',
-      'play-lap':'Круг по району','play-signal':'Поиск тайников'})[quickAction] || '';
-    byId('quickHeading').textContent=active ? (g.waiting?'Ждём второго игрока':'Текущий раунд') : 'Быстрый старт';
-    byId('quickInfo').textContent=active ? (g.end ? lapResult || g.end :
-      (g.waiting?'Другу в радиусе 650 м нужно нажать «Войти» в меню. ':'')+streetTitles[g.kind]) :
-      (onFoot?'Ищите три тайника по расстоянию.':'Круг на время — старт, точки 2 и 3, обратно к старту.')+
-      ' Вдвоём можно отбирать корону в погоне или вместе включить энергосеть.';
-  }
-  function quickStart(action) {
-    if(!action) return;
-    sendExcursion(action);
-    setGameMenu(false);
-    canvas.focus();
-    showActivityNotice('Ждём ответ сервера…');
-  }
-  quickSolo.addEventListener('click',()=>quickStart(quickAction));
-  quickPair.addEventListener('click',()=>quickStart('open-crown'));
-  byId('quickTeam').addEventListener('click',()=>quickStart('open-grid'));
-  quickQuit.addEventListener('click',()=>quickStart('quit'));
-
   // Keep the remaining part of the current road leg, including bends, in world coordinates.
   let lapGuide=null;
   function acceptGuide(match) {
@@ -1837,6 +1785,7 @@
       const play=action=>()=>{sendExcursion(action);setMap(false);};
       if(g?.kind){
         if(g.end) {
+          if(g.kind==='lap' && playerMode==='car') add((lapResult||g.end)+' · Ещё круг',play('retry'));
           const record=Number(readPreference('street-best-'+g.kind))||0;
           add(g.end+(g.result?' · '+g.result+' очков · рекорд '+record:'')+' · Закрыть',()=>sendExcursion('quit'));
         } else {
@@ -1844,9 +1793,12 @@
           if(g.kind==='cargo') add('Забрать очки после первой доставки',play('cash'));
           add('Выйти · '+streetTitles[g.kind],play('quit'));
         }
-      } else for(const [kind,title] of Object.entries(streetTitles)){
+      } else {
+        for(const offer of excursion.offers||[]) add('Войти · '+roundNames[offer.kind]+' · '+offer.host+' · '+offer.distance+' м',play('join-'+offer.serial));
+        for(const [kind,title] of Object.entries(streetTitles)){
         const best=Number(readPreference('street-best-'+kind))||0;
         add(title+(best?' · рекорд '+best:''),play('play-'+kind));
+        }
       }
     }
     if (festival && !battleUI.state && location.protocol!=='file:') {
@@ -2335,7 +2287,7 @@
 
   function teleportLocked() {
     if(streetGame()?.kind && !streetGame().end){
-      showActivityNotice('Сначала завершите игру через Меню → Выйти из раунда');
+      showActivityNotice('Сначала завершите игру через Карта → Игры и маршруты');
       return true;
     }
     if (battleUI.state) {
@@ -5323,8 +5275,8 @@
       return '';
     }
     if (!welcomeUntil) welcomeUntil = now + 14000;
-    return compactTouch ? 'Слева руль, справа газ. Для заезда откройте Меню → Быстрый старт.' :
-      'WASD или стрелки — ехать · E — выйти · Esc → Быстрый старт';
+    return compactTouch ? 'Слева руль, справа газ. Дополнительные действия — «Ещё».' :
+      'WASD или стрелки — ехать · E — выйти · Esc — меню';
   }
 
   function updateHud() {
@@ -5457,15 +5409,12 @@
     const routes = byId('nearbyActivities');
     const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Игры и маршруты' : 'Игры и маршруты';
     if (routes.textContent!==label) routes.textContent=label;
-    const roundsNearby=Boolean(excursion.offers?.length && canQuickPlay(streetGame()));
-    gameMenuButton.classList.toggle('has-rounds',roundsNearby);
-    if(gameMenu.open) refreshQuickPlay();
     const round=streetGame();
     const roundHint=round?.guide && round.hint ? round.hint.replace(/\d+ м$/,lapGuide?.ahead ?
       lapGuide.meters+' м по дороге' : '$& по прямой') : round?.hint;
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, lapResult || round?.end || roundHint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor) || (!wantedLabel && (roundsNearby && !speed ? 'Есть игра рядом · Меню → Войти' : welcomeHint(speed)))), hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, lapResult || round?.end || roundHint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor) || (!wantedLabel && welcomeHint(speed))), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const drop = survivalWorld?.self.airborne;

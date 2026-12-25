@@ -124,7 +124,7 @@ class StreetGames {
     const previousX=me.x, previousY=me.y;
     Object.assign(me,pos(p),{stamp:now});
     if (r.end) return {...state,end:r.end,result:r.result};
-    if (!r.start) return {...state,waiting:true,hint:'Ждём напарника · рядом в радиусе 650 м откройте Меню → Войти · '+seconds(r.expires-now)+' с'};
+    if (!r.start) return {...state,waiting:true,hint:'Ждём напарника · рядом в радиусе 650 м Карта → Игры и маршруты → Войти · '+seconds(r.expires-now)+' с'};
     if (elapsed<0) return {...state,hint:'Пара собрана · старт через '+seconds(-elapsed)};
     const dt=Math.max(0,Math.min(300,now-r.last));
     r.last=now;
