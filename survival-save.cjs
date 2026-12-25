@@ -167,6 +167,7 @@ function writeRoom(room, now) {
     code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
     migrationIndex: room.migrationIndex, shelter: room.shelter,
+    generator:!!room.generator, power:delay(room.powerUntil,now,600000),
     hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
     zombies: room.zombies.filter(({ health, block }) => health > 0 && !block).slice(0, maxZombies).map((z) => writeZombie(z, now)),
     clearedBlocks: [...(room.clearedBlocks || [])],
@@ -199,6 +200,10 @@ function readRoom(room, data, now) {
     return typeof id === 'string' && Boolean(area.byBuilding.get(id.replace(/:window$/, ''))?.windows.some(({ id }) => id === key));
   };
   if (typeof data.shelter === "string" && area.byBuilding.has(data.shelter)) room.shelter = data.shelter;
+  if(room.shelter && data.generator===true){
+    room.generator=true;
+    room.powerUntil=now+(finite(data.power,600000)?data.power:0);
+  }
   room.searched = new Map(data.searched.filter(container).map((key) => [key, true]));
   room.stock = new Map();
   for (const entry of data.stock) {

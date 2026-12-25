@@ -1457,6 +1457,7 @@
     if (self.reviveTime) return `Поднимаете напарника · ${Math.ceil(self.reviveTime / 1000)} с`;
     if (survivalWorld.battle?.flight) return 'Идёт высадка · ищите снаряжение';
     if (survivalWorld.battle) return battleUI.summary();
+    if(survivalWorld.radio) return survivalWorld.radio.from+' · '+survivalWorld.radio.message+' · метка на карте';
     const { phase, population } = survivalWorld;
     if (phase === 'lost') return 'Группа погибла';
     return population.residents ? `Местные заражённые: ${population.residents}` :
@@ -4133,6 +4134,11 @@
     ctx.fill();
     ctx.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
     if (survivalWorld) {
+      if(survivalWorld.radio){
+        const {x,y,message}=survivalWorld.radio;
+        ctx.fillStyle='#ff9974';ctx.font='bold 12px system-ui';
+        ctx.fillText('⚑ '+message,left+x*scale,top+y*scale-14);
+      }
       if (survivalWorld.shelter) {
         const {x,y}=survivalWorld.shelter;
         ctx.fillStyle='#ffe2a1'; ctx.font='bold 12px system-ui'; ctx.fillText('⌂ Убежище',left+x*scale,top+y*scale);
@@ -5435,6 +5441,16 @@
     byId('survivalLobby').hidden = Boolean(survivalWorld);
     byId('survivalLeave').hidden = !survivalWorld;
     updateSurvivalPace();
+    const base=survivalWorld;
+    byId('shelterTools').hidden=!base || !!base.battle || !(base.atShelter || base.power);
+    if(base && !base.battle){
+      const gen=byId('generatorButton');
+      gen.hidden=!base.atShelter;
+      gen.disabled=!!base.power;
+      const label=base.power?'Генератор · '+base.power+' с':base.generator?'Заправить · 1 канистра':'Запустить · 2 детали и канистра';
+      if(gen.textContent!==label) gen.textContent=label;
+      byId('radioHelp').hidden=byId('radioDanger').hidden=!base.power;
+    }
     byId('markShelter').hidden = !survivalWorld?.self.inside || Boolean(survivalWorld.battle);
     const nearbyWindow = survivalWorld?.self.health && survivalWorld.nearbyWindow;
     windowButton.hidden = !nearbyWindow;
@@ -5595,10 +5611,11 @@
         Number(weatherEffects.value) / 100, graphics.particles * (calmCamera.checked ? 0.35 : 1), moon, (ctx, darkness, fixtures, urbanGlow) => {
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
-          nightScene.paint(ctx, { box: scene, width: canvas.width, height: canvas.height,
+          const outage=survivalWorld?.outage;
+          nightScene.paint(ctx, { generator:survivalWorld?.power ? survivalWorld.shelter : null, box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${festival?.kind || ""}|${holidayLights()?.total || 0}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
-          fixtures, conditions, headlamps, localHour < 5, urbanGlow);
+          outage?0:fixtures, conditions, headlamps, localHour < 5, outage?0:urbanGlow);
         });
       // A small screen-space marker stays readable without illuminating the world.
       const self = survivalWorld?.self;
@@ -6274,6 +6291,9 @@
     satelliteSceneCache.clear();
     resize();
   });
+  byId('generatorButton').addEventListener('click',()=>requestSurvival('generator'));
+  byId('radioHelp').addEventListener('click',()=>requestSurvival('radio',null,'help'));
+  byId('radioDanger').addEventListener('click',()=>requestSurvival('radio',null,'danger'));
   byId('markShelter').addEventListener('click', () => requestSurvival('shelter'));
   gameMenuButton.addEventListener('click', () => setGameMenu(true));
   closeGameMenu.addEventListener('click', () => setGameMenu(false));

@@ -550,6 +550,13 @@ class Survival {
     if (member.downedUntil) return 'Вы сбиты. Напарник может помочь.';
     if (member.reviving && !['use', 'inspect'].includes(command.action)) delete member.reviving;
     if (member.health <= 0) return 'Дождитесь помощи напарника.';
+    if (!room.battle && command.action === 'radio') {
+      if (!(room.powerUntil>now)) return 'Для связи нужен работающий генератор в убежище.';
+      if (room.radio?.until>now+20000) return 'Канал занят. Повторите через несколько секунд.';
+      const {x,y}=coordinates(room.area,member);
+      room.radio={x,y,from:member.name || 'Выживший',message:command.item==='danger'?'Опасность':'Нужна помощь',until:now+30000};
+      return 'Группа получила координаты на карте.';
+    }
     if (command.action === 'flashlight' && !member.vehicle) {
       member.flashlightOn = !member.flashlightOn;
       emit(room, member, 'flashlight', now);
@@ -567,9 +574,21 @@ class Survival {
         (vehicle[key] ? 'Фары выключены.' : 'Фары включены.');
     }
     if (member.vehicle && !['use-item', 'heal'].includes(command.action)) return 'Сначала выйдите из машины.';
+    if (!room.battle && command.action==='generator') {
+      if (!room.shelter || room.shelter!==member.inside) return 'Войдите в убежище группы.';
+      if (room.powerUntil>now) return 'Генератор уже работает.';
+      if (!(member.fuel>=1) || (!room.generator && !(member.scrap>=2))) return 'Нужна канистра и при первой сборке две детали.';
+      if (!room.generator) removeItem(member,'scrap',2);
+      removeItem(member,'fuel',1);
+      room.generator=true;
+      room.powerUntil=now+600000;
+      return 'Генератор запущен на 10 минут. Шум привлекает заражённых.';
+    }
     if (command.action === 'shelter') {
       const house = !room.battle && member.health > 0 && room.area.byBuilding.get(member.inside);
       if (!house?.door) return 'Чтобы выбрать убежище, войдите в дом.';
+      if (room.shelter!==house.id && room.powerUntil>now) return 'Сначала дождитесь остановки генератора.';
+      if (room.shelter!==house.id) room.generator=false;
       room.shelter = house.id;
       return 'Убежище группы отмечено на карте.';
     }
@@ -927,6 +946,10 @@ class Survival {
       const living = [...room.members.values()].filter((member) => member.health > 0);
       if (!living.length) { room.phase = 'lost'; continue; }
       for (const [id, noise] of room.noises) if (noise.until <= now) room.noises.delete(id);
+      if(room.powerUntil>now && !room.noises.has('generator')){
+        const door=area.byBuilding.get(room.shelter)?.door;
+        if(door) room.noises.set('generator',{x:door.x,y:door.y,inside:null,range:46,until:Math.min(now+2000,room.powerUntil)});
+      }
       const noises = [...room.noises.values()].sort((a, b) => b.range - a.range);
       for (const member of living) {
         if (member.drop || member.downedUntil || member.reviving) continue;
@@ -1151,6 +1174,9 @@ class Survival {
         reloading: Boolean(self.reload),
         dodgeReady: !self.vehicle && self.health > 0 && self.needs.stamina >= 14 && !(self.dodgeAt > room.last),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
+      ...(!room.battle && {outage:room.last-room.started>=300000,
+        generator:!!room.generator,power:Math.max(0,Math.ceil(((room.powerUntil||0)-room.last)/1000)),
+        radio:room.radio?.until>room.last ? room.radio : undefined,atShelter:!!room.shelter && self.inside===room.shelter}),
       shelter: room.shelter ? room.area.byBuilding.get(room.shelter)?.door : undefined, crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
       sounds: audible(room, viewer), container: open,
       ...(room.battleCaches ? { caches: room.battleCaches.filter((cache) => !room.searched.has(cache.key) &&

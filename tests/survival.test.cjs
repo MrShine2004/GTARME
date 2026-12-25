@@ -13,6 +13,29 @@ const items = require('../dist/survival-items.js');
 const { coordinates, streamResidents, supplyCount, migrations, drySegment } = require('../survival-population.cjs');
 const { loadTransport, worldSite } = require('../survival-transport.cjs');
 
+test('shared generator consumes inventory and powers team radio',()=>{
+  const service=new Survival(), now=10000;
+  const initial=service.sync('a',{survivalCommand:{id:'1',action:'create'}},now,true);
+  service.sync('b',{survivalCommand:{id:'2',action:'join',code:initial.code}},now,true);
+  const room=service.membership.get('a'), a=room.members.get('a'), b=room.members.get('b');
+  const house=initial.buildings.find(h=>h.door);
+  Object.assign(a,{inside:house.id,x:2,y:2,fuel:2,scrap:2});
+  const act=(m,action,t=now)=>service.interact(room,m,{action},t);
+  act(a,'shelter');
+  act(b,'generator');
+  assert(!room.generator);
+  act(a,'generator');act(a,'generator');
+  assert.equal(a.fuel,1);assert.equal(a.scrap,0);
+  act(b,'radio');
+  service.tick(now+150);
+  assert(room.noises.has('generator'));
+  assert(service.snapshot(room,a).radio);
+  assert(service.snapshot(room,b).power>0);
+  assert.match(act(b,'radio',now+600001),/нужен/);
+  act(a,'generator',now+600001);
+  assert.equal(a.fuel,0);
+});
+
 test('remote players share found vehicles and receive hordes on checked local routes', () => {
   const service = new Survival();
   const town = district.settlements.find(({ name }) => name === 'Оршанка');

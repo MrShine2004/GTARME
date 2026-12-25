@@ -157,6 +157,10 @@
         lights = [...lamps.map((lamp) => ({ light: lamp, color: lamp.color || '255,192,109', power: lamp.power ?? 0.85, point: 'lamp' })),
           ...windows.map((window) => ({ light: window, color: window.color || '255,189,115', power: 0.58, point: 'window' }))];
       }
+      const supply=frame.generator;
+      if(supply && contains(nearby,supply.x,supply.y)) {
+        lights.push({light:{x:supply.x,y:supply.y,range:19,dispersion:0.48},color:'255,198,107',power:0.94});
+      }
       const fog = clamp(conditions.fogVisual || 0, 0, 1), snow = clamp(conditions.snow || 0, 0, 1);
       for (const lamp of headlamps.slice(0, economical ? 3 : 5)) {
         const beam = { ...lamp, range: lamp.range * (1 - fog * 0.52), dispersion: 0.58 };
