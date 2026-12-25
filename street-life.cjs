@@ -149,6 +149,22 @@ class StreetLife {
     if(action==='unlock' && a.garage && atHome){
       delete a.garage.storedBy;a.garage.locked=false;delete a.garage;return 'Машина снова доступна всем.';
     }
+    if(action==='duty'){
+      if(a.duty){a.duty=false;delete a.grab;return 'Дежурство завершено.';}
+      if(!foot || this.police.wantedFor(id,now) || !closest(this.police.stations,p,55))
+        return 'Для дежурства подойдите пешком к полицейскому участку без розыска.';
+      a.duty=true;return 'Дежурство начато. Задержание пешком до 3 м, удерживайте дистанцию 2 секунды.';
+    }
+    if(action==='detain' && a.duty && foot){
+      for(const [key] of this.police.wanted){
+        const other=this.players.get(key);
+        if(key!==id && other && other.mode==='foot' && distance(p,other)<=3 && this.police.wantedFor(key,now)?.level){
+          a.grab={key,since:now};
+          return 'Оставайтесь рядом 2 секунды.';
+        }
+      }
+      return 'Рядом нет разыскиваемого пешехода.';
+    }
     if(action==='beacon'){
       if(a.beacon>now){a.beacon=0;return 'Сбор завершён.';}
       a.beacon=now+600000;
@@ -256,6 +272,21 @@ class StreetLife {
     }
     return 'Действие недоступно.';
   }
+  assist(key,suspect,players,now){
+    for(const [id,a] of this.accounts){
+      if(!a.duty || a.grab?.key!==key) continue;
+      const officer=players.get(id);
+      if(!officer?.health || !suspect.health || id===key || officer.mode!=='foot' || suspect.mode!=='foot' ||
+        this.police.wantedFor(id,now) || now-a.grab.since>3000 || distance(officer,suspect)>3 ||
+        this.wall(officer.x,officer.y,Math.atan2(suspect.y-officer.y,suspect.x-officer.x),distance(officer,suspect))!==null){
+        delete a.grab;continue;
+      }
+      if(now-a.grab.since>=2000){
+        delete a.grab;a.cash+=450;a.notice='Задержание · +450 ₽';a.until=now+4500;
+        return officer;
+      }
+    }
+  }
   finish(p){
     const candidates=this.destinations(p).filter(q=>distance(q,p)>120).sort((a,b)=>distance(b,p)-distance(a,p));
     for(const goal of candidates.slice(0,3)){
@@ -265,6 +296,7 @@ class StreetLife {
   }
   update(id,p,now){
     const a=this.account(id), j=a.job;
+    if(a.duty && (!p.health || this.police.wantedFor(id,now))){a.duty=false;delete a.grab;}
     if(!j) return;
     const end=(msg,reward=0)=>{
       this.cancel(a);a.cash+=reward;a.notice=msg;a.until=now+5000;
@@ -341,7 +373,10 @@ class StreetLife {
       }
     }
     if(a.group.length) state.group=a.group;
+    if(a.duty) state.duty=true;
     if(open){
+      const station=closest(this.police.stations||[],p,50000);
+      if(station) state.station=point(station,station.name||'Полиция');
       const wreck=closest(this.fleet.vehicles.values(),p,3000,w=>w.broken||w.emptyTank);
       if(wreck) state.wreck=point(wreck,wreck.siteName);
       const vendor=closest(this.vendors,p,30000);

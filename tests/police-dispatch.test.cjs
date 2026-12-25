@@ -292,3 +292,18 @@ test('police takeover preserves an independent anomalous car in two fleet snapsh
   for (const id of ['first', 'second']) assert.equal(fleet.snapshot(id, player).vehicles.find(({ id }) => id === car.id).anomalous, true);
   assert.equal(dispatch.wantedFor('first', 1800).level, 1);
 });
+test('reinforcement drives to an interception point, blocks briefly and resumes pursuit',()=>{
+  const fleet={vehicles:new Map(),inWorld:()=>true,exitClear:()=>true};
+  const police=new PoliceDispatch({fleet,routes:{roadPoint:p=>p,path:(a,b)=>[a,b]}});
+  const suspect={mode:'car',angle:0,x:10,y:0,health:3};
+  const block=police.interception(suspect);
+  assert.equal(block.x,185);
+  const call={id:'test',block,unit:'u',status:'arrived'};
+  const v={x:185,y:0,angle:0,speed:0,service:{callId:'test'}};
+  fleet.vehicles.set('u',v);
+  for(let i=0;i<12;i++) police.trackUnit(call,{level:3},suspect,1000+i*100,.1);
+  assert(Math.abs(v.angle-Math.PI/2)<.01);
+  police.follow=()=>true;
+  assert.equal(police.trackUnit(call,{level:3},suspect,24000,.1),'pursuing');
+  assert(!call.block);
+});

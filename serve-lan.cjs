@@ -662,6 +662,7 @@ function initGame() {
     onAttack: npcAttack });
   services.life=new (require('./street-life.cjs'))({fleet,civilians,police,players,routes:npc.routes,
     destinations:require('./excursions.cjs').destinations,wall:shotBlocked});
+  police.assist=(...args)=>services.life.assist(...args);
   fleet.bodyContact = vehicleBodyContact;
   
   worldShots = new Map();

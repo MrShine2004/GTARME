@@ -2265,6 +2265,14 @@
       if(transportServices.serviceAck?.message) text('p',transportServices.serviceAck.message);
       act(life.beacon?'Отключить сбор':'Позвать попутчиков · 10 мин','beacon');
       for(const peer of life.group||[]) button('Сбор · '+peer.name,()=>showServicePoint(peer));
+      if(life.duty){
+        act('Завершить дежурство','duty');
+        if(playerMode==='foot') act('Задержать разыскиваемого','detain');
+        if(localPoliceCall) button('К месту вызова',()=>showServicePoint({...localPoliceCall,name:'Вызов'}));
+      }else if(life.station && playerMode==='foot'){
+        button('Участок · '+life.station.name,()=>showServicePoint(life.station));
+        if(distance(pedestrian.x,pedestrian.y,life.station.x,life.station.y)<55) act('Заступить на дежурство','duty');
+      }
       if(life.home) button('Дом · '+life.home.ammo+' патр.',()=>showServicePoint(life.home));
       if(life.wreck) button('Карта · '+life.wreck.name,()=>showServicePoint(life.wreck));
       if(life.towing) act('Отцепить трос','stop');

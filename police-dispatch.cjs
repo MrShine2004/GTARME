@@ -265,6 +265,19 @@ class PoliceDispatch {
     return Boolean(call.pursuit);
   }
 
+  interception(suspect) {
+    if(suspect.mode!=='car' || !Number.isFinite(suspect.angle) || !this.npc.routes.roadPoint) return;
+    const x=suspect.x+Math.cos(suspect.angle)*175, y=suspect.y+Math.sin(suspect.angle)*175;
+    const road=this.npc.routes.roadPoint({x,y},'police');
+    if(!road || Math.hypot(road.x-x,road.y-y)>28) return;
+    const path=this.npc.routes.path(suspect,road,{type:'police',maxDistance:285});
+    if(path?.length>1) {
+      const a=path.at(-2), b=path.at(-1);
+      const angle=Math.atan2(b.y-a.y,b.x-a.x)+Math.PI/2;
+      if([-2,0,2].every(d=>this.area.dry(b.x+Math.cos(angle)*d,b.y+Math.sin(angle)*d))) return {x:b.x,y:b.y,angle};
+    }
+  }
+
   track(players, now, onArrest = () => {}) {
     const elapsed = this.lastTrack == null ? 0 : now - this.lastTrack;
     const dt = Math.max(0, Math.min(0.2, elapsed / 1000));
@@ -281,9 +294,17 @@ class PoliceDispatch {
       if (calls.length < Math.min(this.maxCrews, crewLimit[wanted.level]) && this.calls.size < 24 && !(wanted.nextCrew > now)) {
         wanted.nextCrew = now + (wanted.level >= 4 ? 2100 : 4800);
         const key = `${primary.id}:crew:${++this.serial}`;
-        const at = primary.lastReport || primary;
+        const block=wanted.level>=3 && calls.length%3===1 && this.interception(suspect);
+        const at = block || primary.lastReport || primary;
         this.calls.set(key, { id: key, x: at.x, y: at.y, area: primary.area, offender: id,
-          status: 'received', received: now, next: now, urgentAt: now, setback: 10 + (calls.length - 1) % 5 * 10 });
+          status: 'received', received: now, next: now, urgentAt: now, block, setback: block ? 0 : 10 + (calls.length - 1) % 5 * 10 });
+      }
+      const helper=this.assist?.(id,suspect,players,now);
+      if(helper){
+        wanted.expires=now+3600;wanted.level=0;wanted.stage='detained';
+        for(const response of calls) this.endResponse(response,now);
+        onArrest(id,helper,now);
+        continue;
       }
       let stage = 'reported';
       for (const call of calls) {
@@ -320,6 +341,17 @@ class PoliceDispatch {
     }
     const unit = this.fleet.vehicles.get(call.unit);
     if (!unit || unit.service?.callId !== call.id) return 'searching';
+    if(call.block && !call.pursuit && !call.officer){
+      call.holdUntil??=now+22000;
+      if(now<call.holdUntil && suspect.mode==='car' && distance(unit,call.block)<6){
+        const turn=call.block.angle-unit.angle;
+        unit.angle+=Math.max(-dt*2,Math.min(dt*2,Math.atan2(Math.sin(turn),Math.cos(turn))));
+        unit.speed=0;
+        if(wanted.level>=4) this.fire(call,unit,suspect,now);
+        return 'searching';
+      }
+      delete call.block;
+    }
     const live = suspect.health > 0 && (!Number.isFinite(suspect.updated) || now - suspect.updated <= 1200);
     const driving = suspect.mode === 'car' || suspect.mode === 'transport' && roadTransports.has(suspect.transport);
     call.ramTarget = live && driving && wanted.level >= 4 && this.clearSight(unit, suspect, 45) ? suspect.vehicleId : null;

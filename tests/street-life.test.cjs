@@ -128,3 +128,23 @@ test('street challenge selects the nearby driver and AI rival actually drives a 
   assert(!v.driver && !v.service && !life.duels.size);
   assert.match(life.account('a').notice,/первым/);
 });
+test('a deputy can arrest only a nearby wanted pedestrian after sustained contact',()=>{
+  const {life,p}=setup();
+  const suspect={...p,x:1};
+  life.players.set('a',p);life.players.set('b',suspect);
+  life.police.stations=[p];
+  life.police.wanted=new Map();
+  life.police.wantedFor=id=>life.police.wanted.get(id);
+  life.action('a',p,'duty',10);
+  life.action('a',p,'detain',20);
+  assert(!life.account('a').grab);
+  life.police.wanted.set('b',{level:1});
+  life.action('a',p,'detain',30);
+  life.wall=()=>.5;
+  assert(!life.assist('b',suspect,life.players,2040));
+  life.wall=()=>null;
+  life.action('a',p,'detain',3000);
+  assert(!life.assist('b',suspect,life.players,4950));
+  assert.equal(life.assist('b',suspect,life.players,5020),p);
+  assert.equal(life.account('a').cash,750);
+});
