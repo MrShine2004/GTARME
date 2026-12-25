@@ -151,6 +151,10 @@
 .is-earth-view .map-dialog { grid-template-rows: auto 0 minmax(0, 1fr) 0; }
 .world-actors-dialogue { color: var(--ink); background: var(--surface); border-color: var(--line); }
 .world-actors-dialogue button { color: var(--ink); background: var(--control); border-color: var(--line); }
+#servicesMenu {max-height:min(62dvh,520px);overflow:auto;overscroll-behavior:contain;max-width:min(94vw,420px);bottom:18dvh}
+#servicesMenu strong {display:block;color:#ace8d6;margin:.6rem 0}
+#servicesMenu button:first-child {position:sticky;top:0;float:right;z-index:1}
+@media(pointer:coarse){#servicesMenu button,#shelterTools button{min-height:44px}}
 .world-actors-dialogue button:hover { border-color: var(--accent); }
 #survivalInventory .inventory-heading { position: sticky; z-index: 1; top: -.85rem; margin: -.85rem -.85rem .55rem; padding: 10px 13px; background: #152127; border-bottom: 1px solid var(--line); }
 

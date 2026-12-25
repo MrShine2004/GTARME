@@ -161,3 +161,4 @@ class Excursions {
   }
 }
 module.exports=Excursions;
+module.exports.destinations=p=>circuit(p,district.locations.locate(p.x,p.y));

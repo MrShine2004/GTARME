@@ -81,6 +81,7 @@ class CivilianActors {
 
   stream(viewers, now) {
     for (const [id, actor] of this.actors) {
+      if(actor.ride) continue;
       if (viewers.some((viewer) => distance(viewer, actor) <= keepRange)) actor.lastNear = now;
       else if (now - actor.lastNear > 24000) this.actors.delete(id);
     }
@@ -162,7 +163,7 @@ class CivilianActors {
   }
 
   target(shot, dx, dy, reach) {
-    return nearestActor(shot, dx, dy, reach, this.actors.values(), 0.63, (actor) => actor.health > 0);
+    return nearestActor(shot, dx, dy, reach, this.actors.values(), 0.63, (actor) => actor.health > 0 && !actor.ride);
   }
 
   hit(actor, offender, shot, now, damage = 1) {
@@ -183,7 +184,7 @@ class CivilianActors {
     if (range <= 0) return;
     let nearest, reach = range;
     for (const actor of this.actors.values()) {
-      if (!actor.health || actor === directTarget) continue;
+      if (actor.ride || !actor.health || actor === directTarget) continue;
       const gap = distance(actor, shot);
       if (gap > range) continue;
       const angle = Math.atan2(shot.y - actor.y, shot.x - actor.x);
@@ -208,6 +209,7 @@ class CivilianActors {
       for (const [id, until] of this.incidents) if (now >= until) this.incidents.delete(id);
     }
     for (const actor of this.actors.values()) {
+      if(actor.ride) continue;
       if (!actor.health) {
         if (now < actor.recoverAt || viewers.some((viewer) => distance(viewer, actor.plan.start) < 16)) continue;
         Object.assign(actor, actor.plan.start, { health: actor.maxHealth, speed: 0, angle: actor.plan.angle });
@@ -253,7 +255,7 @@ class CivilianActors {
     if (!player) return [];
     const population = [];
     for (const actor of this.actors.values()) {
-      if (distance(player, actor) > viewRange) continue;
+      if (actor.ride || distance(player, actor) > viewRange) continue;
       const { id, x, y, angle, speed, role, phase, health, maxHealth, look, color, held, siteType, name } = actor;
       population.push({ id, x, y, angle, speed, role, phase, health, maxHealth, look, color, held, siteType, name });
     }

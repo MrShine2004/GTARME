@@ -96,6 +96,7 @@ class TransportServices {
   }
 
   forget(id) {
+    this.life?.forget(id);
     this.clearJob(id);
     this.deliveries.delete(id);
     this.replies.delete(id);
@@ -108,7 +109,8 @@ class TransportServices {
     this.jobs.delete(id);
   }
 
-  sync(id, data, now, locked) {
+  sync(id, data, now, locked, player) {
+    if(player) this.life?.update(id,player,now);
     let active = this.jobs.get(id);
     if (active && (active.expires <= now || !this.fleet.vehicles.has(active.van))) {
       this.clearJob(id);
@@ -116,6 +118,16 @@ class TransportServices {
     }
     const command = data.serviceCommand;
     if (!command || typeof command.id !== 'string' || command.id.length > 64 || this.replies.get(id)?.id === command.id) return;
+    if(this.life && player && command.action==='life'){
+      const account=this.life.account(id);
+      if(account.recent.has(command.id)) return;
+      if(account.recent.size>=32) account.recent.delete(account.recent.values().next().value);
+      account.recent.add(command.id);
+      const message=now<(account.next||0)?'Подождите секунду.':this.life.action(id,player,command.order,now,locked);
+      account.next=now+550;
+      this.replies.set(id,{id:command.id,message});
+      return;
+    }
     const van = this.fleet.drivenBy(id);
     let status = 'unavailable';
     const order = this.cargo.find((item) => item.id === command.order);
@@ -131,15 +143,17 @@ class TransportServices {
       if (command.action === 'deliver' && active?.van === van.id && distance(van, active.order.drop) <= 14) {
         this.clearJob(id);
         this.deliveries.set(id, (this.deliveries.get(id) || 0) + 1);
+        if(this.life) this.life.account(id).cash+=400;
         status = 'delivered';
       }
     }
     this.replies.set(id, { id: command.id, status });
   }
 
-  snapshot(id, player) {
+  snapshot(id, player, now=Date.now(), open=false) {
     const job = this.jobs.get(id);
     return {
+      life: this.life?.snapshot(id,player,now,open),
       lines: this.lines.map(({ id, city, stops }) => ({ id, city, stops })),
       orders: this.cargo.filter((order) => player && distance(order.pickup, player) < 9000),
       job: job ? { order: job.order, van: job.van, expires: job.expires } : null,

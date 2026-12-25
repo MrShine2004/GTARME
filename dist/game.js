@@ -1729,7 +1729,8 @@
 
   // Point at the next bend for a guided lap, otherwise at the visible objective.
   function paintObjective(actor,scene) {
-    const game=streetGame();
+    const goal=transportServices?.life?.goal;
+    const game=streetGame() || (goal && {marks:[goal]});
     if(!game?.marks?.length || game.end || !byId('showHints').checked) return;
     let target, nearest=Infinity;
     for(const mark of game.marks){
@@ -1948,7 +1949,8 @@
       if (serviceCommand && data.services.serviceAck?.id === serviceCommand.id) {
         const messages = { loaded: 'Груз принят. Следуйте к точке разгрузки.', delivered: 'Груз доставлен.',
           cancelled: 'Доставка отменена.', unavailable: 'Нужен остановившийся фургон у указанного пункта.' };
-        showActivityNotice(messages[data.services.serviceAck.status]);
+        const msg=data.services.serviceAck.message || messages[data.services.serviceAck.status];
+        if(msg) showActivityNotice(msg);
         serviceCommand = null;
       }
     }
@@ -2228,10 +2230,10 @@
       closeServices();
       return;
     }
-    const { lines, orders, job, delivered } = transportServices;
+    const { lines, orders, job, delivered, life } = transportServices;
     const van = controlledVehicle();
     const at = (point) => van?.type === 'van' && van.speed <= 1.1 && distance(van.x, van.y, point.x, point.y) <= 14;
-    const signature = JSON.stringify([orders.map(({ id, pickup }) => [id, at(pickup)]), job, delivered, job && at(job.order.drop)]);
+    const signature = JSON.stringify([life,transportServices.serviceAck,playerMode,orders.map(({ id, pickup }) => [id, at(pickup)]), job, delivered, job && at(job.order.drop)]);
     if (signature === serviceSignature) return;
     serviceSignature = signature;
     servicesMenu.replaceChildren();
@@ -2250,6 +2252,21 @@
     const send = (action, order) => {
       serviceCommand = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, action, order };
     };
+    button('Закрыть',closeServices);
+    if(life){
+      const act=(label,key)=>button(label,()=>send('life',key));
+      text('strong','Свободная поездка · '+life.cash+' ₽');
+      if(transportServices.serviceAck?.message) text('p',transportServices.serviceAck.message);
+      if(life.goal){
+        button(life.goal.name,()=>showServicePoint(life.goal));
+        act('Отменить дело','stop');
+      }else if(playerMode==='foot'){
+        act('Обратиться к прохожему','help');
+        if(life.market) button('Карта · '+life.market.name,()=>showServicePoint(life.market));
+        act('Ограбить кассу у продавца','rob');
+      }else if(passenger) act('Передать водителю 100 ₽','fare');
+      else act('Подвезти прохожего · +250 ₽','taxi');
+    }
     text('strong', 'Игровые шаттлы');
     for (const line of lines) {
       text('p', `${line.city} · ${line.stops.map((stop) => stop.name).join(' → ')}`);
@@ -2303,6 +2320,7 @@
       showActivityNotice('Дождитесь ответа сервера о транспорте.');
       return true;
     }
+    if (transportServices?.life?.goal) {showActivityNotice('Сначала завершите дело или отмените его в рейсах.');return true;}
     if (transportServices?.job) {
       showActivityNotice('Завершите или отмените доставку перед переездом.');
       return true;
@@ -4046,6 +4064,8 @@
       ctx.fillStyle=p.lit?'#8affc5':'#ffd05e'; ctx.fill();
       ctx.strokeStyle='#452348'; ctx.lineWidth=2; ctx.stroke();
     }
+    const goal=transportServices?.life?.goal;
+    if(goal) streetMarker(ctx,{label:'⚑'},left+goal.x*scale,top+goal.y*scale,10);
     const arena=streetGame()?.center;
     if(arena && !streetGame().end){
       ctx.save();ctx.strokeStyle='#ff996a';ctx.lineWidth=2;
@@ -4965,7 +4985,7 @@
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
           bodyAck, exploreCollisions: explorationCollision.checked, supplyMap: ammoSupplyMap ? 1 : undefined,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
-          serviceCommand, excursion:excursionCommand || (lapGuide ? {guide:lapGuide.id} : undefined),
+          serviceCommand, servicesOpen:!servicesMenu.hidden || undefined, excursion:excursionCommand || (lapGuide ? {guide:lapGuide.id} : undefined),
           exploring: sentExploration,
           liveCalendar: !sentExploration || explorationTime.value==='live' && explorationSeason.value==='live',
           exploreSpawn: sentExploration ? exploreSpawn : null,
@@ -5415,12 +5435,14 @@
     const routes = byId('nearbyActivities');
     const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Игры и маршруты' : 'Игры и маршруты';
     if (routes.textContent!==label) routes.textContent=label;
+    const life=transportServices?.life;
+    const activity=life?.notice || (life?.goal && life.goal.name+' · '+Math.round(distance(actor.x,actor.y,life.goal.x,life.goal.y))+' м');
     const round=streetGame();
     const roundHint=round?.guide && round.hint ? round.hint.replace(/\d+ м$/,lapGuide?.ahead ?
       lapGuide.meters+' м по дороге' : '$& по прямой') : round?.hint;
     const nextHint = survivalWorld ? `${performance.now() < activityNoticeUntil ? activityNotice + ' · ' : ''}${survivalGoal()} · ♥ ${Number(survivalWorld.self.health.toFixed(1))} · ${survivalHint}` :
       battleUI.state ? battleUI.summary() :
-      [wantedLabel, lapResult || round?.end || roundHint || (performance.now() < activityNoticeUntil ? activityNotice : lightHint(actor) || (!wantedLabel && welcomeHint(speed))), hint, score].filter(Boolean).join(' · ');
+      [wantedLabel, lapResult || round?.end || roundHint || (performance.now() < activityNoticeUntil ? activityNotice : activity || lightHint(actor) || (!wantedLabel && welcomeHint(speed))), hint, score].filter(Boolean).join(' · ');
     if (activityHint.textContent !== nextHint) activityHint.textContent = nextHint;
     const vehicleToggle = byId('vehicleToggle');
     const drop = survivalWorld?.self.airborne;

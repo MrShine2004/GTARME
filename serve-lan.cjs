@@ -277,6 +277,7 @@ function vehicleBodyContact(vehicle, driver, model, from, to, now) {
     if (id !== vehicle.driver && actor !== driver && actor.mode === 'foot') check(actor, (damage) => receiveCombatHit(actor, damage, now));
   }
   for (const actor of civilians.actors.values()) {
+    if(actor.ride) continue;
     check(actor, (damage) => {
       civilians.hit(actor, source, from, now, damage);
       civilians.witness(source, from, now, actor, 24);
@@ -533,11 +534,12 @@ const server = http.createServer((request, response) => {
             Object.assign(player, { x: previous.x, y: previous.y, bodyCorrection: previous.bodyCorrection });
           }
           fleet.sync(data.id, player, data, previous?.exploring ? undefined : previous, now, locked);
-          services.sync(data.id, data, now, locked);
+
           storePlayer(data.id, player);
           if (now >= fleet.nextRestock) fleet.tick(overworld(), now);
           player.combat = previous?.combat || streetKit();
           acceptCombat(data, player, now);
+          services.sync(data.id,data,now,locked,player);
           const race = races.sync(data.id, data.raceCommand, data.raceCommand ? overworld() : players, now);
           const impact = previous?.policeImpact;
           const driven = impact && fleet.drivenBy(data.id);
@@ -550,7 +552,7 @@ const server = http.createServer((request, response) => {
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
             combat: combatSnapshot(player), combatSupplies: data.supplyMap === 1 ? undefined : { points: ammoSupplies, radius: pickupRange },
             vehicleCorrection: player.vehicleCorrection,
-            excursion: excursions.sync(data.id,player,data.excursion,fleet,players,now), services: services.snapshot(data.id, player), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
+            excursion: excursions.sync(data.id,player,data.excursion,fleet,players,now), services: services.snapshot(data.id, player, now, data.servicesOpen===true), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
           }
@@ -658,6 +660,8 @@ function initGame() {
     clear: (x, y) => fleet.inWorld({ x, y, angle: 0 }) && fleet.exitClear({ x, y }),
     wall: shotBlocked, onReport: (witness, position, now, offender) => police.report(witness, position, now, offender),
     onAttack: npcAttack });
+  services.life=new (require('./street-life.cjs'))({fleet,civilians,police,players,routes:npc.routes,
+    destinations:require('./excursions.cjs').destinations,wall:shotBlocked});
   fleet.bodyContact = vehicleBodyContact;
   
   worldShots = new Map();

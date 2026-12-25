@@ -101,7 +101,10 @@ async function main() {
     await tap('toolDrawer');
     await shot('tools');
     assert(await evaluate("lightToggle.offsetWidth && engineToggle.hidden && !engineToggle.offsetWidth"));
-    await tap('toolDrawer');
+    await tap('servicesButton');
+    await until(()=>evaluate("servicesMenu.innerText.includes('300 ₽') && servicesMenu.innerText.includes('прохожему')"));
+    await shot('services');
+    await evaluate("servicesButton.click()");
     const [local]=(await (await fetch(url+'multiplayer')).json()).players;
     const host={id:randomUUID(),sessionToken:randomBytes(24).toString('hex'),name:'Сосед',mode:'foot',
       x:local.x+5,y:local.y,angle:0,model:'vaz'};
