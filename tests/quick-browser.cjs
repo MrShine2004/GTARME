@@ -103,6 +103,7 @@ async function main() {
     assert(await evaluate("lightToggle.offsetWidth && engineToggle.hidden && !engineToggle.offsetWidth"));
     await tap('servicesButton');
     await until(()=>evaluate("servicesMenu.innerText.includes('300 ₽') && servicesMenu.innerText.includes('прохожему')"));
+    assert(await evaluate("servicesMenu.textContent.includes('Козьмодемьянск') && servicesMenu.textContent.includes('Йошкар-Ола')"));
     await shot('services');
     await evaluate("servicesMenu.querySelector('summary').click()");
     await evaluate("[...servicesMenu.querySelectorAll('button')].find(b=>b.textContent.includes('Позвать попутчиков')).click()");

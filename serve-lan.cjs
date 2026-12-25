@@ -552,7 +552,7 @@ const server = http.createServer((request, response) => {
             pedestrians: [...civilians.around(player), ...police.officersAround(player)], wanted: police.wantedFor(data.id, now),
             combat: combatSnapshot(player), combatSupplies: data.supplyMap === 1 ? undefined : { points: ammoSupplies, radius: pickupRange },
             vehicleCorrection: player.vehicleCorrection,
-            excursion: excursions.sync(data.id,player,data.excursion,fleet,players,now), services: services.snapshot(data.id, player, now, data.servicesOpen===true), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
+            excursion: excursions.sync(data.id,player,data.excursion,fleet,players,now), services: services.snapshot(data.id, player, now, data.servicesOpen===true,data.knownLines), race, weather: conditionsAt(player.x, player.y, now), survivalError, battleError };
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
           }

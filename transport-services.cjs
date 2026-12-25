@@ -37,6 +37,8 @@ class TransportServices {
       }
       if (indices.length === stops.length) this.lines.push({ id, city, stops, points, indices });
     }
+    this.publicLines=this.lines.map(({id,city,stops})=>({id,city,stops}));
+    this.lineVersion=require('node:crypto').createHash('sha256').update(JSON.stringify(this.publicLines)).digest('hex').slice(0,12);
     for (const region of require('./dist/landmark-activities.js')) {
       const pickup = this.fleet.siteById.get(region.pickup), drop = this.fleet.siteById.get(region.drop);
       if (pickup && drop) this.cargo.push({ id: 'cargo:'+region.id, pickup, drop, name:'Доставка местного заказа' });
@@ -152,11 +154,11 @@ class TransportServices {
     this.replies.set(id, { id: command.id, status });
   }
 
-  snapshot(id, player, now=Date.now(), open=false) {
+  snapshot(id, player, now=Date.now(), open=false, knownLines) {
     const job = this.jobs.get(id);
     return {
       life: this.life?.snapshot(id,player,now,open),
-      lines: this.lines.map(({ id, city, stops }) => ({ id, city, stops })),
+      lineVersion:this.lineVersion, lines:knownLines===this.lineVersion ? undefined : this.publicLines,
       orders: this.cargo.filter((order) => player && distance(order.pickup, player) < 9000),
       job: job ? { order: job.order, van: job.van, expires: job.expires } : null,
       delivered: this.deliveries.get(id) || 0, serviceAck: this.replies.get(id) || null,

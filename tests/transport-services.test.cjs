@@ -14,6 +14,12 @@ test('shuttles board at mapped stops and drive both ways; delivery checks vehicl
   const fleet = new Fleet({ exitClear: clear });
   const services = new TransportServices(new NpcTransport(fleet));
   assert.equal(services.lines.length, 2);
+  const initial=services.snapshot('viewer',null);
+  assert.equal(initial.lines.length,2);
+  const repeat=services.snapshot('viewer',null,100,false,initial.lineVersion);
+  assert.equal(repeat.lines,undefined);
+  assert.deepEqual(services.snapshot('viewer',null,200,false,'stale').lines,initial.lines);
+  assert(JSON.stringify(initial).length-JSON.stringify(repeat).length>300);
   const line = services.lines[0], start = line.stops[0];
   const foot = { x: start.x + 3.2, y: start.y, angle: 0, mode: 'foot', health: 3 };
   services.update([foot], [], 100, 0.1);

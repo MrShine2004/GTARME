@@ -1635,7 +1635,7 @@
     }
     wanted = Object.hasOwn(wantedLabels, data.wanted?.stage) ? data.wanted : null;
   }
-  let transportServices = null;
+  let transportServices = null, knownLines, shuttleLines;
   let excursionCommand = null, excursion = {}, nearbySignature;
   const tours = (window.LandmarkActivities || []).flatMap(region => region.tours);
   const tourOf = id => tours.find(t => t.id === id);
@@ -1947,6 +1947,11 @@
     fleetById = new Map(data.vehicles.map((vehicle) => [vehicle.id, vehicle]));
     policeCalls = data.policeCalls || [];
     if (data.services) {
+      if(Array.isArray(data.services.lines)){
+        knownLines=data.services.lineVersion;
+        shuttleLines=data.services.lines;
+      }
+      data.services.lines=shuttleLines || [];
       transportServices = data.services;
       if (serviceCommand && data.services.serviceAck?.id === serviceCommand.id) {
         const messages = { loaded: 'Груз принят. Следуйте к точке разгрузки.', delivered: 'Груз доставлен.',
@@ -5059,7 +5064,7 @@
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,
           bodyAck, exploreCollisions: explorationCollision.checked, supplyMap: ammoSupplyMap ? 1 : undefined,
           vehicleId: passenger?.id || sharedVehicleId, vehicleCommand: vehicleCommand?.request,
-          serviceCommand, servicesOpen:!servicesMenu.hidden || undefined, excursion:excursionCommand || (lapGuide ? {guide:lapGuide.id} : undefined),
+          serviceCommand, knownLines, servicesOpen:!servicesMenu.hidden || undefined, excursion:excursionCommand || (lapGuide ? {guide:lapGuide.id} : undefined),
           exploring: sentExploration,
           liveCalendar: !sentExploration || explorationTime.value==='live' && explorationSeason.value==='live',
           exploreSpawn: sentExploration ? exploreSpawn : null,
