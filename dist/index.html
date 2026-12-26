@@ -62,6 +62,8 @@
   <script src="survival-view.js" defer></script>
   <script src="game-inventory.js" defer></script>
   <script src="battle-ui.js" defer></script>
+  <script src="world-volume.js" defer></script>
+  <script src="terrain-mesh.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -125,7 +127,8 @@
     <dialog id="gameMenu" class="map-overlay menu-overlay" aria-labelledby="gameMenuTitle" hidden>
       <div class="menu-content panel">
         <header class="menu-heading">
-          <h2 id="gameMenuTitle">Меню игры</h2>
+          <canvas id="menuLandscape" width="1120" height="232" aria-hidden="true"></canvas>
+          <div class="menu-identity"><h2 id="gameMenuTitle">GTA 7 <b>MP</b></h2><span id="menuRegion"></span></div>
           <button id="closeGameMenu" class="tool-button panel" type="button" aria-label="Закрыть меню">×</button>
         </header>
         <section aria-labelledby="gameModesTitle">
@@ -413,6 +416,16 @@
           <span>Спокойная камера</span><input id="calmCamera" type="checkbox" aria-describedby="calmHelp">
         </label>
         <small id="calmHelp">Держит игрока ближе к центру, убирает увод камеры при поворотах и уменьшает число частиц осадков.</small>
+        <label class="setting-row" for="worldDepth">
+          <span>Объём мира</span>
+          <select id="worldDepth" aria-describedby="depthHelp">
+            <option value="auto">По качеству графики</option>
+            <option value="flat">Плоский вид</option>
+            <option value="models">Объёмные модели</option>
+            <option value="terrain">Модели и рельеф</option>
+          </select>
+        </label>
+        <small id="depthHelp">Объёмный рельеф требует WebGL и данных высот. На онлайн-картах объём получают только модели.</small>
         <label class="setting-row" for="graphicsQuality">
           <span>Графика</span>
           <select id="graphicsQuality">

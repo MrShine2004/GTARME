@@ -321,3 +321,89 @@
 #battleClimate select { max-width:64%; min-height:40px; }
 #battleClimate small { display:block; line-height:1.4; color:var(--muted); }
 #battleApplyClimate { width:100%; margin-top:6px; }
+
+
+/* Pause screen */
+#gameMenu .menu-content {
+  --night: #101f28;
+  --control: #1c303a;
+  --muted: #b1c3c6;
+  --line: #ffffff20;
+  --accent: #ffb774;
+  --inset: clamp(12px, 3vw, 22px);
+  width: min(100%, 600px);
+  padding: var(--inset);
+  background: var(--night);
+  border: 1px solid #87b0b641;
+  border-radius: 17px;
+  box-shadow: 0 16px 64px #0006;
+}
+#gameMenu .menu-heading {
+  position: relative;
+  isolation: isolate;
+  min-height: clamp(96px,16vh,126px);
+  padding: 0 var(--inset);
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) 16px;
+  border-bottom: 1px solid #f3c28d44;
+}
+#menuLandscape {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 70% center;
+}
+#gameMenuTitle {
+  font: italic 950 2.45rem/1 system-ui,sans-serif;
+  letter-spacing: -.045em;
+  color: #fff6e6;
+  text-shadow: 0 2px 6px #09151b;
+}
+#gameMenuTitle b { color: #ffb577; }
+#menuRegion {
+  display:block;
+  max-width: 13em;
+  margin-top: 6px;
+  color: #ffe4c9;
+  font-size: .79rem;
+  font-weight: 650;
+  text-shadow: 0 1px 3px #000;
+}
+#closeGameMenu { align-self: flex-start; margin-top: 10px; background: #0c202bd9; }
+#gameModesTitle { font: 650 .71rem system-ui; letter-spacing: .13em; text-transform: uppercase; }
+#gameMenu .mode-card {
+  background: linear-gradient(113deg, var(--wash), transparent 86%), #192c36;
+  border-color: #b7d6df24;
+  border-radius: 11px;
+  position: relative;
+  gap: 5px;
+  padding: 13px 15px;
+}
+#gameMenu .mode-card strong { color: var(--ink); font-size: 1.01rem; }
+#gameMenu .mode-card:is(:hover, :focus-visible) { border-color: var(--ink); }
+#raceButton { --wash: #ff98511c; --ink: #ffbe88; }
+#explorationButton { --wash: #56d3c81c; --ink: #90e2d4; }
+#survivalButton { --wash: #c8d6791c; --ink: #d3dc99; }
+#battleButton { --wash: #d29fea1c; --ink: #e2bded; }
+#gameMenu .menu-utilities { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
+#gameMenu .menu-utilities > button { border-radius: 9px; margin:0; width:100%; min-width:0; }
+#gameMenu .camera-controls { grid-column:1/-1; justify-self:stretch; margin: 0; gap: 8px; }
+#gameMenu .camera-controls span { margin-right:auto; }
+#gameMenu .camera-controls button { min-width: 46px; }
+#gameMenu .menu-help { margin-top: 4px; color: var(--muted); }
+#depthHelp { display: block; color: var(--muted); line-height: 1.45; margin-bottom: 10px; }
+@media(max-width: 480px) {
+  #gameMenu .mode-card { padding: 10px; font-size: .89rem; }
+  #gameMenu .mode-card strong { font-size: .91rem; }
+  #gameMenuTitle { font-size: 1.85rem; }
+  #gameMenu .menu-utilities > button { font-size: .76rem; padding-inline: 5px; }
+  #menuLandscape { object-position: 61% center; }
+}
+@media(max-height: 590px) {
+  #gameMenu .menu-heading { min-height: 62px; margin-bottom: 9px; }
+  #gameMenuTitle { font-size: 1.45rem; }
+  #gameMenu .mode-card { min-height: 52px; padding-block: 7px; }
+  #gameMenu .mode-card small { display: none; }
+}

@@ -198,6 +198,8 @@ treeArt.drawTreeShadow = (...args) => {
   if (args[1] === tree.x && args[2] === tree.y) mark('tree-shadow');
   drawTreeShadow(...args);
 };
+const modelCar = sandbox.window.WorldVolume.car;
+sandbox.window.WorldVolume.car = (...args) => { mark('car'); modelCar(...args); };
 treeArt.drawCar = (...args) => { mark('car'); drawCar(...args); };
 for (const [transport, altitude] of [['helicopter', 3], ['plane', 32]]) {
   game.multiplayerPlayers.set(transport, { x: car.x, y: car.y, mode: 'transport', angle: 0, transport, altitude });
@@ -211,6 +213,7 @@ assert(painted('fill', '#e6ead8') >= 0 && painted('fill', '#e6ead8') < crown, 'a
 assert(painted('fill', '#eaf0e4') > crown, 'a high plane is above the canopy');
 assert(paintCalls[crown].detail > 0 && paintCalls[crown].detail < 0.75, 'the nearby crown still reveals the local car');
 paintCalls = null;
+sandbox.window.WorldVolume.car = modelCar;
 Object.assign(treeArt, { drawTree, drawTreeShadow, drawCar });
 game.multiplayerPlayers.clear();
 elements.explorationToggle.dispatch('click');

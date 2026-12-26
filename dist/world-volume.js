@@ -1,0 +1,237 @@
+// Orthographic models. Local +X is forward, +Y is the right side, Z is metres above ground.
+(() => {
+  'use strict';
+  const lift = 0.72;
+  function projection(angle, pitch = 0, roll = 0) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+    return (x, y, z) => {
+      const along = x * cp - (z * cr + y * sr) * sp;
+      const across = y * cr - z * sr;
+      const height = x * sp + (z * cr + y * sr) * cp;
+      return [c * along - s * across, s * along + c * across - lift * height];
+    };
+  }
+
+  function face(ctx, vertices, color, outline) {
+    ctx.beginPath();
+    ctx.moveTo(...vertices[0]);
+    for (let i = 1; i < vertices.length; i++) ctx.lineTo(...vertices[i]);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    if (outline) {
+      ctx.strokeStyle = outline;
+      ctx.stroke();
+    }
+  }
+
+  // Clockwise rings in screen coordinates. Only the near walls face the camera.
+  function walls(ctx, base, top, color, trim) {
+    for (let i = 0; i < base.length; i++) {
+      const j = (i + 1) % base.length;
+      const a = base[i], b = base[j], d = top[i];
+      if ((b[0]-a[0])*(d[1]-a[1]) <= (b[1]-a[1])*(d[0]-a[0])) continue;
+      const quad = [a,b,top[j],d];
+      face(ctx,quad,color);
+      if (trim) face(ctx,quad,trim);
+    }
+  }
+
+  function car(ctx, model, angle, options) {
+    const { pitch, roll } = options.tilt;
+    const project = projection(angle, pitch, roll);
+    const l = model.lengthM / 2, w = model.widthM / 2;
+    const high = model.bodyStyle === 'suv', short = high || /hatch|samara/i.test(model.bodyStyle);
+    const sill = high ? 1.03 : 0.88, roof = high ? 1.7 : 1.44;
+    const paint = options.color || '#b44232';
+    const ring = (rear, nose, width, z, bevel) => [
+      project(rear+bevel,-width,z), project(nose-bevel,-width,z), project(nose,-width+bevel,z),
+      project(nose,width-bevel,z), project(nose-bevel,width,z), project(rear+bevel,width,z),
+      project(rear,width-bevel,z), project(rear,-width+bevel,z)
+    ];
+    ctx.lineWidth = 0.045;
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = '#09121a85';
+    ctx.beginPath();
+    ctx.ellipse(0.1,0.22,l*1.12,w*1.28,angle,0,Math.PI*2);
+    ctx.fill();
+    if (options.nitro) {
+      for (const side of [-1,1]) face(ctx,[project(-l,side*w*0.52,0.24),project(-l-0.8,side*w*0.4,0.26),
+        project(-l,side*w*0.29,0.24)],'#68e3ff');
+    }
+    const axle = model.wheelbaseM / 2 || l * 0.61;
+    for (const x of [-axle,axle]) {
+      const steer = x > 0 ? options.steering : 0;
+      for (const side of [-1,1]) {
+        const [u,v] = project(x,side*w*0.92,0.06);
+        ctx.save();
+        ctx.translate(u,v);
+        ctx.rotate(angle+steer);
+        ctx.fillStyle = '#0c1116';
+        ctx.fillRect(-0.33,-0.15,0.66,0.3);
+        ctx.restore();
+      }
+    }
+    const base = ring(-l,l,w*0.96,0.19,0.18);
+    const belt = ring(-l,l,w,sill,0.17);
+    walls(ctx,base,belt,paint,'#06122266');
+    face(ctx,belt,paint,'#101d27');
+    // The projected sill overlaps the wheels. Show the hub on the near side.
+    const near = Math.cos(angle) >= 0 ? 1 : -1;
+    const visibility = Math.abs(Math.cos(angle));
+    if (visibility > 0.1) {
+      for (const x of [-axle,axle]) {
+        const [u,v] = project(x,near*w,0.22);
+        for (const [radius,fill] of [[0.29,'#10151d'],[0.17,'#94a3ab'],[0.07,'#303943']]) {
+          ctx.fillStyle=fill;
+          ctx.beginPath();
+          ctx.ellipse(u,v,radius,radius*visibility*0.72,angle,0,Math.PI*2);
+          ctx.fill();
+        }
+      }
+    }
+    // Paint the lamps across the bevels, including the fascia facing the camera.
+    for (const side of [-1,1]) {
+      for (const end of [-1,1]) {
+        const light = end > 0 ? (options.headlights ? '#fffbd0' : '#bed1d7') :
+          options.braking ? '#ff503c' : options.reversing ? '#fff8d8' : '#be3028';
+        face(ctx,[project(end*l,side*w*0.48,sill),project(end*(l-0.02),side*w*0.86,sill),
+          project(end*(l-0.19),side*w*0.9,sill),project(end*(l-0.14),side*w*0.48,sill)],light);
+        if (end*Math.sin(angle)>0) face(ctx,[project(end*l,side*w*0.47,sill),project(end*l,side*w*0.8,sill),
+          project(end*l,side*w*0.8,sill-0.18),project(end*l,side*w*0.47,sill-0.18)],light);
+      }
+    }
+    if (options.detail) {
+      // Door seam, chrome trim and recessed handles on the visible flank.
+      const side = near*w;
+      face(ctx,[project(-l*0.86,side,sill-0.09),project(l*0.82,side,sill-0.09),
+        project(l*0.82,side,sill-0.055),project(-l*0.86,side,sill-0.055)],'#c4e7f299');
+      for(const x of [-l*0.46,-0.13]) {
+        face(ctx,[project(x,side,sill-0.19),project(x+0.18,side,sill-0.19),
+          project(x+0.18,side,sill-0.13),project(x,side,sill-0.13)],'#ddded7');
+      }
+      face(ctx,[project(-0.15,side,sill),project(-0.12,side,sill),
+        project(-0.12,side,0.23),project(-0.15,side,0.23)],'#111d2988');
+    }
+    const bottom = ring(short?-l*0.93:-l*0.73,l*0.5,w*0.95,sill,0.1);
+    const top = ring(short?-l*0.79:-l*0.51,l*0.19,w*0.78,roof,0.09);
+    face(ctx,bottom,'#182736');
+    walls(ctx,bottom,top,'#24394a','#10182333');
+    const front = Math.sin(angle)>0;
+    const edge = front ? 2 : 6;
+    face(ctx,[bottom[edge],bottom[edge+1],top[edge+1],top[edge]],front?'#517183':'#354c59','#111d28');
+    for (const side of [-1,1]) {
+      if (side*Math.cos(angle)<0) continue;
+      face(ctx,[project(-0.22,side*w*0.95,sill),project(-0.09,side*w*0.95,sill),
+        project(-0.09,side*w*0.78,roof),project(-0.22,side*w*0.78,roof)],'#171c22');
+      face(ctx,[project(l*0.4,side*w,sill),project(l*0.32,side*w*1.22,sill),
+        project(l*0.25,side*w*1.2,sill),project(l*0.26,side*w,sill)],paint,'#121f2b');
+    }
+    face(ctx,top,paint,'#0e1e29');
+    face(ctx,top,'#ffffff25');
+    // A long reflected sky strip separates the glass from dark body colours.
+    face(ctx,[bottom[2],bottom[3],top[3],top[2]],'#90bccc65','#0e1e29');
+    face(ctx,[top[2],top[3],project(l*0.25,w*0.71,roof-0.09),project(l*0.25,-w*0.71,roof-0.09)],'#c0e0ec88');
+    face(ctx,[belt[1],belt[2],belt[3],belt[4],project(l*0.58,w*0.68,sill),project(l*0.58,-w*0.68,sill)],'#dceaff20');
+    if (options.detail) {
+      face(ctx,[top[0],top[1],project(l*0.12,-w*0.56,roof),project(-l*0.46,-w*0.56,roof)],'#ffffff54');
+      face(ctx,[belt[1],belt[2],project(l-0.28,-w*0.58,sill),project(l*0.51,-w*0.72,sill)],'#ffffff4d');
+      if (high) for (const side of [-1,1]) face(ctx,[
+        project(-l*0.7,side*0.61,roof+0.07),project(l*0.1,side*0.61,roof+0.07),
+        project(l*0.1,side*0.69,roof+0.07),project(-l*0.7,side*0.69,roof+0.07)],'#20313b');
+    }
+  }
+
+  function human(ctx, person, color, gait, variant, item) {
+    const crouch = person.gait === 'crouch';
+    const shoulder = (crouch ? 0.85 : 1.32) + Math.abs(gait)*0.16;
+    const project = projection(person.angle);
+    const coat = person.outerwear === 'raincoat' ? '#9a984f' : person.zombie ?
+      ['#767052','#904e41','#5b695d'][variant%3] : color;
+    const skin = person.zombie ? '#a4af81' : ['#e7c29b','#c3956d','#bc8761'][variant%3];
+    ctx.fillStyle='#06101780';
+    ctx.beginPath();
+    ctx.ellipse(0.04,0.09,0.42,0.26,person.angle,0,2*Math.PI);
+    ctx.fill();
+    ctx.lineCap='round';
+    function limb(start,end,width,fill) {
+      ctx.beginPath(); ctx.moveTo(...start); ctx.lineTo(...end);
+      ctx.lineWidth=width; ctx.strokeStyle=fill; ctx.stroke();
+    }
+    for(const side of [-1,1]) {
+      const foot = project(side*gait,side*0.15,0);
+      limb(foot,project(0,side*0.13,shoulder*0.58),0.19,'#28303f');
+      limb(foot,project(side*gait+0.15,side*0.15,0.03),0.17,'#151921');
+    }
+    const ring = (x,r,w,h) => [project(x-r,-w,h),project(x+r,-w,h),project(x+r,w,h),project(x-r,w,h)];
+    const hips=ring(0,0.14,0.19,shoulder*0.53), chest=ring(0.04,0.18,0.255,shoulder);
+    walls(ctx,hips,chest,coat,'#09162555');
+    face(ctx,chest,coat);
+    if(person.pack) face(ctx,ring(-0.23,0.12,0.21,shoulder-0.08),'#566044');
+    for(const side of [-1,1]) {
+      const hand = project(person.held ? 0.5 : person.zombie ? 0.48 : 0.14-side*gait,side*0.31,
+        shoulder-(person.held || person.zombie ? 0.08 : 0.45));
+      limb(project(0,side*0.25,shoulder),hand,0.16,coat);
+      limb(hand,hand,0.13,skin);
+    }
+    if(Array.isArray(item) && !person.zombie) {
+      ctx.save();
+      ctx.translate(...project(0,0,shoulder-0.08));
+      ctx.rotate(person.angle);
+      for(const [fill,x,y,w,h] of item) {
+        ctx.fillStyle=fill;ctx.fillRect(x,y,w,h);
+      }
+      ctx.restore();
+    }
+    const head=ring(0.12,0.15,0.15,shoulder+0.14), crown=ring(0.08,0.13,0.14,shoulder+0.39);
+    walls(ctx,head,crown,skin);
+    const hat = {police:'#243961',security:'#323744',worker:'#eab844'}[person.role];
+    ctx.lineWidth=0.035;
+    face(ctx,crown,hat || (person.zombie ? '#626750' : ['#47332f','#926246','#2b2626','#b1976d'][variant%4]),'#141d27');
+    if(hat) face(ctx,ring(0.25,0.09,0.12,shoulder+0.35),hat);
+  }
+  // Single still rendered at menu open, with the same model and paint as the scene.
+  function landscape(canvas, model, color) {
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(2,2);
+    const sky=ctx.createLinearGradient(0,0,0,94);
+    sky.addColorStop(0,'#36697a');
+    sky.addColorStop(0.52,'#ea9071');
+    sky.addColorStop(0.75,'#ffd392');
+    sky.addColorStop(1,'#476774');
+    ctx.fillStyle=sky;ctx.fillRect(0,0,560,116);
+    ctx.fillStyle='#ffdd98';ctx.beginPath();ctx.arc(362,51,31,0,Math.PI*2);ctx.fill();
+    for(let i=0;i<3;i++) {
+      const ridge=[[0,116]];
+      for(let x=0;x<=560;x+=8) ridge.push([x,47+11*i+Math.sin(x/47+i*3)*11+Math.cos(x/23+i)*5+Math.sin(x)*2]);
+      ridge.push([560,116]);
+      face(ctx,ridge,['#785866','#414959','#203947'][i]);
+    }
+    ctx.fillStyle='#537582';ctx.fillRect(0,73,560,43);
+    for(let i=0;i<26;i++){
+      ctx.fillStyle=i%3?'#e8947066':'#fbd99d99';
+      ctx.fillRect(326+Math.sin(i*81)*30,74+i*1.6,20+Math.sin(i*34)*16,1);
+    }
+    for(let x=0;x<560;x+=6) {
+      const h=7+Math.abs(Math.sin(x*5))*13+Math.cos(x/46)*10+(x>430?25:0);
+      if(x>231 && x<420)continue;
+      face(ctx,[[x-7,84],[x,83-h],[x+7,84]],'#112936');
+    }
+    face(ctx,[[0,84],[560,82],[560,116],[0,116]],'#142530');
+    const road=[[0,81],[560,86],[560,116],[0,98]];
+    face(ctx,road,'#334451');
+    for(let i=0;i<560;i+=50){
+      ctx.fillStyle='#d2bd9788';ctx.fillRect(i,88+i*0.026,32,1.3);
+    }
+    ctx.save(); ctx.translate(381,89);ctx.scale(22,22);
+    car(ctx,model,0.07,{color,tilt:{pitch:0,roll:0},detail:true,headlights:1,steering:0});
+    ctx.restore();
+    const shade=ctx.createLinearGradient(0,0,355,0);
+    shade.addColorStop(0,'#081921');shade.addColorStop(0.46,'#081921e6');shade.addColorStop(1,'#08192100');
+    ctx.fillStyle=shade;ctx.fillRect(0,0,560,116);
+    ctx.restore();
+  }
+  window.WorldVolume = { car, human, landscape };
+})();

@@ -58,7 +58,14 @@
   const defaultGraphics = compactTouch ? 'performance' : 'balanced';
   let graphics = graphicsProfiles[Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : defaultGraphics];
   const deviceRatio = () => Math.min(2, window.devicePixelRatio || 1);
-  const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55, 3.3, 4.25];
+  const depthSelect = byId('worldDepth');
+  const depthModes = ['auto', 'flat', 'models', 'terrain'];
+  const savedDepth = readPreference('hm-world-depth');
+  depthSelect.value = depthModes.includes(savedDepth) ? savedDepth : 'auto';
+  const volumeEnabled = () => depthSelect.value !== 'flat' &&
+    (depthSelect.value !== 'auto' || graphics !== graphicsProfiles.performance);
+  depthSelect.addEventListener('change', () => storePreference('hm-world-depth', depthSelect.value));
+  const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55, 3.3, 4.25, 5.6, 7.2];
   const speedValue = byId('speedValue');
   const speedDial = speedValue.closest('.dashboard');
   const gearValue = byId('gearValue');
@@ -965,6 +972,7 @@
     }
     return null;
   }
+  const terrainMesh = window.TerrainMesh.create(canvas, groundHeight, metersPerUnit);
   const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
   const measuredRadiance = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
   // Outside VIIRS coverage estimate urban glow only from loaded features.
@@ -1292,6 +1300,8 @@
       clearInput();
 
       gameMenu.hidden = false;
+      byId('menuRegion').textContent = byId('hudRegion').textContent;
+      window.WorldVolume.landscape(byId('menuLandscape'), carModels[selectedCar], carColor);
       gameMenu.showModal();
       closeGameMenu.focus();
     } else {
@@ -2689,7 +2699,7 @@
     const screenCenterY = viewportHeight * (viewportWidth < 580 ? 0.49 : 0.53);
     return {
       x: camera.x + (clientX - bounds.left - viewportWidth / 2) / camera.zoom,
-      y: camera.y + (clientY - bounds.top - screenCenterY) / camera.zoom,
+      y: camera.y + (terrainMesh.unproject((clientX-bounds.left)/viewportWidth, (clientY-bounds.top)/viewportHeight)*viewportHeight - screenCenterY) / camera.zoom,
     };
   }
 
@@ -3120,6 +3130,7 @@
       altitude: Math.min(115, flight.height), transport: 'plane' };
   }
 
+  let projectTerrain = false;
   function paintScene(dt, sun, direct = 0, cameraElapsed = dt) {
     headlamps.length = 0;
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
@@ -3155,6 +3166,7 @@
       else googleDriving.update(googleType(), imageryCamera);
     }
     const online = drivingSatellite.active || googleDriving.active;
+    projectTerrain = !online && !googleOnly && !altitude && depthSelect.value === 'terrain';
     if (!online && !googleOnly && imageryMode !== 'vector' && fallbackDue(performance.now(), worldFallbackAt)) {
       const margin = 384;
       localImagery.update([{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
@@ -3361,19 +3373,31 @@
     const model = carModels[options.model] || carModels.vaz;
     view.save();
     view.translate(vehicle.x, vehicle.y);
-    view.rotate(vehicle.angle);
-    view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
     const lightsOn = !vehicle.headlightsOff && (options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35));
     if (lightsOn && headlightStrength > 0.08) {
       const length = model.lengthM * 0.47 / metersPerUnit;
       headlamps.push({ x: vehicle.x + Math.cos(vehicle.angle) * length, y: vehicle.y + Math.sin(vehicle.angle) * length,
         angle: vehicle.angle, power: headlightStrength, range: 85 / metersPerUnit, half: 0.35 });
     }
+    // Keep headlamps outside the frame, but skip their off-screen body geometry.
+    if (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
+        Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/camera.zoom+9) {
+      view.restore();
+      return;
+    }
     const tilt = window.EnvironmentView.vehicleTilt(groundGrade(vehicle.x, vehicle.y), vehicle.angle);
     const detail=camera.zoom*ratio*model.lengthM/metersPerUnit>44 && graphics!==graphicsProfiles.performance;
-    art.drawCar(view, 0, 0, 0, { ...options, tilt, detail, steering:vehicle.steering||0,
+    const appearance = { ...options, tilt, detail, steering:vehicle.steering||0,
       wet:detail && activeWeather().wet>0.15, headlights: lightsOn ? headlightStrength : 0,
-      reversing: vehicle.speed < -0.4 || vehicle.reverse });
+      reversing: vehicle.speed < -0.4 || vehicle.reverse };
+    if (volumeEnabled() && camera.zoom*model.lengthM/metersPerUnit >= 14) {
+      view.scale(1/metersPerUnit, 1/metersPerUnit);
+      window.WorldVolume.car(view, model, vehicle.angle, appearance);
+    } else {
+      view.rotate(vehicle.angle);
+      view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
+      art.drawCar(view, 0, 0, 0, appearance);
+    }
     view.restore();
   }
 
@@ -3510,109 +3534,114 @@
     const down = streetRole && (person.phase === 'down' || person.health === 0);
     view.save();
     view.translate(person.x, person.y);
-    view.rotate(person.angle);
-    if (down) {
-      view.globalAlpha = 0.77;
-      view.scale(1.65, 0.82);
-    }
-    if (person.gait === 'crouch') view.scale(0.72, 0.85);
-    view.fillStyle = '#071116aa';
-    view.beginPath();
-    view.ellipse(-0.08, 0.18, 0.46, 0.34, 0, 0, tau);
-    view.fill();
     const variant = streetRole ? (person.look || 0) : String(person.id || color).split('')
       .reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
     const detailed=camera.zoom*ratio>11 && graphics!==graphicsProfiles.performance;
     const gait=down?0:person.step!=null?Math.sin(person.step)*0.22:walkCycle(person);
-    view.strokeStyle = warmTarget ? '#fa6436' : person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
-    view.lineWidth = 0.16;
-    view.lineCap = 'round';
-    view.beginPath();
-    view.moveTo(-0.10, -0.14);
-    view.lineTo(-0.39 + gait, -0.19);
-    view.moveTo(-0.10, 0.14);
-    view.lineTo(-0.39 - gait, 0.19);
-    view.stroke();
-    if(detailed){
-      view.fillStyle='#191e24';
-      view.fillRect(-0.41+gait,-0.27,0.24,0.15);
-      view.fillRect(-0.41-gait,0.12,0.24,0.15);
-    }
-    view.translate(Math.abs(gait)*0.12,gait*0.1);
-    view.rotate(gait*(person.held?0.12:0.36));
-    const raincoat = person.outerwear === 'raincoat';
-    if (person.pack) {
-      view.fillStyle = '#343f31';
-      view.fillRect(-0.44, -0.19, 0.31, 0.38);
-      view.fillStyle = '#798460';
-      view.fillRect(-0.43, -0.13, 0.12, 0.26);
-    }
-    view.fillStyle = warmTarget ? '#ffae49' :
-      person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : raincoat ? '#8d9d6c' : color;
-    view.beginPath();
-    view.ellipse(-0.07, 0, raincoat || person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
-    view.fill();
-    if(detailed && !warmTarget){
-      const shirt=view.fillStyle;
-      view.strokeStyle='#0c1525aa';view.lineWidth=0.045;view.stroke();
-      view.strokeStyle=shirt;view.lineWidth=0.19;
-      view.beginPath();
-      view.moveTo(-0.12,-0.16);view.lineTo(person.held?0.19:gait*0.52,-0.28);
-      view.moveTo(-0.12,0.16);view.lineTo(person.held?0.19:-gait*0.52,0.28);view.stroke();
-      view.fillStyle='#ffffff44';view.fillRect(-0.18,-0.22,0.08,0.39);
-      view.fillStyle='#14202b66';view.fillRect(-0.23,0.15,0.26,0.08);
-      view.lineWidth=0.115;
-    }
-    if (streetRole) {
-      view.strokeStyle = '#112028bc';
-      view.lineWidth = 0.07;
-      view.stroke();
-      view.lineWidth = 0.16;
-      if (streetRole === 'worker' || streetRole === 'police') {
-        view.fillStyle = streetRole === 'worker' ? '#e8c76a' : '#97c4e1';
-        view.fillRect(-0.19, -0.24, 0.08, 0.48);
+    const solid = volumeEnabled() && !down && !person.downed && !warmTarget && camera.zoom >= 5;
+    if (solid) {
+      window.WorldVolume.human(view, person, color, gait, variant, heldItemSprites[person.held]);
+    } else {
+      view.rotate(person.angle);
+      if (down) {
+        view.globalAlpha = 0.77;
+        view.scale(1.65, 0.82);
       }
-    }
-    const hands = person.held ? 0.48 : person.zombie ? 0.31 : 0.02;
-    view.strokeStyle = warmTarget ? '#ffd982' : person.zombie ? '#9d9a72' : '#caa482';
-    view.beginPath();
-    view.moveTo(-0.04, -0.19);
-    view.lineTo(hands + gait * 0.45, -0.32);
-    view.moveTo(-0.04, 0.19);
-    view.lineTo(hands - gait * 0.45, 0.32);
-    view.stroke();
-    view.fillStyle = warmTarget ? '#fff5cb' : person.zombie ? '#a3ab7b' : ['#e7c29b', '#c3956d', '#bc8761'][variant % 3];
-    view.beginPath();
-    view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
-    view.fill();
-    if(detailed && !warmTarget && !person.zombie){
-      view.fillStyle=raincoat?'#af9844':['#35292a','#74543b','#25212a','#998472','#c49b58'][variant%5];
-      view.beginPath();view.ellipse(0.113,0,raincoat?0.18:0.124,0.165,0,0,tau);view.fill();
-      view.fillStyle='#ffffff39';view.fillRect(0.08,-0.108,0.072,0.13);
-      if(person.pack){
-        view.fillStyle='#9ca678';view.fillRect(-0.42,-0.145,0.044,0.29);
-      }
-    }
-    if (streetRole === 'police' || streetRole === 'security' || streetRole === 'worker' && variant % 3 === 0) {
-      view.fillStyle = streetRole === 'worker' ? '#ddaa51' : streetRole === 'police' ? '#273c60' : '#363c39';
+      if (person.gait === 'crouch') view.scale(0.72, 0.85);
+      view.fillStyle = '#071116aa';
       view.beginPath();
-      view.ellipse(0.12, 0, 0.12, 0.17, 0, 0, tau);
+      view.ellipse(-0.08, 0.18, 0.46, 0.34, 0, 0, tau);
       view.fill();
-    }
-    if (!person.zombie && Object.hasOwn(heldItemSprites, person.held)) {
-      for (const [partColor, x, y, width, height] of heldItemSprites[person.held]) {
-        view.fillStyle = partColor;
-        view.fillRect(x, y, width, height);
+      view.strokeStyle = warmTarget ? '#fa6436' : person.zombie ? '#3d3935' : ['#263039', '#444e48', '#3e3744'][variant % 3];
+      view.lineWidth = 0.16;
+      view.lineCap = 'round';
+      view.beginPath();
+      view.moveTo(-0.10, -0.14);
+      view.lineTo(-0.39 + gait, -0.19);
+      view.moveTo(-0.10, 0.14);
+      view.lineTo(-0.39 - gait, 0.19);
+      view.stroke();
+      if(detailed){
+        view.fillStyle='#191e24';
+        view.fillRect(-0.41+gait,-0.27,0.24,0.15);
+        view.fillRect(-0.41-gait,0.12,0.24,0.15);
+      }
+      view.translate(Math.abs(gait)*0.12,gait*0.1);
+      view.rotate(gait*(person.held?0.12:0.36));
+      const raincoat = person.outerwear === 'raincoat';
+      if (person.pack) {
+        view.fillStyle = '#343f31';
+        view.fillRect(-0.44, -0.19, 0.31, 0.38);
+        view.fillStyle = '#798460';
+        view.fillRect(-0.43, -0.13, 0.12, 0.26);
+      }
+      view.fillStyle = warmTarget ? '#ffae49' :
+        person.zombie ? ['#605a45', '#774a42', '#50584d'][variant % 3] : raincoat ? '#8d9d6c' : color;
+      view.beginPath();
+      view.ellipse(-0.07, 0, raincoat || person.coat || person.baseLayer ? 0.33 : 0.27, 0.29, 0, 0, tau);
+      view.fill();
+      if(detailed && !warmTarget){
+        const shirt=view.fillStyle;
+        view.strokeStyle='#0c1525aa';view.lineWidth=0.045;view.stroke();
+        view.strokeStyle=shirt;view.lineWidth=0.19;
+        view.beginPath();
+        view.moveTo(-0.12,-0.16);view.lineTo(person.held?0.19:gait*0.52,-0.28);
+        view.moveTo(-0.12,0.16);view.lineTo(person.held?0.19:-gait*0.52,0.28);view.stroke();
+        view.fillStyle='#ffffff44';view.fillRect(-0.18,-0.22,0.08,0.39);
+        view.fillStyle='#14202b66';view.fillRect(-0.23,0.15,0.26,0.08);
+        view.lineWidth=0.115;
+      }
+      if (streetRole) {
+        view.strokeStyle = '#112028bc';
+        view.lineWidth = 0.07;
+        view.stroke();
+        view.lineWidth = 0.16;
+        if (streetRole === 'worker' || streetRole === 'police') {
+          view.fillStyle = streetRole === 'worker' ? '#e8c76a' : '#97c4e1';
+          view.fillRect(-0.19, -0.24, 0.08, 0.48);
+        }
+      }
+      const hands = person.held ? 0.48 : person.zombie ? 0.31 : 0.02;
+      view.strokeStyle = warmTarget ? '#ffd982' : person.zombie ? '#9d9a72' : '#caa482';
+      view.beginPath();
+      view.moveTo(-0.04, -0.19);
+      view.lineTo(hands + gait * 0.45, -0.32);
+      view.moveTo(-0.04, 0.19);
+      view.lineTo(hands - gait * 0.45, 0.32);
+      view.stroke();
+      view.fillStyle = warmTarget ? '#fff5cb' : person.zombie ? '#a3ab7b' : ['#e7c29b', '#c3956d', '#bc8761'][variant % 3];
+      view.beginPath();
+      view.arc(0.17, person.zombie ? 0.06 : 0, 0.16, 0, tau);
+      view.fill();
+      if(detailed && !warmTarget && !person.zombie){
+        view.fillStyle=raincoat?'#af9844':['#35292a','#74543b','#25212a','#998472','#c49b58'][variant%5];
+        view.beginPath();view.ellipse(0.113,0,raincoat?0.18:0.124,0.165,0,0,tau);view.fill();
+        view.fillStyle='#ffffff39';view.fillRect(0.08,-0.108,0.072,0.13);
+        if(person.pack){
+          view.fillStyle='#9ca678';view.fillRect(-0.42,-0.145,0.044,0.29);
+        }
+      }
+      if (streetRole === 'police' || streetRole === 'security' || streetRole === 'worker' && variant % 3 === 0) {
+        view.fillStyle = streetRole === 'worker' ? '#ddaa51' : streetRole === 'police' ? '#273c60' : '#363c39';
+        view.beginPath();
+        view.ellipse(0.12, 0, 0.12, 0.17, 0, 0, tau);
+        view.fill();
+      }
+      if (!person.zombie && Object.hasOwn(heldItemSprites, person.held)) {
+        for (const [partColor, x, y, width, height] of heldItemSprites[person.held]) {
+          view.fillStyle = partColor;
+          view.fillRect(x, y, width, height);
+        }
       }
     }
     view.restore();
     const health = person === pedestrian ? playerHealth : person.health;
     if (Number.isFinite(health) && (!streetRole || !down && health < person.maxHealth)) {
       view.fillStyle = '#17201dcc';
-      view.fillRect(person.x - 0.62, person.y - 0.9, 1.24, 0.16);
+      view.fillRect(person.x - 0.62, person.y - (solid ? 1.65 : 0.9), 1.24, 0.16);
       view.fillStyle = health > 1 ? '#8ee0a2' : '#f2bb6d';
       const length = streetRole ? clamp(health / person.maxHealth, 0, 1) * 1.11 : Math.max(0, health) * 0.37;
-      view.fillRect(person.x - 0.58, person.y - 0.86, length, 0.08);
+      view.fillRect(person.x - 0.58, person.y - (solid ? 1.61 : 0.86), length, 0.08);
     }
   }
 
@@ -5852,6 +5881,7 @@
       }
     }
 
+    terrainMesh.render(projectTerrain && !mapOpen, scene, camera);
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
