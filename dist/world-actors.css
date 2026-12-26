@@ -113,6 +113,10 @@
 .inventory-grid button { display: grid; align-content: center; justify-items: center; gap: .15rem; padding: .2rem; overflow-wrap: anywhere; font-size: clamp(.64rem, 1.6vw, .81rem); }
 .inventory-grid button[aria-pressed=true] { background: #445047; border-color: #ffd08f; }
 .inventory-grid button strong { color: #ffd197; }
+#fieldLocation {display:block;color:#ffcb98;margin-top:8px}
+#fieldSupplies:not([hidden]) {display:block;color:#f7ecd9;line-height:1.45;margin-bottom:8px}
+#fieldAdvice {font:500 14px/1.45 system-ui;color:#b9e6d9;margin:6px 0}
+#survivalCare button,#shelterTools button {padding:8px;margin:3px 0}
 .inventory-help, #inventoryFeedback { color: #bfd0cc; font-size: .78rem; }
 #inventorySource, .inventory-needs { margin-top: .65rem; padding-top: .6rem; border-top: 1px solid #53696e; }
 .is-on-foot .dashboard-middle, .is-on-foot .handling-bars { display: none; }

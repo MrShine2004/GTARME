@@ -12,6 +12,7 @@ const { seedPopulation, migrations, coordinates, streamResidents, supplyCount } 
 const { footstep, updateZombies } = require('./survival-ai.cjs');
 const { canSeeAcross } = require('./survival-apertures.cjs');
 const transport = require('./survival-transport.cjs');
+const work = require('./survival-work.cjs');
 const { emit, audible } = require('./survival-sound.cjs');
 const { nearestActor } = require('./actor-targeting.cjs');
 const { finishReload, weaponAction, pelletAngles } = require('./weapon-action.cjs');
@@ -224,7 +225,7 @@ function sees(room, a, b) {
     const ambient = ambientSight(a, light);
     const beam = viewBeam(a);
     const reach = beam > ambient && Math.cos(Math.atan2(b.y - a.y, b.x - a.x) - a.angle) >= 0.82 ? beam : ambient;
-    return distance(a, b) <= (a.inside ? 18 : reach) && visible(area, a, b);
+    return distance(a, b) <= (a.inside ? (room.shelter===a.inside && room.powerUntil>room.last ? 32 : 18) : reach) && visible(area, a, b);
   }
   if (a.inside && b.inside) return false;
   const building = area.byBuilding.get(a.inside || b.inside);
@@ -391,6 +392,8 @@ class Survival {
     if (!room) return;
     if (room.battle) return this.battleSessions.leave(room, id, now);
     const character = room.members.get(id);
+    delete character.evacuating;
+    work.cancel(character);
     this.unseat(room, character, room.last);
     character.move = { x: 0, y: 0 };
     character.reload = null;
@@ -504,6 +507,7 @@ class Survival {
     member.last = now;
     if (room.phase === 'lobby') return null;
     finishReload(member, now);
+    if(member.health<=0 && member.work) work.cancel(member,'Вы не смогли закончить действие.');
     const controls = data.survivalMove;
     const component = (value) => Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
     const pace = ['sprint', 'walk', 'slow', 'crouch'].includes(controls?.pace) ? controls.pace :
@@ -512,6 +516,7 @@ class Survival {
       ? controls.manualGear : undefined;
     member.move = { x: component(controls?.x), y: component(controls?.y), run: pace === 'sprint', pace,
       brake: controls?.brake === true, manualGear };
+    if(member.work && (member.move.x || member.move.y)) work.cancel(member,'Вы отошли. Материалы сохранены.');
     if (Number.isFinite(controls?.angle) && !member.vehicle) member.angle = controls.angle;
     if (command && typeof command.id === 'string' && command.id.length <= 64 && member.ack?.id !== command.id) {
       member.ack = { id: command.id, message: this.interact(room, member, command, now) };
@@ -549,7 +554,73 @@ class Survival {
       (member.drop.stage === 'plane' ? 'jump' : 'parachute') : command.action);
     if (member.downedUntil) return 'Вы сбиты. Напарник может помочь.';
     if (member.reviving && !['use', 'inspect'].includes(command.action)) delete member.reviving;
+    if(!room.battle && member.health<=0 && command.action==='distress'){
+      if(member.callUntil>now) return 'Позовите снова, когда пройдёт 20 секунд.';
+      member.callUntil=now+20000;
+      room.noises.set(member.id,{x:member.x,y:member.y,inside:member.inside,range:28,until:now+1800});
+      emit(room,member,'help-call',now,28);
+      return 'Вы зовёте на помощь. Вас могут услышать заражённые.';
+    }
     if (member.health <= 0) return 'Дождитесь помощи напарника.';
+    if (member.work) {
+      if(command.action==='cancel-work' || command.action==='dodge'){
+        work.cancel(member,'Работа прервана.');
+        if(command.action==='cancel-work') return member.workNote;
+      } else return 'Руки заняты. Отойдите, чтобы прервать работу.';
+    }
+    if(!room.battle && !member.vehicle && !member.evacuating){
+
+      if(command.action==='generator'){
+        const kind=!room.generator?'install':room.powerUntil>now?'stop':room.reserve?'start':'fill';
+        if(kind!==command.item) return 'Состояние изменилось. Проверьте генератор.';
+        if(kind!=='stop') return work.begin(room,member,kind,now,visible);
+        if(!work.atEntrance(room,member)) return 'Выйдите к входу.';
+        work.stop(room,now);
+        return 'Мотор заглушён. Остаток топлива сохранён.';
+      }
+      if(command.action==='pack-generator') return work.begin(room,member,'pack',now,visible);
+      if(command.action==='treat'){
+        const other=room.members.get(command.item);
+        if(!other || other===member) return 'Напарник недоступен.';
+        return work.begin(room,member,other.health && other.needs.wounds && member.bandage?'dress':'aid',now,visible,other);
+      }
+      if(command.action==='heal' || command.action==='use-item' && ['kits','bandage'].includes(command.item)){
+        return work.begin(room,member,command.item==='bandage'?'dress':'aid',now,visible,member);
+      }
+    }
+    if (!room.battle && command.action === 'carry'){
+      if(member.evacuating){
+        delete member.evacuating;
+        return 'Напарник на земле.';
+      }
+      const casualty=room.members.get(command.item);
+      if(!casualty || casualty===member || casualty.health>0 || casualty.vehicle || member.vehicle ||
+          casualty.inside!==member.inside || distance(member,casualty)>1.85 || !visible(room.area,member,casualty))
+        return 'Подойдите к упавшему напарнику.';
+      for(const helper of room.members.values()){
+        if(helper.evacuating===casualty.id || helper.work?.patient===casualty.id) return 'Напарнику уже помогают.';
+      }
+      member.evacuating=casualty.id;
+      return 'Несёте напарника. Отпустите его в безопасном месте через рюкзак.';
+    }
+    if(member.evacuating && !['door','flashlight','radio'].includes(command.action))
+      return 'Сначала опустите напарника через рюкзак.';
+    if(!room.battle && command.action==='record'){
+      const house=room.area.byBuilding.get(member.inside);
+      const cache=containerAt(room,house,member);
+      if(!house || !cache || member.container!==cache.key || command.code!==cache.key) return 'Осмотрите шкаф рядом.';
+      const notes=room.notes ||= new Map();
+      const stock=contents(room,cache);
+      const counts=Object.entries(stock).filter(([,n])=>n>0);
+      if(!counts.length){
+        notes.delete(cache.key);
+        return 'Запасов нет. Старая запись удалена.';
+      }
+      if(!notes.has(cache.key) && notes.size>=12) notes.delete(notes.keys().next().value);
+      notes.set(cache.key,{house:house.id,label:cache.store.label,seen:now,
+        items:Object.fromEntries(counts),from:member.name||'Выживший'});
+      return 'Записано на общей карте. Отметка показывает запас на момент осмотра.';
+    }
     if (!room.battle && command.action === 'radio') {
       if (!(room.powerUntil>now)) return 'Для связи нужен работающий генератор в убежище.';
       if (room.radio?.until>now+20000) return 'Канал занят. Повторите через несколько секунд.';
@@ -573,22 +644,14 @@ class Survival {
       return command.action === 'engine' ? (vehicle[key] ? 'Двигатель заглушён.' : 'Двигатель запущен.') :
         (vehicle[key] ? 'Фары выключены.' : 'Фары включены.');
     }
+    if(!room.battle && member.vehicle && (command.action==='heal' || command.action==='use-item' && ['kits','bandage'].includes(command.item))) return 'Выйдите из машины для перевязки.';
     if (member.vehicle && !['use-item', 'heal'].includes(command.action)) return 'Сначала выйдите из машины.';
-    if (!room.battle && command.action==='generator') {
-      if (!room.shelter || room.shelter!==member.inside) return 'Войдите в убежище группы.';
-      if (room.powerUntil>now) return 'Генератор уже работает.';
-      if (!(member.fuel>=1) || (!room.generator && !(member.scrap>=2))) return 'Нужна канистра и при первой сборке две детали.';
-      if (!room.generator) removeItem(member,'scrap',2);
-      removeItem(member,'fuel',1);
-      room.generator=true;
-      room.powerUntil=now+600000;
-      return 'Генератор запущен на 10 минут. Шум привлекает заражённых.';
-    }
     if (command.action === 'shelter') {
       const house = !room.battle && member.health > 0 && room.area.byBuilding.get(member.inside);
       if (!house?.door) return 'Чтобы выбрать убежище, войдите в дом.';
-      if (room.shelter!==house.id && room.powerUntil>now) return 'Сначала дождитесь остановки генератора.';
-      if (room.shelter!==house.id) room.generator=false;
+      if (room.shelter!==house.id && room.generator) return 'Сначала снимите генератор у входа в старое убежище.';
+      if(room.shelter!==house.id && [...room.members.values()].some(actor=>actor.work?.site && !actor.work.patient && actor.work.kind!=='brace'))
+        return 'Напарник работает у входа. Дождитесь окончания работ.';
       room.shelter = house.id;
       return 'Убежище группы отмечено на карте.';
     }
@@ -717,14 +780,7 @@ class Survival {
       }
       const ally = !room.battle && [...room.members.values()].find((other) => other !== member && other.health <= 0 &&
         member.inside === other.inside && distance(member, other) < 1.85);
-      if (ally && member.kits) {
-        member.kits--;
-        emit(room, member, 'kits', now);
-        member.using = { item: 'kits', until: now + 720 };
-        ally.health = 2;
-        ally.needs.wounds = 1;
-        return 'Напарник снова на ногах.';
-      }
+      if (ally && member.kits) return work.begin(room,member,'aid',now,visible,ally);
       const pile = room.ground.find((p) => !(p.availableAt > now) && p.inside === member.inside &&
         distance(p, member) <= 1.45 && visible(area, member, p));
       if (pile) return pickGround(room, member, pile, now);
@@ -750,6 +806,7 @@ class Survival {
       member.needs.wounds = 0;
       return 'Здоровье восстановлено.';
     }
+    if (!room.battle && command.action==='fortify') return work.begin(room,member,'brace',now,visible);
     if (command.action === 'fortify' && nearDoor && member.boards) {
       const count = room.boards.get(building.id) || 0;
       if (count >= 6) return 'Дверь уже укреплена.';
@@ -912,7 +969,11 @@ class Survival {
     prey.health = Math.max(0, prey.health - 1);
     prey.needs.wounds = Math.min(2, prey.needs.wounds + 1);
     emit(room, z, 'zombie-hit', now, 13);
-    if (!prey.health) this.unseat(room, prey, now);
+    if (!prey.health) {
+      delete prey.evacuating;
+      work.cancel(prey,'Ранение прервало действие.');
+      this.unseat(room, prey, now);
+    }
   }
 
   tick(now) {
@@ -946,9 +1007,21 @@ class Survival {
       const living = [...room.members.values()].filter((member) => member.health > 0);
       if (!living.length) { room.phase = 'lost'; continue; }
       for (const [id, noise] of room.noises) if (noise.until <= now) room.noises.delete(id);
+      for(const actor of room.members.values()){
+        if(actor.work) work.advanceWork(room,actor,now,visible,fits);
+      }
+      if(room.powerUntil && room.powerUntil<=now) work.stop(room,now);
       if(room.powerUntil>now && !room.noises.has('generator')){
         const door=area.byBuilding.get(room.shelter)?.door;
         if(door) room.noises.set('generator',{x:door.x,y:door.y,inside:null,range:46,until:Math.min(now+2000,room.powerUntil)});
+      }
+      if(!room.battle){
+        for(const v of room.fleet.vehicles.values()){
+          if(!(v.alarmUntil>now) || v.alarmAt>now || v.nextPulse>now) continue;
+          v.nextPulse=now+1200;
+          emit(room,v,'car-alarm',now,75);
+          room.noises.set('alarm:'+v.id,{x:v.x,y:v.y,inside:null,range:75,until:now+1500});
+        }
       }
       const noises = [...room.noises.values()].sort((a, b) => b.range - a.range);
       for (const member of living) {
@@ -968,7 +1041,10 @@ class Survival {
         const moon = sun.night > 0 && !member.inside ? moonlight(skyTime, lat, lon).intensity : 0;
         const light = lighting(localWeather || {}, sun, moon);
         const glow = light.urbanGlow > 0.01 && !member.inside ? light.urbanGlow * radianceGlow(radianceAt(at.x, at.y)) : 0;
-        member.visibility = Math.max(0.30, (1 - 0.68 * light.darkness + 0.21 * glow) *
+        const nearLight=room.powerUntil>now && room.shelter && !member.inside &&
+          distance(at,area.byBuilding.get(room.shelter).door)<14 && light.darkness>.3;
+        member.visibility = Math.max(0.30, (1 - 0.68 * light.darkness + (nearLight ? 0.41 : 0) +
+          (room.battle || now-room.started<300000 ? 0.21*glow : 0)) *
           (1 - 0.65 * (localWeather?.fogVisual || 0) - 0.21 * (localWeather?.snowVisual || 0)));
         if (now - member.last > 550) {
           member.moving = false;
@@ -979,7 +1055,14 @@ class Survival {
         if (!dodge) member.dodge = null;
         const { x, y } = dodge || member.move;
         const terrainPace = !member.inside && !member.vehicle && !dodge && (x || y) ? walkingFactor(gradeAt(at.x, at.y), x, y) : 1;
-        const step = dt * sustain(member, dt, localWeather) * terrainPace / Math.max(1, Math.hypot(x, y));
+        const victim=member.evacuating && room.members.get(member.evacuating);
+        if(member.evacuating && (!victim || victim.health>0 || member.vehicle || victim.inside!==member.inside ||
+            distance(victim,member)>1.9 || member.needs.stamina<4)) delete member.evacuating;
+        if(member.evacuating){
+          member.move.pace='slow';
+          member.needs.stamina=Math.max(0,member.needs.stamina-dt*(x||y?6:1));
+        }
+        const step = dt * (member.evacuating?0.68:1) * sustain(member, dt, localWeather) * terrainPace / Math.max(1, Math.hypot(x, y));
         if (!member.vehicle && (member.moving || dodge)) {
           const { x: beforeX, y: beforeY } = coordinates(area, member);
           if (dodge) {
@@ -988,6 +1071,7 @@ class Survival {
             for (let i = 0; i < pieces; i++) walk(member, x * length / pieces, y * length / pieces, room.closed, area, localWeather);
             member.gait = 'dodge';
           } else walk(member, x * step, y * step, room.closed, area, localWeather);
+          if(member.evacuating) Object.assign(victim,{x:member.x,y:member.y,inside:member.inside});
           const after = coordinates(area, member);
           member.moving = Math.hypot(after.x - beforeX, after.y - beforeY) > 0.005;
           if (member.moving) noises.push({ x: member.x, y: member.y, inside: member.inside, range: footstep(member) });
@@ -1004,7 +1088,7 @@ class Survival {
           }
           member.health = Math.max(0, member.health - damage);
           if (damage >= 0.25) member.needs.wounds = Math.min(2, member.needs.wounds + 1);
-          if (!member.health) this.unseat(room, member, now);
+          if (!member.health) {delete member.evacuating;this.unseat(room, member, now);}
         });
       if (room.battle && !room.battle.practiceUntil) continue;
       for (const vehicle of room.fleet.vehicles.values()) {
@@ -1024,6 +1108,11 @@ class Survival {
         room.nextZombieStep = now + 62;
         room.lastZombieStep = now;
         updateZombies(room, living, noises, now, zombieStep, this.zombieHooks);
+        for(const actor of living){
+          if(actor.work && actor.health<actor.work.health) work.cancel(actor,'Удар прервал работу.');
+          if(actor.health<=0) delete actor.evacuating;
+        }
+
       }
     }
   }
@@ -1116,7 +1205,8 @@ class Survival {
     const { origin } = area;
     const viewer = this.observer(room, self);
     const at = coordinates(area, viewer);
-    const sight = viewer.inside ? 18 : ambientSight(viewer, viewer.visibility ?? room.visibility);
+    const shelterLight=viewer.inside===room.shelter && room.shelter && room.powerUntil>room.last;
+    const sight = viewer.inside ? (shelterLight?32:18) : ambientSight(viewer, viewer.visibility ?? room.visibility);
     const beamSight = viewBeam(viewer);
     const entity = (actor) => {
       const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
@@ -1131,6 +1221,18 @@ class Survival {
       (actor === viewer || (actor.drop && viewer.drop ? distance(actor, viewer) <= 180 :
         !actor.drop && !viewer.drop && observable(actor))));
     const zombies = room.zombies.filter((actor) => actor.health > 0 && observable(actor));
+    let distress;
+    if(!room.battle && self.health>0){
+      for(const actor of room.members.values()){
+        if(actor.health>0 || !(actor.callUntil>room.last+8000)) continue;
+        const position=coordinates(area,actor);
+        const length=distance(position,at);
+        if(length>(actor.inside===self.inside?28:12) || distress && distress.range<=length) continue;
+        const angle=Math.atan2(position.y-at.y,position.x-at.x);
+        if(length>1 && area.wall(at.x,at.y,angle,length)!==null && length>10) continue;
+        distress={name:actor.name || 'Напарник',range:Math.round(length/5)*5,bearing:Math.round(angle*4/Math.PI)};
+      }
+    }
     const revealed = viewer.inside ? [viewer.inside] : area.nearDoors(near(viewer, 9)).filter((building) =>
       observable({ ...doorIn(building), inside: building.id }) || building.windows.some((shutter) =>
         room.openWindows.has(shutter.id) && observable({ x: shutter.x, y: building.height - 0.9, inside: building.id })))
@@ -1161,7 +1263,21 @@ class Survival {
         ...(viewer === self ? {} : { spectator: { ...at, angle: viewer.angle, inside: viewer.inside, vehicle: viewer.vehicle, id: viewer.id } }),
       } } : {}),
       population: { total: inStart ? room.initialResidents : local.length, residents: local.filter((z) => z.health > 0).length },
-      self: { ...entity(self), ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
+      self: { ...entity(self),
+        ...(distress && {distress}),
+        ...(!room.battle && self.health<=0 && {callWait:Math.max(0,Math.ceil(((self.callUntil||0)-room.last)/1000)),
+          assisted:[...room.members.values()].some(other=>other.evacuating===self.id || other.work?.patient===self.id)}),
+        ...(!room.battle && self.health>0 && !self.vehicle && {
+          carrying:self.evacuating,
+          casualty:team.find(actor=>actor!==self && actor.health<=0 && actor.inside===self.inside &&
+            distance(self,actor)<1.85 && visible(area,self,actor))?.id,
+          patient:team.find(target=>target!==self && !target.vehicle && target.inside===self.inside &&
+            distance(self,target)<=1.85 && (target.health<3 || target.needs?.wounds) && visible(area,self,target))?.id,
+          byDoor:!!self.inside && distance(self,doorIn(area.byBuilding.get(self.inside)))<1.65,
+        }),
+        ...(self.work ? {work:{label:work.jobs[self.work.kind].label,left:Math.max(0,self.work.until-room.last),
+          duration:work.jobs[self.work.kind].duration}} : self.noteUntil>room.last ? {workNote:self.workNote} : {}),
+        ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
         sight, beamSight, ...(self.drop ? { dropHeight: self.drop.height } : {}),
         ...(self.downedUntil ? { bleedTime: Math.max(0, self.downedUntil - room.last) } : {}),
         ...(self.reviving ? { reviveTime: Math.max(0, self.reviving.until - room.last) } : {}),
@@ -1174,7 +1290,13 @@ class Survival {
         reloading: Boolean(self.reload),
         dodgeReady: !self.vehicle && self.health > 0 && self.needs.stamina >= 14 && !(self.dodgeAt > room.last),
         inventory: Object.fromEntries(inventory(self).map((item) => [item, self[item]])), needs: { ...self.needs } },
-      ...(!room.battle && {outage:room.last-room.started>=300000,
+      ...(!room.battle && {notes:room.notes?.size ? [...room.notes.values()].map(({house,label,seen,items,from})=>{
+        const site=area.byBuilding.get(house);
+        return {x:site.door.x,y:site.door.y,place:site.name,label,seen,items,from};
+      }) : undefined,outage:room.last-room.started>=300000,
+        nearGenerator:work.atEntrance(room,self),reserve:Math.ceil((room.reserve||0)/1000),
+        ...(self.inside && {houseType:area.byBuilding.get(self.inside)?.name}),
+        ...(self.inside===room.shelter && room.shelter && {secured:room.closed.has(room.shelter),strength:room.boards.get(room.shelter)||0}),
         generator:!!room.generator,power:Math.max(0,Math.ceil(((room.powerUntil||0)-room.last)/1000)),
         radio:room.radio?.until>room.last ? room.radio : undefined,atShelter:!!room.shelter && self.inside===room.shelter}),
       shelter: room.shelter ? room.area.byBuilding.get(room.shelter)?.door : undefined, crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
@@ -1184,8 +1306,9 @@ class Survival {
         .map(({ key, x, y, inside, store }) => ({ key, x, y, inside, label: store.label })) } : {}),
       vehicles: room.fleet.snapshot(viewer.id, at, Math.max(sight, beamSight) + 1).vehicles
         .filter((vehicle) => vehicle.id === viewer.vehicle || !viewer.inside && observable({ ...vehicle, inside: null }))
-        .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage }) =>
+        .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage, alarmAt, alarmUntil }) =>
           ({ id, x, y, angle, speed, reverse: motion.speed < -0.1, gear: motion.gear ?? null, type, model, color, driver, seats, locked,
+            ...(alarmUntil>room.last && {alarm:room.last<alarmAt?'armed':'ringing'}),
             condition: Math.round(condition), fuel: Math.round(fuel), ramp, cage })),
       ...(includeBuildings ? { buildings } : {}), layout,
       searched: [...stateBuildings].filter(Boolean).flatMap((id) =>

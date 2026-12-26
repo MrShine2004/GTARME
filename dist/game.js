@@ -1411,10 +1411,17 @@
     if (!down.hidden) {
       byId('survivalDownText').textContent = survivalWorld.phase === 'lost' ?
         'Группа погибла. Можно выйти в меню и начать новую сессию.' :
-        'Вы без сознания. Напарник рядом может поднять вас аптечкой.';
+        self.assisted?'Напарник помогает вам. Дождитесь окончания.':
+        'Вы на земле. Вас можно унести и поднять аптечкой. Зов слышат и заражённые.';
+      const call=byId('survivalCall');
+      call.hidden=survivalWorld.phase==='lost' || !!self.assisted;
+      call.disabled=self.callWait>0;
+      const caption=self.callWait?'Повторить через '+self.callWait+' с':'Позвать на помощь';
+      if(call.textContent!==caption) call.textContent=caption;
     }
     if (!self) { if (!inventoryPanel.hidden) setInventory(false); return; }
     if (inventoryPanel.hidden) return;
+    byId('recordCache').hidden=!!survivalWorld.battle || !survivalWorld.container || !self.inside;
     const carried = Object.entries(self.inventory);
     const outerwear = survivalItems[self.outerwear]?.label;
     const values = { Weapon: equippedWeapon(self),
@@ -1457,11 +1464,22 @@
     if (self.reviveTime) return `Поднимаете напарника · ${Math.ceil(self.reviveTime / 1000)} с`;
     if (survivalWorld.battle?.flight) return 'Идёт высадка · ищите снаряжение';
     if (survivalWorld.battle) return battleUI.summary();
+    if(self.work) return self.work.label+' · '+(self.work.left/1000).toFixed(1)+' с · шаг отменит';
+    if(self.workNote) return self.workNote;
+    if(self.carrying) return 'Несёте напарника · опустить в рюкзаке';
+    if(self.distress){
+      const call=self.distress;
+      const direction=['востоке','юго-востоке','юге','юго-западе','западе','северо-западе','севере','северо-востоке'][(call.bearing+8)%8];
+      return call.name+' зовёт на помощь '+(call.range<5?'рядом':'на '+direction+' · около '+call.range+' м');
+    }
+    if(self.casualty) return 'Напарник упал · откройте рюкзак для эвакуации';
+    if(self.patient) return 'Рядом раненый · помощь в рюкзаке';
     if(survivalWorld.radio) return survivalWorld.radio.from+' · '+survivalWorld.radio.message+' · метка на карте';
+    if(!self.health && survivalWorld.phase!=='lost') return self.assisted?'Напарник рядом':'Позовите на помощь';
     const { phase, population } = survivalWorld;
     if (phase === 'lost') return 'Группа погибла';
     return population.residents ? `Местные заражённые: ${population.residents}` :
-      population.total ? 'Район зачищен' : 'Поблизости нет местных заражённых';
+      population.total ? 'Местные заражённые погибли · возможны орды' : 'Местные заражённые не замечены';
   }
 
   function receiveSurvival(state, pending, error, battlePacket = false) {
@@ -1765,7 +1783,7 @@
     const actor = activeActor(), place = locations.locate(actor.x,actor.y);
     const localTours = (window.LandmarkActivities || []).find(r=>r.id===place?.id)?.tours || [];
     const peers = [...multiplayerPlayers.values()].filter(p=>distance(actor.x,actor.y,p.x,p.y)<8000);
-    const signature = JSON.stringify([festival?.key,place?.id,Math.round(actor.x/10),Math.round(actor.y/10), {...excursion,game:excursion.game && [excursion.game.kind,excursion.game.end]},peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld]);
+    const signature = JSON.stringify([festival?.key,place?.id,Math.round(actor.x/10),Math.round(actor.y/10), {...excursion,game:excursion.game && [excursion.game.kind,excursion.game.end]},peers.map(p=>[p.id,p.name]),transportServices?.orders?.map(o=>o.id),!!survivalWorld,survivalWorld?.shelter,survivalWorld?.radio,survivalWorld?.notes]);
     if (signature===nearbySignature) return;
     nearbySignature=signature;
     nearbyList.replaceChildren();
@@ -1779,7 +1797,13 @@
     }
     if (survivalWorld) {
       if(survivalWorld.shelter) target('Убежище группы',survivalWorld.shelter);
+      if(survivalWorld.radio) target(survivalWorld.radio.message+' · '+survivalWorld.radio.from,survivalWorld.radio);
       else nearbyList.textContent='Войдите в дом и отметьте убежище в рюкзаке.';
+      for(const pin of survivalWorld.notes||[]){
+        const stock=Object.entries(pin.items).map(([id,count])=>survivalItems[id].label+' ×'+count).join(', ');
+        const clock=new Date(pin.seen).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+        target(pin.place+' · '+pin.label+' · '+pin.from+' в '+clock+' · '+stock,pin);
+      }
       return;
     }
     if (!battleUI.state && location.protocol!=='file:') {
@@ -2170,13 +2194,14 @@
     const stopped = vehicle.speed <= 1.05;
     const inventory = self.inventory;
     const signature = JSON.stringify([vehicle.id, vehicle.seats, vehicle.locked, stopped, vehicle.condition, vehicle.fuel,
-      ownSeat, self.health, inventory.scrap, inventory.fuel, self.equipment.hammer?.condition]);
+      ownSeat, self.health, vehicle.alarm, inventory.scrap, inventory.fuel, self.equipment.hammer?.condition]);
     if (signature === seatMenuSignature) return;
     seatMenuSignature = signature;
     const header = document.createElement('strong');
     header.textContent = vehicle.type === 'van' ? 'Грузовой фургон' : carModels[vehicle.model].name;
     const status = document.createElement('p');
     const details = [`Состояние ${vehicle.condition}%`, `топливо ${vehicle.fuel}%`];
+    if(vehicle.alarm) details.push(vehicle.alarm==='armed'?'Сирена на таймере':'Сирена включена');
     if (vehicle.ramp) details.push('усиленный отбойник');
     if (vehicle.cage) details.push('защитные решётки');
     status.textContent = details.join(' · ');
@@ -2198,6 +2223,8 @@
     }
     if (ownSeat >= 0) button('Выйти', 'release', ownSeat, !stopped);
     if (!vehicle.driver || ownSeat === 0) {
+      if(!survivalWorld.battle && ownSeat<0 && !vehicle.driver && !vehicle.alarm)
+        button('Отвлечь заражённых · сирена через 12 с · 1 металл','alarm',undefined,!stopped || !inventory.scrap || vehicle.locked);
       button('Заправить', 'refuel', undefined, !stopped || !inventory.fuel || vehicle.fuel >= 92);
       button('Ремонт', 'repair', undefined, !stopped || !inventory.scrap || !self.equipment.hammer?.condition || vehicle.condition >= 99);
     }
@@ -4238,6 +4265,12 @@
         ctx.fillStyle='#ff9974';ctx.font='bold 12px system-ui';
         ctx.fillText('⚑ '+message,left+x*scale,top+y*scale-14);
       }
+      if(full) for(const pin of survivalWorld.notes||[]){
+        if(left+pin.x*scale < -140 || left+pin.x*scale>mapWidth || top+pin.y*scale<0 || top+pin.y*scale>mapHeight) continue;
+        ctx.fillStyle='#9cf5db';
+        ctx.font='600 12px system-ui';
+        ctx.fillText('◇ '+pin.place,left+pin.x*scale,top+pin.y*scale+14);
+      }
       if (survivalWorld.shelter) {
         const {x,y}=survivalWorld.shelter;
         ctx.fillStyle='#ffe2a1'; ctx.font='bold 12px system-ui'; ctx.fillText('⌂ Убежище',left+x*scale,top+y*scale);
@@ -5543,16 +5576,62 @@
     byId('survivalLeave').hidden = !survivalWorld;
     updateSurvivalPace();
     const base=survivalWorld;
-    byId('shelterTools').hidden=!base || !!base.battle || !(base.atShelter || base.power);
-    if(base && !base.battle){
+    byId('survivalCare').hidden=!base || !!base.battle || !base.self.health;
+    byId('shelterTools').hidden=!base || !base.self.health || !!base.battle || !(base.nearGenerator || base.power);
+    if(base && !base.battle && !inventoryPanel.hidden){
+      const self=base.self;
+
+      const title=byId('fieldLocation');
+      const detail=byId('fieldSupplies');
+      const place=base.atShelter?'Убежище · '+(base.secured?'дверь закрыта':'вход открыт')+' · защита '+base.strength+'/6':
+        base.houseType || (base.nearGenerator?'Вход в убежище':'В пути');
+      if(title.textContent!==place) title.textContent=place;
+      if(!self.work && !self.workNote && base.shelter && !base.generator){
+        const bag=self.inventory;
+        const line='При себе · '+(bag.genset?'генератор':'нет генератора')+' · металл '+Math.min(2,bag.scrap||0)+
+          '/2 · '+(self.equipment.hammer?.condition?'молоток есть':'нет молотка')+' · '+(bag.fuel?'канистра есть':'нет топлива');
+        if(detail.textContent!==line) detail.textContent=line;
+        detail.hidden=false;
+      }else detail.hidden=true;
+      const note=byId('fieldAdvice');
+      const workshop=base.houseType==='Хозяйственное здание';
+      const advice=self.work ? self.work.label+' · '+(self.work.left/1000).toFixed(1)+' с. Движение или удар прервут действие.' :
+        self.workNote || self.carrying && 'Положите раненого в укрытии. На помощь с аптечкой уйдёт 4,3 с.' ||
+        self.casualty && !self.inventory.kits && 'Нет аптечки. Вынесите напарника из опасной зоны. Аптечки бывают в шкафах домов и медпунктах.' ||
+        self.patient && 'Бинт снимает рану. Чтобы поднять упавшего, нужна аптечка. Встаньте рядом и попросите прикрыть вас.' ||
+        base.atShelter && !base.secured && 'Дверь открыта. Закройте её изнутри у порога.' ||
+        base.atShelter && !base.strength && 'Одна доска укрепит закрытую дверь. С молотком защита прочнее. Удары услышат заражённые.' ||
+        base.power && 'Есть свет и связь. Шум у двери привлекает заражённых.' ||
+        !base.generator && workshop && 'Осмотрите верстак, стеллаж и ящик. Если рюкзак полон, запишите находку на карте прямо из контейнера.' ||
+        !base.shelter && 'Осмотрите дом. Выберите убежище, закройте дверь и укрепите её изнутри.' ||
+        !base.generator && 'В хозяйственном здании ищите генератор на стеллаже, молоток и два куска металлолома на верстаке. Установка снаружи у двери. Генератор весит 6,8 кг, канистру лучше нести отдельно.' ||
+        base.reserve && 'Бак заправлен. Запуск снаружи у входа в убежище.' ||
+        'Найдите канистру в хозяйственном здании. Заправка снаружи у входа.';
+      if(note.textContent!==advice) note.textContent=advice;
+      byId('stopWork').hidden=!self.work;
+      byId('braceDoor').disabled=!self.inventory.boards || !base.secured && !!base.atShelter;
+      const healing=byId('careFriend');
+      const companion=base.team.find(p=>p.id===self.patient);
+      const treatment=companion && (companion.health<=0?'Поднять · аптечка':self.inventory.bandage?'Перевязать · бинт':'Лечить · аптечка');
+      if(treatment && healing.textContent!==treatment) healing.textContent=treatment;
+      byId('careFriend').hidden=!self.patient || !!self.work || !!self.carrying;
+      const rescue=byId('carryFriend');
+      rescue.hidden=!(self.casualty || self.carrying) || !!self.work;
+      const caption=self.carrying?'Положить напарника на землю':'Вынести раненого';
+      if(rescue.textContent!==caption) rescue.textContent=caption;
+      byId('braceDoor').hidden=!self.byDoor || !!self.work;
+      byId('packGenerator').hidden=!base.nearGenerator || !base.generator || !!base.power || !!base.reserve;
+    }
+    if(base && !base.battle && !inventoryPanel.hidden){
       const gen=byId('generatorButton');
-      gen.hidden=!base.atShelter;
-      gen.disabled=!!base.power;
-      const label=base.power?'Генератор · '+base.power+' с':base.generator?'Заправить · 1 канистра':'Запустить · 2 детали и канистра';
+      gen.hidden=!base.nearGenerator;
+      gen.disabled=!!base.self.work;
+      gen.dataset.action=!base.generator?'install':base.power?'stop':base.reserve?'start':'fill';
+      const label=base.power?'Заглушить · '+base.power+' с':base.reserve?'Запуск · запас '+base.reserve+' с':base.generator?'Залить 1 канистру':'Установить генератор · 8,5 с';
       if(gen.textContent!==label) gen.textContent=label;
       byId('radioHelp').hidden=byId('radioDanger').hidden=!base.power;
     }
-    byId('markShelter').hidden = !survivalWorld?.self.inside || Boolean(survivalWorld.battle);
+    byId('markShelter').hidden = !base?.self.inside || !base.self.health || !!base.battle || base.atShelter;
     const nearbyWindow = survivalWorld?.self.health && survivalWorld.nearbyWindow;
     windowButton.hidden = !nearbyWindow;
     if (nearbyWindow) {
@@ -6392,7 +6471,14 @@
     satelliteSceneCache.clear();
     resize();
   });
-  byId('generatorButton').addEventListener('click',()=>requestSurvival('generator'));
+  byId('recordCache').addEventListener('click',()=>requestSurvival('record',survivalWorld?.container?.key));
+  byId('survivalCall').addEventListener('click',()=>requestSurvival('distress'));
+  byId('stopWork').addEventListener('click',()=>requestSurvival('cancel-work'));
+  byId('carryFriend').addEventListener('click',()=>requestSurvival('carry',null,survivalWorld?.self.casualty));
+  byId('careFriend').addEventListener('click',()=>requestSurvival('treat',null,survivalWorld?.self.patient));
+  byId('braceDoor').addEventListener('click',()=>requestSurvival('fortify'));
+  byId('packGenerator').addEventListener('click',()=>requestSurvival('pack-generator'));
+  byId('generatorButton').addEventListener('click',e=>requestSurvival('generator',null,e.currentTarget.dataset.action));
   byId('radioHelp').addEventListener('click',()=>requestSurvival('radio',null,'help'));
   byId('radioDanger').addEventListener('click',()=>requestSurvival('radio',null,'danger'));
   byId('markShelter').addEventListener('click', () => requestSurvival('shelter'));

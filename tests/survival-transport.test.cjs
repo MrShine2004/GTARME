@@ -44,6 +44,22 @@ test('each real settlement has accessible, bounded and model-diverse transport',
   }
 });
 
+test('a parked car can lure a horde after a delay and a passenger prevents arming',()=>{
+  const area=areaFor('kozmo'),fleet=createTransport(area,0);
+  const car=fleet.vehicles.values().next().value;
+  const actor=player('a',car);
+  const room={area,fleet,members:new Map([['a',actor]])};
+  const arm=()=>interactVehicle(room,actor,'alarm',car.id,null,1000);
+  car.passengers[1]='b';
+  arm();
+  assert.equal(actor.scrap,2);
+  delete car.passengers[1];
+  assert.match(arm(),/12/);
+  assert.equal(car.alarmAt,13000);assert.equal(car.alarmUntil,33000);
+  arm();
+  assert.equal(actor.scrap,1);
+});
+
 test('bumper, cage, and combined equipment come from room generation and cannot be installed by players', () => {
   const area = areaFor('kozmo');
   for (const [variant, expected] of [[0.2, [true, false]], [0.6, [false, true]], [0.95, [true, true]]]) {

@@ -167,13 +167,14 @@ function writeRoom(room, now) {
     code: room.code, publicRoom: room.publicRoom, region: room.area.id, level: room.level, seed: room.seed, phase: room.phase,
     started: room.started, lastActive: room.lastActive, initialResidents: room.initialResidents, serial: room.serial,
     migrationIndex: room.migrationIndex, shelter: room.shelter,
-    generator:!!room.generator, power:delay(room.powerUntil,now,600000),
+    generator:!!room.generator, reserve:delay(room.reserve,0,600000), power:delay(room.powerUntil,now,600000),
     hordeIn: delay(room.nextHorde, now, 600000), wandererIn: delay(room.nextWanderer, now, 600000),
     zombies: room.zombies.filter(({ health, block }) => health > 0 && !block).slice(0, maxZombies).map((z) => writeZombie(z, now)),
     clearedBlocks: [...(room.clearedBlocks || [])],
     ground: room.ground.slice(0, 80).map(({ x, y, inside, item, count, gear }) => ({
       x, y, inside, item, count, gear: compactGear(gearList(gear).map(({ rounds, condition }) => ({ rounds, condition }))),
     })),
+    notes:[...(room.notes||[])],
     stock: [...room.stock].map(([key, stock]) =>
       [key, Object.fromEntries(Object.entries(stock).filter(([, count]) => count > 0))]),
     storedGear: [...(room.storedGear || [])],
@@ -202,9 +203,20 @@ function readRoom(room, data, now) {
   if (typeof data.shelter === "string" && area.byBuilding.has(data.shelter)) room.shelter = data.shelter;
   if(room.shelter && data.generator===true){
     room.generator=true;
+    room.reserve=finite(data.reserve,600000) && !data.power ? data.reserve : 0;
     room.powerUntil=now+(finite(data.power,600000)?data.power:0);
   }
   room.searched = new Map(data.searched.filter(container).map((key) => [key, true]));
+  for(const entry of limit(data.notes,12)){
+    if(!Array.isArray(entry) || !container(entry[0])) continue;
+    const [key,note]=entry,[house,i]=split(key);
+    if(!note || !integer(note.seen,now) || !note.items) continue;
+    const stock=Object.fromEntries(Object.keys(items).filter(type=>integer(note.items[type],10000) &&
+      note.items[type]>0).map(type=>[type,note.items[type]]));
+    const author=typeof note.from==='string'?note.from.slice(0,32):'Выживший';
+    (room.notes ||= new Map()).set(key,{house,label:area.byBuilding.get(house).stores[i].label,
+      from:author,seen:note.seen,items:stock});
+  }
   room.stock = new Map();
   for (const entry of data.stock) {
     if (!Array.isArray(entry) || !container(entry[0]) || room.searched.has(entry[0]) ||

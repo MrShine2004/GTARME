@@ -179,6 +179,39 @@ async function main() {
         }
       }
     }
+    if(process.env.QUICK_SURVIVAL){
+      await evaluate("gameMenuButton.click();survivalButton.click();survivalCreate.click()");
+      await until(()=>evaluate("!inventoryButton.hidden"),20000);
+      await evaluate('inventoryButton.click()');
+      await until(()=>evaluate("!survivalInventory.hidden && fieldAdvice.innerText.includes('дом')"),10000);
+      await shot('shelter');
+      await metrics(390,844);
+      await sleep(900);
+      await shot('shelter-mobile');
+      assert(await evaluate("survivalInventory.scrollWidth<=survivalInventory.clientWidth+1"));
+      await tap('inventoryClose');
+      await until(()=>evaluate("survivalInventory.hidden"),5000);
+      if(process.env.QUICK_TIMINGS){
+        try {
+          await command('Emulation.setCPUThrottlingRate',{rate:4});
+          const survivalStats=await evaluate(`new Promise(resolve=>{
+            let previous,start;
+            const durations=[];
+            function sample(t){
+              start??=t;
+              if(previous) durations.push(t-previous);
+              previous=t;
+              if(t-start<5500) return requestAnimationFrame(sample);
+              durations.sort((a,b)=>a-b);
+              resolve({fps:Math.round(durations.length*1000/(t-start)),p95:Math.round(durations[Math.floor(durations.length*.95)]),
+                stalls:durations.filter(g=>g>100).length});
+            }
+            requestAnimationFrame(sample);
+          })`);
+          console.log('Survival, stationary, 390x844, CPU x4',survivalStats);
+        }finally{await command('Emulation.setCPUThrottlingRate',{rate:1});}
+      }
+    }
     assert.deepEqual(errors,[]);
     console.log('Quick play OK');
   } finally {

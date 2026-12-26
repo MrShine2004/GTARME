@@ -373,10 +373,17 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'inspect')))).map((r) => r.survival);
   assert.deepEqual(views[0].container.items, views[1].container.items);
   const contents = views[0].container.items;
+  await coop(survivors[0],{},'record',views[0].container.key);
+  const note=(await coop(survivors[1],{})).survival.notes[0];
+  assert.deepEqual(note.items,contents);
+  assert.equal(note.x,shelter.door.x);
   views = (await Promise.all(survivors.map((guest) => coop(guest, {}, 'loot', undefined, 'food')))).map((r) => r.survival);
   assert.deepEqual(views.map(({ self }) => self.inventory.food || 0).sort((a, b) => a - b), [0, contents.food]);
   views = (await Promise.all(survivors.map((guest) => coop(guest, {})))).map((r) => r.survival);
   assert(views.every(({ container }) => !container.items.food && container.items.water === contents.water));
+  assert(views.every(view=>view.notes[0].items.food===contents.food),'a notebook is a historical observation');
+  await coop(survivors[1],{},'record',views[1].container.key);
+  assert(!(await coop(survivors[0],{})).survival.notes[0].items.food);
   assert(views.every(({ phase }) => phase === 'active'));
   assert.deepEqual(views[0].population, views[1].population);
   assert(views[0].population.residents > 0, 'clients share one finite settlement population');

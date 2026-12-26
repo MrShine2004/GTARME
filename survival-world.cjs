@@ -17,7 +17,7 @@ const profiles = {
     ['Кухонная тумба', { food: 1, knife: 1 }], ['Полка', { water: 1, kits: 1 }],
   ] },
   work: { name: 'Хозяйственное здание', stores: [
-    ['Верстак', { hammer: 1, scrap: 2 }], ['Стеллаж', { boards: 2 }], ['Ящик', { fuel: 1, scrap: 1 }],
+    ['Верстак', { hammer: 1, scrap: 2 }], ['Стеллаж', { boards: 2, genset: 1 }], ['Ящик', { fuel: 1, scrap: 1 }],
   ] },
   shops: { name: 'Торговое здание', stores: [
     ['Полки', { food: 3, water: 2 }], ['Холодильник', { food: 2, water: 3 }], ['Ящики', { boards: 2 }],

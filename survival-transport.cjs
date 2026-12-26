@@ -305,6 +305,18 @@ function interactVehicle(room, member, action, vehicleId, seat, now) {
   if (!target || distance(target, member) > boardingRange(target)) return '';
   if (target !== ride && !clearApproach(area, member, target)) return '';
   if (target.speed > 1.05 && action !== 'access') return 'Сначала остановите машину.';
+  if(action==='alarm' && !room.battle){
+    if(ride || target.driver || target.locked || Object.keys(target.passengers).length) return 'Нужна открытая пустая машина.';
+    if(target.alarmUntil>now) return 'Таймер уже установлен.';
+    if(target.condition<10 || target.alarmCooldown>now) return 'Аккумулятор разряжен или повреждён.';
+    if(!member.scrap) return 'Нужен металлолом для контакта.';
+    member.scrap--;
+    target.alarmAt=now+12000;
+    target.alarmUntil=now+32000;
+    target.alarmCooldown=now+180000;
+    emit(room,member,'repair',now,7);
+    return 'Через 12 с зазвучит сирена. Уходите с линии обзора.';
+  }
   if (action === 'repair' || action === 'refuel') {
     if (target.driver && target.driver !== member.id) return 'Работы может выполнять только водитель или игрок у свободной машины.';
     if (action === 'refuel') {

@@ -396,7 +396,8 @@ test('an idle archived world can be resumed after a month and a restart', async 
   vehicle.fuel = 35;
   const key = join.buildings[0].id + ':0';
   room.stock.set(key,{ammo:4});
-  room.shelter=join.buildings[0].id;
+  room.notes=new Map([[key,{house:join.buildings[0].id,items:{ammo:5},seen:time,from:'Саша'}]]);
+  room.shelter=join.buildings[0].id;room.generator=true;room.reserve=245000;
   room.members.get('one').ammo = 6;
   server.leave('one',time);
   server.tick(later);
@@ -412,6 +413,8 @@ test('an idle archived world can be resumed after a month and a restart', async 
   assert.equal(snapshot.self.inventory.ammo,6);
   const restored = back.membership.get('two');
   assert.equal(restored.stock.get(key).ammo,4);
+  assert.equal(restored.notes.get(key).items.ammo,5);
   assert.equal(restored.shelter,room.shelter);
+  assert(restored.generator);assert.equal(restored.reserve,245000);
   assert.equal(restored.fleet.vehicles.get(vehicle.id).fuel,35);
 });

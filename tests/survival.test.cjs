@@ -3,6 +3,17 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const Survival = require('../survival.cjs');
+function completeWork(service,actor,clock){
+  assert(actor.work,'expected a running action');
+  const end=actor.work.until;
+  while(clock<end){
+    clock=Math.min(end,clock+250);
+    actor.last=clock;
+    service.tick(clock);
+  }
+  assert(!actor.work);
+  return clock;
+}
 const { buildingsIn } = require('../building-geometry.cjs');
 const { toWorld, rotation } = require('../dist/room-geometry.js');
 const { areaFor } = require('../survival-areas.cjs');
@@ -13,29 +24,108 @@ const items = require('../dist/survival-items.js');
 const { coordinates, streamResidents, supplyCount, migrations, drySegment } = require('../survival-population.cjs');
 const { loadTransport, worldSite } = require('../survival-transport.cjs');
 
-test('shared generator consumes inventory and powers team radio',()=>{
-  const service=new Survival(), now=10000;
-  const initial=service.sync('a',{survivalCommand:{id:'1',action:'create'}},now,true);
-  service.sync('b',{survivalCommand:{id:'2',action:'join',code:initial.code}},now,true);
+test('a crew recovers a heavy generator, repairs it outdoors and decides when to risk noise',()=>{
+  const service=new Survival();
+  let time=10000;
+  const initial=service.sync('a',{survivalCommand:{id:'1',action:'create'}},time,true);
+  service.sync('b',{survivalCommand:{id:'2',action:'join',code:initial.code}},time,true);
   const room=service.membership.get('a'), a=room.members.get('a'), b=room.members.get('b');
-  const house=initial.buildings.find(h=>h.door);
-  Object.assign(a,{inside:house.id,x:2,y:2,fuel:2,scrap:2});
-  const act=(m,action,t=now)=>service.interact(room,m,{action},t);
+  const [house]=combatTestRooms(room);
+  const act=(m,action,item)=>service.interact(room,m,{action,item},time);
+  Object.assign(a,{inside:house.id,x:2,y:2,fuel:2,scrap:2,genset:1,hammer:1});
+  a.gear.hammer={condition:85};
   act(a,'shelter');
-  act(b,'generator');
-  assert(!room.generator);
-  act(a,'generator');act(a,'generator');
-  assert.equal(a.fuel,1);assert.equal(a.scrap,0);
-  act(b,'radio');
-  service.tick(now+150);
+  assert.match(act(a,'generator','install'),/наружу/);
+  const outdoors={x:house.door.x,y:house.door.y,inside:null};
+  Object.assign(a,outdoors);Object.assign(b,outdoors);
+  room.zombies=[];
+  assert(service.snapshot(room,a).nearGenerator);
+  act(a,'generator','install');
+  assert(a.work);
+  a.move.x=1;service.tick(time+=80);a.move.x=0;
+  assert(!a.work && a.genset===1 && a.scrap===2);
+  Object.assign(a,outdoors);
+  act(a,'generator','install');
+  assert.match(act(b,'generator','install'),/молоток|Напарник/);
+  time=completeWork(service,a,time);
+  assert(room.generator && !room.powerUntil);
+  assert.equal(a.genset,0);assert.equal(a.gear.hammer.condition,80);
+  act(a,'generator','fill');
+  time=completeWork(service,a,time);
+  assert.equal(a.fuel,1);
+  assert.equal(room.reserve,600000);
+  assert.match(act(b,'radio'),/нужен/);
+  b.last=time;
+  act(b,'generator','start');
+  time=completeWork(service,b,time);
   assert(room.noises.has('generator'));
+  act(b,'radio');
   assert(service.snapshot(room,a).radio);
   assert(service.snapshot(room,b).power>0);
-  assert.match(act(b,'radio',now+600001),/нужен/);
-  act(a,'generator',now+600001);
-  assert.equal(a.fuel,0);
+  time+=25000;
+  act(a,'generator','stop');
+  assert.equal(room.reserve,575000);
+  assert(!room.noises.has('generator'));
+  assert.match(act(b,'radio'),/нужен/);
+  act(a,'generator','start');
+  time=completeWork(service,a,time);
+  assert.equal(a.fuel,1);
+  assert.equal(room.powerUntil-time,575000);
+  act(b,'generator','stop');
+  room.powerUntil=time+200;
+  room.zombies=[];
+  service.tick(time+=250);
+  assert(!room.powerUntil && !room.noises.has('generator'));
+  Object.assign(a,outdoors);
+  Object.assign(a,{genset:0,hammer:1,scrap:0,boards:0});
+  act(a,'pack-generator');
+  time=completeWork(service,a,time);
+  assert(room.generator && !a.genset);
+  assert.match(a.workNote,/Освободите место/);
+  assert.match(act(a,'give','fuel'),/передан/);
+  assert.equal(b.fuel,1);
+  act(a,'pack-generator');
+  time=completeWork(service,a,time);
+  assert(!room.generator,a.workNote);
+  assert.equal(a.genset,1);
 });
 
+test('evacuation shares a casualty, occupies both hands and requires actual uninterrupted aid',()=>{
+  const service=new Survival();
+  let time=10000;
+  const join=service.sync('a',{survivalCommand:{id:'1',action:'create'}},time,true);
+  for(const id of ['b','c']) service.sync(id,{survivalCommand:{id,action:'join',code:join.code}},time,true);
+  const room=service.membership.get('a'), [a,b,c]=room.members.values();
+  room.zombies=[];
+  Object.assign(a,{kits:1,bandage:1});
+  Object.assign(b,{health:0,x:a.x,y:a.y,inside:a.inside});
+  Object.assign(c,{x:a.x,y:a.y,inside:a.inside,kits:1});
+  const act=(m,action,item)=>service.interact(room,m,{action,item},time);
+  assert.equal(service.snapshot(room,a).self.casualty,'b');
+  act(b,'distress');
+  assert.equal(room.noises.get(b.id).range,28);
+  assert(service.snapshot(room,c).self.distress);
+  assert.match(act(b,'distress'),/20/);
+  act(a,'carry','b');
+  assert(service.snapshot(room,b).self.assisted);
+  assert.match(act(c,'carry','b'),/уже/);
+  assert.match(act(a,'fire'),/опустите/);
+  a.move.x=1;
+  service.tick(time+=130);
+  assert.equal(b.x,a.x);assert.equal(b.y,a.y);
+  a.move.x=0;act(a,'carry');
+  act(a,'treat','b');
+  assert(a.work);
+  assert.match(act(c,'treat','b'),/уже/);
+  a.health=2;service.tick(time+=90);
+  assert(!a.work && a.kits===1);
+  act(a,'treat','b');
+  time=completeWork(service,a,time);
+  assert.equal(b.health,2);assert.equal(a.kits,0);
+  act(a,'treat','b');
+  time=completeWork(service,a,time);
+  assert.equal(b.needs.wounds,0);assert.equal(a.bandage,0);
+});
 test('remote players share found vehicles and receive hordes on checked local routes', () => {
   const service = new Survival();
   const town = district.settlements.find(({ name }) => name === 'Оршанка');
@@ -309,7 +399,10 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   assert.equal(send('second', 'use').self.inventory.jacket, 1);
   Object.assign(a, { health: 2, boards: 1, food: 1, jacket: 1, water: 1, shells: 1 });
   a.needs.wounds = 1;
-  assert.equal(send('first', 'use-item', { item: 'kits' }).self.needs.wounds, 0);
+  assert(send('first','use-item',{item:'kits'}).self.work);
+  assert.equal(a.health,2);
+  now=completeWork(service,a,now);
+  assert.equal(a.needs.wounds,0);
   a.kits = 1;
   assert.equal(Object.keys(service.snapshot(room, a).self.inventory).length, 8);
   Object.assign(a, { x: 2, y: 4.2, inside: workshop.id });
@@ -317,7 +410,11 @@ test('survival items are shared, use real slots and affect stamina, injuries and
   a.food = a.water = a.boards = a.jacket = 0;
   assert.equal(send('first', 'use').self.inventory.hammer, 1);
   Object.assign(a, { x: workshop.width / 2, y: workshop.height - 0.9 });
-  assert.equal(send('first', 'fortify').fortifications[workshop.id], 4);
+  room.zombies=[]; // Isolate completed construction from the combat interruption tests.
+  room.closed.add(workshop.id);
+  assert(send('first','fortify').self.work);
+  now=completeWork(service,a,now);
+  assert.equal(room.boards.get(workshop.id),4,a.workNote);
 });
 
 test('guns require the right ammunition and melee condition remains with transferred gear', () => {
@@ -578,7 +675,10 @@ test('new provisions and medical supplies change real needs and rainwear protect
   assert.equal(explorer.needs.thirst, 79);
   assert.equal(send('explorer', 'use-item', { item: 'snacks' }).self.needs.fed, 80);
   assert.equal(explorer.needs.stamina, 69);
-  assert.equal(send('explorer', 'use-item', { item: 'bandage' }).self.needs.wounds, 1);
+  assert(send('explorer','use-item',{item:'bandage'}).self.work);
+  assert.equal(explorer.needs.wounds,2);
+  now=completeWork(service,explorer,now);
+  assert.equal(explorer.needs.wounds,1);
   assert.equal(explorer.health, 2);
   assert.equal(send('explorer', 'equip', { item: 'raincoat' }).self.outerwear, 'raincoat');
   partner.needs.warmth = explorer.needs.warmth;
@@ -723,9 +823,16 @@ test('players share a real-map shelter and sound can draw a resident through a b
   Object.assign(a, { x: 5, y: 7.1 });
   assert(request('alpha', 'door').closed.includes(building.id));
   assert(!request('alpha', 'door').closed.includes(building.id));
-  assert.equal(request('alpha', 'fortify').fortifications[building.id], 3);
+  assert.match(request('alpha','fortify').self.ack.message,/закройте/);
+  request('alpha','door');
+  assert(request('alpha','fortify').self.work);
+  now=completeWork(service,a,now);
+  assert.equal(room.boards.get(building.id),3);
   Object.assign(b, { x: 5, y: 6.5, health: 0 });
-  assert.equal(request('alpha', 'use').team.find((m) => m.id === 'beta').health, 2);
+  assert(request('alpha','use').self.work);
+  assert.equal(b.health,0);
+  now=completeWork(service,a,now);
+  assert.equal(b.health,2);
 
   const zombie = { id: 800, ...door, inside: null, attack: 0, health: 2, resident: true };
   Object.assign(a, { pistol: 1, weapon: 'pistol' });
