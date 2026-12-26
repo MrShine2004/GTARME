@@ -113,7 +113,12 @@
   function create(context) {
     const master = context.createGain();
     master.gain.value = 0;
-    master.connect(context.destination);
+    // One shared acoustic path instead of a filter for every clip and every footstep.
+    const environment = context.createBiquadFilter();
+    environment.type = 'lowpass';
+    environment.frequency.value = Math.min(19500, context.sampleRate*0.46);
+    environment.Q.value = -3;
+    master.connect(environment).connect(context.destination);
     const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
     const data = noise.getChannelData(0);
     let low = 0;
@@ -152,6 +157,26 @@
     const cache = new Map(), pending = [], loops = new Map();
     let activeMotor, activeRoll, activePower;
     const remoteState = {};
+    let lastSource, lastDistance, radialSpeed = 0, lastCut = false;
+    function passBy(source, dt) {
+      // Filter the derivative of sampled network positions. Never interpret
+      // switching to a different nearest driver or a teleport as acceleration.
+      if (!Number.isFinite(source?.distanceM)) {
+        lastDistance = null;
+        radialSpeed = 0;
+        return 1;
+      }
+      const delta = lastDistance - source.distanceM;
+      if (lastDistance == null || lastSource !== source.id || dt <= 0 || dt > 0.25 || Math.abs(delta)>5) {
+        radialSpeed = 0;
+      } else {
+        const velocity = Math.max(-40,Math.min(40,delta/dt));
+        radialSpeed += (velocity-radialSpeed)*(1-Math.exp(-dt/0.115));
+      }
+      lastDistance = source.distanceM;
+      lastSource = source.id;
+      return 343/(343-radialSpeed);
+    }
     let loading = 0, voices = 0, warmed = false, stepIndex = 0;
     function pump() {
       while (loading < 2 && pending.length) {
@@ -290,12 +315,16 @@
       }
     }
 
-    function update({ dt, volume, type, speed, model, engineState, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
+    function update({ dt, volume, type, speed, model, lateralSpeed=0, engineState, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
       shotMix=limit(shotLevel);
       enclosed=!!indoor;
       time += dt;
       aim(master.gain, volume * 0.75);
       const distant = !type && remote;
+      const doppler = passBy(distant,dt);
+      const cabin = type === 'car' || type === 'van' || type === 'tractor';
+      const cutoff = indoor ? 3200 : cabin ? 5600 : 19500;
+      aim(environment.frequency, Math.min(cutoff,context.sampleRate*0.46), 0.16);
       const bearing=distant && distant.pan || 0;
       if(motor.pan){
         aim(motor.pan.pan,bearing,0.07);
@@ -316,8 +345,8 @@
         profile ? limit((distant ? remote.speed : speed) / (spec?.[4] || 32)) : 0;
       if (profile) {
         const base = profile[0] * (1 + revs * 1.48 + (throttle && !distant ? 0.17 : 0));
-        aim(motor.source.frequency, base);
-        aim(harmonic.source.frequency, base * 1.99);
+        aim(motor.source.frequency, base * doppler);
+        aim(harmonic.source.frequency, base * 1.99 * doppler);
         aim(motor.filter.frequency, profile[1] + revs * 95);
         aim(harmonic.filter.frequency, profile[1] * 1.7);
       }
@@ -328,6 +357,9 @@
       activeMotor = nextMotor;
       const load = throttle && !distant ? 0.11 : 0;
       const demand = drive ? drive.load : load;
+      const cutting = Boolean(drive?.cut > 0 && !distant);
+      if (cutting && !lastCut && volume && speed > 2) hit('latch',0.032 + demand*0.018,0,0.72);
+      lastCut = cutting;
       const shift = drive?.cut > 0 ? 0.63 : 1;
       const power = drive ? limit(revs * 1.8 + demand * 0.32) * (0.22 + demand * 0.78) : 0;
       // Keep the loaded loop through shifts and small throttle fluctuations.
@@ -336,15 +368,19 @@
       if (activePower && activePower !== nextPower) bed(activePower, 0);
       activePower = nextPower;
       const loaded = activePower && bed(activePower, engine * shift * power * (activePower === 'rev' ? 1.4 : 2.45),
-        (0.61 + revs * 0.84) * car[2], bearing);
+        (0.61 + revs * 0.84) * car[2] * doppler, bearing);
       const captured = activeMotor && (car ?
         bed(activeMotor, engine * car[3] * shift * (0.86 + demand * 0.44 - (loaded ? power * 0.62 : 0)),
-          car[2] * (0.92 + 1.55 * Math.sqrt(revs)), bearing) :
-        bed(activeMotor, engine * spec[3], spec[1] + spec[2] * (revs + load), bearing));
+          car[2] * (0.92 + 1.55 * Math.sqrt(revs)) * doppler, bearing) :
+        bed(activeMotor, engine * spec[3], (spec[1] + spec[2] * (revs + load)) * doppler, bearing));
       aim(motor.gain.gain, captured ? 0 : engine);
       aim(harmonic.gain.gain, captured ? 0 : engine * 0.24);
       const roll = rolling[type];
-      aim(tyres.filter.frequency, roll?.[0] || (surface === 'pavement' ? 420 : 660));
+      const loose = surface === 'gravel' || surface === 'grass';
+      const snowy = surface === 'snow' || surface === 'slush';
+      const slip = cabin ? limit((lateralSpeed-0.8)/5)*limit(speed/6) : 0;
+      const scrub = slip*(snowy ? 0.023 : loose ? 0.037 : 0.052);
+      aim(tyres.filter.frequency, roll?.[0] || (snowy ? 285 : loose ? 640 : 420+slip*830));
       const wheels = type === 'car' || type === 'van' || type === 'tractor' ||
         type === 'motorcycle' || type === 'scooter';
       const trail = type === 'snowcat' || type === 'snowmobile' || type === 'skis';
@@ -357,7 +393,7 @@
       const rollingLevel = pace * (roll?.[1] || 0.024);
       const rollingClip = activeRoll && bed(activeRoll, rollingLevel *
         (movement === 'road' ? 1.4 : movement === 'spokes' ? 3 : 4), 0.64 + pace * 0.65);
-      aim(tyres.gain.gain, !rollingClip && (wheels || roll || trail) ? rollingLevel : 0);
+      aim(tyres.gain.gain, scrub + (!rollingClip && (wheels || roll || trail) ? rollingLevel : 0));
       const gust = 0.82 + Math.sin(time * 0.58) * 0.11 + Math.sin(time * 1.57) * 0.07;
       // Rain sounds softer under a roof and lower against the vehicle cabin.
       const shower=limit(rain)*limit(rainLevel);

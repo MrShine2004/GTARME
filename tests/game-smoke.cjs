@@ -492,10 +492,13 @@ const gains = [];
 const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; },
   setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
 const audioNode = () => ({ connect(node) { return node; }, start() {}, stop() {}, frequency: param(), Q: param() });
+const tones = [], filters = [];
 const mixer = window.GameAudio.create({
   sampleRate: 48000, currentTime: 0, destination: {},
   createBuffer: (channels, size) => ({ getChannelData: () => new Float32Array(size) }),
-  createBiquadFilter: audioNode, createOscillator: audioNode, createBufferSource: audioNode,
+  createBiquadFilter() { const n=audioNode(); filters.push(n); return n; },
+  createOscillator() { const n=audioNode(); tones.push(n); return n; },
+  createBufferSource: audioNode,
   createGain() {
     const node = { ...audioNode(), gain: param() };
     gains.push(node.gain);
@@ -505,6 +508,22 @@ const mixer = window.GameAudio.create({
 const soundFrame = { dt: 1 / 60, volume: 1, speed: 8, footSpeed: 0, windSpeed: 10, windLevel: 1, surface: 'pavement' };
 mixer.update({ ...soundFrame, type: 'car' });
 assert(gains[1].value > 0, 'car has an active engine voice');
+const cabinCutoff = filters[0].frequency.value;
+const passing = (id,distanceM) => {
+  mixer.update({ ...soundFrame, type:null, speed:0, dt:0.1,
+    remote:{ type:'van', id, distanceM, speed:14, level:0.2, pan:0.5 } });
+  return tones[0].frequency.value;
+};
+const steady = passing('a',12);
+assert(filters[0].frequency.value > cabinCutoff);
+assert(passing('a',10)>steady);
+assert(passing('a',12)<steady);
+assert.equal(passing('b',2),steady);
+assert.equal(passing('b',22),steady);
+mixer.update({ ...soundFrame, type:'car', lateralSpeed:5 });
+const scrub = gains[3].value;
+mixer.update({ ...soundFrame, type:'car', lateralSpeed:0 });
+assert(scrub > gains[3].value);
 mixer.update({ ...soundFrame, type: 'car', engineOff: true });
 assert.equal(gains[1].value, 0, 'a stopped engine is silent while the car coasts');
 assert(gains[3].value > 0, 'coasting retains tyre noise');

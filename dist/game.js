@@ -5417,11 +5417,11 @@
         const gap = distance(actor.x, actor.y, source.x, source.y);
         if (gap >= closest) continue;
         closest = gap;
-        remote = { type: engine, model: source.model, id: source.id, pan:0.87*(source.x-actor.x)/Math.max(3,gap), speed: Math.abs(source.speed || source.vehicleSpeed || 0),
+        remote = { type: engine, model: source.model, id: source.id, distanceM: gap*metersPerUnit, pan:0.87*(source.x-actor.x)/Math.max(3,gap), speed: Math.abs(source.speed || source.vehicleSpeed || 0),
           level: 0.24 * (1 - gap / 28) ** 2 };
       }
     }
-    audio.update({ dt, type, speed, model, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
+    audio.update({ dt, type, speed, model, lateralSpeed:Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
       shotLevel:Number(byId('shotVolume').value)/100,

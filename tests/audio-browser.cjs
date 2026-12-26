@@ -65,7 +65,7 @@ async function main() {
     }
     const result=await evaluate(`(async()=>{
       const expected=document.querySelectorAll('option').length;
-      const ctx=new OfflineAudioContext(2,48000,48000);
+      const ctx=new OfflineAudioContext(2,48000*2,48000);
       const old=window.fetch, loaded=[], started=[];
       window.fetch=async (url,...args)=>{
         const r=await old(url,...args);
@@ -99,16 +99,6 @@ async function main() {
       for(const model of DriveCars.catalog)update(carFrame(model));
       for(let i=0;i<80&&decoded.length<expected;i++)await wait(100);
       await wait(350);
-      const carChecks=[];
-      for(const model of DriveCars.catalog){
-        update({type:'car',engineOff:true});
-        const start=started.length;
-        update(carFrame(model));
-        for(let i=0;i<30;i++){
-          update({...carFrame(model),engineState:{rpm:i<15?3500:2100,load:i%2?0:0.85,cut:i===15?0.12:0}});
-        }
-        carChecks.push([model,started.slice(start)]);
-      }
       update({remote:{model:'vaz2107',type:'car',speed:14,level:0.2,pan:0.8}});
       const before=started.length;
       for(const surface of ['grass','snow','pavement','wet','slush','gravel','floor'])update({surface,footSpeed:15});
@@ -133,6 +123,21 @@ async function main() {
         update({type,speed:12,surface:'pavement'});
         checkpoints.push([type,started.length-start]);
       }
+      // A shift is a one-shot too. Release the 12 action voices before checking it.
+      const shifted=ctx.suspend(1.9);
+      await ctx.resume();
+      await shifted;
+      await wait(50);
+      const carChecks=[];
+      for(const model of DriveCars.catalog){
+        update({type:'car',engineOff:true});
+        const start=started.length;
+        update(carFrame(model));
+        for(let i=0;i<30;i++){
+          update({...carFrame(model),engineState:{rpm:i<15?3500:2100,load:i%2?0:0.85,cut:carChecks.length===0 && (i===15 || i===16) ? 0.12 : 0}});
+        }
+        carChecks.push([model,started.slice(start)]);
+      }
       await ctx.resume();
       const mixed=await rendered;
       const peak=mixed.getChannelData(0).reduce((max,x)=>Math.max(max,Math.abs(x)),0);
@@ -156,8 +161,9 @@ async function main() {
     assert([...result.events,...result.actions,...result.loops].every(entry=>entry[3]));
     assert.equal(result.carChecks.length,20);
     for(const [model,layers] of result.carChecks){
-      assert.equal(layers.length,2,model);
-      assert(layers.every(entry=>entry[1] && entry[3]),model);
+      assert.equal(layers.filter(entry=>entry[1]).length,2,model);
+      assert.equal(layers.filter(entry=>!entry[1]).length,model===result.carChecks[0][0]?1:0,model+' shift click');
+      assert(layers.every(entry=>entry[3]),model);
     }
     assert(result.seconds<120,'decoded audio stays under 120 mono seconds');
     assert(result.events.every(([length,loop])=>!loop && length<1));
