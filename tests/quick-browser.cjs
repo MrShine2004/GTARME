@@ -84,6 +84,28 @@ async function main() {
       assert.equal(await evaluate("document.querySelector('main').dataset.hud"),mode);
     }
     await tap('closeGameMenu');
+    if(process.env.QUICK_DEPTH){
+      const modes = ['flat','models','terrain','flat'];
+      const setMode = async mode => {
+        await evaluate(`worldDepth.value='${mode}'; worldDepth.dispatchEvent(new Event('change'))`);
+        await sleep(450);
+      };
+      for(let i=0;i<4;i++)await evaluate('zoomInButton.click()');
+      for(const mode of modes){
+        await setMode(mode);
+        assert.equal(await evaluate('worldDepth.value'), mode);
+        if(mode==='terrain'){
+          const visible=await evaluate("!!document.querySelector('.terrain-output:not([hidden])')");
+          console.log('Height mesh visible:',visible);
+          if(process.env.REQUIRE_WEBGL)assert(visible);
+        } else {
+          assert(await evaluate("!document.querySelector('.terrain-output:not([hidden])') && gameCanvas.style.opacity!=='0'"));
+        }
+        await shot('depth-'+mode);
+      }
+      for(let i=0;i<4;i++)await evaluate('zoomOutButton.click()');
+      await setMode('models');
+    }
     const onMap=async label=>{
       await evaluate("mapButton.click(); if(nearbyList.hidden) nearbyActivities.click()");
       await until(()=>evaluate(`Array.from(nearbyList.children).some(b=>b.textContent.includes('${label}'))`),7000);
@@ -97,6 +119,7 @@ async function main() {
     await tap('vehicleToggle');
     await sleep(500);
     await shot('foot');
+    if(process.env.QUICK_DEPTH) await evaluate("worldDepth.value='auto';worldDepth.dispatchEvent(new Event('change'))");
     assert.equal(await evaluate("touchInteract.innerText"),"Сесть");
     await tap('toolDrawer');
     await shot('tools');
