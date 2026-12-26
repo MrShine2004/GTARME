@@ -1060,9 +1060,14 @@ class Survival {
             distance(victim,member)>1.9 || member.needs.stamina<4)) delete member.evacuating;
         if(member.evacuating){
           member.move.pace='slow';
-          member.needs.stamina=Math.max(0,member.needs.stamina-dt*(x||y?6:1));
+
         }
-        const step = dt * (member.evacuating?0.68:1) * sustain(member, dt, localWeather) * terrainPace / Math.max(1, Math.hypot(x, y));
+        const pace=sustain(member,dt,localWeather);
+        if(member.evacuating){
+          // Counter normal recovery first. Resting while holding a teammate still takes effort.
+          member.needs.stamina=Math.max(0,member.needs.stamina-dt*(x||y?6.3:5.8));
+        }
+        const step = dt * (member.evacuating?0.68:1) * pace * terrainPace / Math.max(1, Math.hypot(x, y));
         if (!member.vehicle && (member.moving || dodge)) {
           const { x: beforeX, y: beforeY } = coordinates(area, member);
           if (dodge) {
@@ -1088,7 +1093,11 @@ class Survival {
           }
           member.health = Math.max(0, member.health - damage);
           if (damage >= 0.25) member.needs.wounds = Math.min(2, member.needs.wounds + 1);
-          if (!member.health) {delete member.evacuating;this.unseat(room, member, now);}
+          if (damage>0) work.cancel(member,'Столкновение прервало действие.');
+          if (!member.health) {
+            delete member.evacuating;
+            this.unseat(room, member, now);
+          }
         });
       if (room.battle && !room.battle.practiceUntil) continue;
       for (const vehicle of room.fleet.vehicles.values()) {

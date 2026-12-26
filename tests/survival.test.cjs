@@ -110,8 +110,11 @@ test('evacuation shares a casualty, occupies both hands and requires actual unin
   assert(service.snapshot(room,b).self.assisted);
   assert.match(act(c,'carry','b'),/уже/);
   assert.match(act(a,'fire'),/опустите/);
+  const strength=a.needs.stamina;
   a.move.x=1;
   service.tick(time+=130);
+  assert(a.needs.stamina<strength);
+  assert.equal(a.gait,'slow');
   assert.equal(b.x,a.x);assert.equal(b.y,a.y);
   a.move.x=0;act(a,'carry');
   act(a,'treat','b');
