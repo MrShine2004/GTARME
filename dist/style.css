@@ -122,22 +122,40 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .google-satellite.is-active { pointer-events: auto; }
 .game:has(#mapPanel[open]) > #googleWorld { opacity: 0; pointer-events: none; }
 .game.google-visible .mini-map-wrap { display: none; }
-.google-visible > .game-canvas, .google-visible > #overviewCanvas { clip-path: inset(0 0 var(--google-attribution-inset, 32px)); }
-.game.google-visible > .game-canvas {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 20px),
-    transparent calc(100% - var(--google-attribution-inset, 32px)));
+#googleWorld .terrain-projection::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  inset-inline: 0;
+  bottom: calc(50% - var(--edge-offset, 0px));
+  height: var(--edge-height, 0px);
+  background: linear-gradient(transparent, #0c1826 64%);
+  opacity: var(--edge-darkness, 0);
 }
-.game.google-visible > .vignette {
-  clip-path: inset(0 0 var(--google-attribution-inset, 32px));
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--google-attribution-inset, 32px) - 20px),
-    transparent calc(100% - var(--google-attribution-inset, 32px)));
+.google-visible > :is(.game-canvas, .vignette, #overviewCanvas) {
+  clip-path: inset(0 0 var(--credit-safe));
+  --credit-safe: var(--google-attribution-inset, 28px);
+  mask-image: linear-gradient(to top, transparent var(--credit-safe), #000 calc(var(--credit-safe) + 16px));
 }
-.game.google-visible.google-credit-gap > :is(.game-canvas, .vignette) {
-  --credit-top: calc(100% - var(--google-attribution-inset, 28px));
-  clip-path: polygon(0 0, 100% 0, 100% var(--credit-top),
-    var(--google-credit-right) var(--credit-top), var(--google-credit-right) 100%,
-    var(--google-credit-left) 100%, var(--google-credit-left) var(--credit-top), 0 var(--credit-top));
-  mask-image: none;
+.google-visible.google-credit-gap > :is(.game-canvas, .vignette, #overviewCanvas) {
+  /* The two controls differ in height. Dissolve the game's edge around
+     each one without cutting a bright stripe across the road. */
+  --l: var(--google-credit-left);
+  --h1: calc(100% - var(--credit-logo));
+  --h2: calc(100% - var(--credit-data));
+  clip-path: polygon(0 0, 100% 0, 100% var(--h2), var(--r) var(--h2), var(--r) 100%,
+    var(--l) 100%, var(--l) var(--h1), 0 var(--h1));
+  --r: var(--google-credit-right);
+  --fade: min(18px, calc((var(--r) - var(--l)) / 2));
+  mask-image:
+    linear-gradient(to right, transparent var(--l), #000 calc(var(--l) + var(--fade)),
+      #000 calc(var(--r) - var(--fade)), transparent var(--r)),
+    linear-gradient(to top, transparent var(--credit-logo), #000 calc(var(--credit-logo) + 16px)),
+    linear-gradient(to top, transparent var(--credit-data), #000 calc(var(--credit-data) + 12px));
+  mask-size: 100% 100%, calc(var(--r) - var(--fade)) 100%, calc(100% - var(--l) - var(--fade)) 100%;
+  mask-position: center, left, right;
+  mask-repeat: no-repeat;
 }
 .tool-button[aria-pressed="true"] { color: #ffcf82; }
 .game.google-visible .dashboard, .game.google-visible .driving-tools,

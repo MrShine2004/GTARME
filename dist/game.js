@@ -3400,7 +3400,7 @@
     const bounds = { left, top, right: endX, bottom: endY };
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
-        x: camera.x, y: (top + endY) / 2, scale: camera.zoom, verticalScale: projection.scaleY, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
+        x: camera.x, y: (top + endY) / 2, scale: camera.zoom, verticalScale: projection.scaleY, night: sun?.night || 0, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
         raster: graphics === graphicsProfiles.performance, compact: compactTouch,
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);

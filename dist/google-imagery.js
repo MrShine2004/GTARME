@@ -16,7 +16,7 @@
         const params = new URLSearchParams({
           key: googleMapsKey, loading: 'async', callback: 'gtaGoogleMapsReady', v: 'quarterly',
         });
-        const timer = setTimeout(() => finish(null, 'Google Maps не ответил вовремя.'), 10000);
+        const timer = setTimeout(() => finish(null, 'Google Maps не ответил вовремя.'), 45000);
         function finish(library, message) {
           clearTimeout(timer);
           delete window.gtaGoogleMapsReady;
@@ -61,36 +61,66 @@
     let raster = false, transform;
     let creditObserver, creditChildren, creditFrame = 0;
 
+    // Locate the projection through the Maps API. Only the ground follows
+    // digital zoom. Leave the SDK's own controls in screen space, including
+    // its automatic compact attribution layout and accessible links.
+    function attachProjection(slot) {
+      const Overlay = window.google.maps.OverlayView;
+      if (!Overlay || !window.CSS?.supports('scale', '1 1') || !['googleWorld', 'googleOverview'].includes(host.id)) return;
+      const overlay = new Overlay();
+      overlay.onAdd = () => {
+        let layer = overlay.getPanes()?.mapPane;
+        const root = layer?.closest('.gm-style');
+        if (!root || !slot.element.contains(root)) return;
+        while (layer && layer.parentElement !== root) layer = layer.parentElement;
+        if (!layer || layer.querySelector('.gm-style-cc, a[href]') || layer === root) return;
+        layer.classList.add('terrain-projection');
+        slot.scale = slot.shift = slot.edge = null;
+        slot.projection = layer;
+      };
+      overlay.draw = () => {};
+      overlay.onRemove = () => {
+        if (slot.projection) {
+          slot.projection.classList.remove('terrain-projection');
+          slot.projection.style.scale = slot.projection.style.translate = '';
+          slot.projection = null;
+        }
+      };
+      overlay.setMap(slot.map);
+      slot.overlay = overlay;
+    }
+
     function measureCredits() {
       creditFrame = 0;
-      if (host.id !== 'googleWorld' || !activeSlot || !active) return;
+      if (!activeSlot || !active) return;
       const parent = host.parentElement;
       const area = parent.getBoundingClientRect();
-      const credits = [...activeSlot.element.querySelectorAll('a[href], .gm-style-cc')];
-      let left = 0, right = area.width;
-      let leftFound = false, rightFound = false;
-      for (const element of credits) {
+      let left = 0, right = area.width, leftHeight = 0, rightHeight = 0;
+      for (const element of activeSlot.element.querySelectorAll('a[href], .gm-style-cc')) {
         creditObserver?.observe(element);
         const bounds = element.getBoundingClientRect();
         if (!bounds.width || !bounds.height || bounds.bottom < area.bottom - creditInset) continue;
+        const height = Math.ceil(area.bottom - bounds.top) + 2;
         if ((bounds.left + bounds.right) / 2 < (area.left + area.right) / 2) {
-          leftFound = true;
-          left = Math.max(left, bounds.right - area.left + 8);
+          leftHeight = Math.max(leftHeight, height);
+          left = Math.max(left, bounds.right - area.left + 2);
         } else {
-          rightFound = true;
-          right = Math.min(right, bounds.left - area.left - 8);
+          rightHeight = Math.max(rightHeight, height);
+          right = Math.min(right, bounds.left - area.left - 2);
         }
       }
-      const usable = leftFound && rightFound && right - left > 80;
+      const usable = leftHeight && rightHeight && right > left;
       if (usable) {
-        parent.style.setProperty('--google-credit-left', `${Math.ceil(left)}px`);
-        parent.style.setProperty('--google-credit-right', `${Math.floor(right)}px`);
+        parent.style.setProperty('--google-credit-left', Math.ceil(left)+'px');
+        parent.style.setProperty('--google-credit-right', Math.floor(right)+'px');
+        parent.style.setProperty('--credit-logo', leftHeight+'px');
+        parent.style.setProperty('--credit-data', rightHeight+'px');
       }
-      parent.classList.toggle('google-credit-gap', usable);
+      parent.classList.toggle('google-credit-gap', !!usable);
     }
 
     function queueCredits() {
-      if (host.id !== 'googleWorld' || creditFrame) return;
+      if (!['googleWorld', 'googleOverview'].includes(host.id) || creditFrame) return;
       creditFrame = requestAnimationFrame(measureCredits);
     }
 
@@ -130,6 +160,9 @@
       if (loading || failed) return;
       loading = true;
       if (!maxZoomService) onStatus('script-loading', 'Подключаем Google Maps…');
+      const slow = setTimeout(() => {
+        if (mode && !active && !authFailed) onStatus('script-slow', 'Ждём ответ Google Maps. Пока включён резервный фон.');
+      }, 9000);
       try {
         const { Map, MaxZoomService, RenderingType } = await load();
         if (!mode || authFailed) return;
@@ -150,6 +183,7 @@
           });
           slot = { element, map: instance };
           renderers.set(rendering, slot);
+          attachProjection(slot);
           instance.addListener('tilesloaded', () => {
             if (!mode || authFailed || slot !== activeSlot) return;
             slot.loadedView = loadedView = previous;
@@ -160,12 +194,12 @@
         }
         activeSlot = slot;
         map = slot.map;
-        if (host.id === 'googleWorld' && typeof ResizeObserver === 'function') {
+        if (typeof ResizeObserver === 'function') {
           creditObserver ??= new ResizeObserver(queueCredits);
           creditObserver.disconnect();
           creditObserver.observe(slot.element);
         }
-        if (host.id === 'googleWorld' && typeof MutationObserver === 'function') {
+        if (typeof MutationObserver === 'function') {
           creditChildren ??= new MutationObserver(changes => {
             const selector = 'a[href], .gm-style-cc';
             if (changes.some(change => [...change.addedNodes, ...change.removedNodes]
@@ -187,11 +221,12 @@
           setActive(false, 'google-error', error.message);
         }
       } finally {
+        clearTimeout(slow);
         loading = false;
       }
     }
 
-    function update(type, { x, y, scale, width, height, verticalScale = 1, raster: useRaster = false, compact = false }) {
+    function update(type, { x, y, scale, width, height, verticalScale = 1, night = 0, raster: useRaster = false, compact = false }) {
       if (failed || width < 2 || height < 2 || scale <= 0) return;
       const view = window.DriveGeography.providerView(grid, mercator, x, y, scale, scale, height / (scale * verticalScale));
       const center = { lat: view.center[0], lng: view.center[1] };
@@ -209,27 +244,53 @@
       const actualZoom = compact && !cameraDue ? previous.zoom : zoom;
       const nativeScaleX = view.scaleX / 2 ** actualZoom;
       const nativeScaleY = view.scaleY * verticalScale / 2 ** actualZoom;
-      const w = Math.max(1, Math.round(width / nativeScaleX * 64) / 64);
-      const h = Math.max(1, Math.round(height / nativeScaleY * 64) / 64);
+      const plane = activeSlot?.projection?.isConnected ? activeSlot.projection : null;
+      // Fit at least one screen of imagery, expanding on a compressed
+      // axis for tilt. Keep the legacy whole-map transform as a fallback.
+      const fitX = plane ? Math.min(1, nativeScaleX) : nativeScaleX;
+      const fitY = plane ? Math.min(1, nativeScaleY) : nativeScaleY;
+      const w = Math.max(1, Math.round(width / fitX * 64) / 64);
+      const h = Math.max(1, Math.round(height / fitY * 64) / 64);
       // Subpixel changes in Mercator scale must not resize Google's renderer on every driving frame.
-      const resizeThreshold = compact ? 6 : 2;
-      if (!size || Math.abs(size.w - w) * nativeScaleX > resizeThreshold ||
-          Math.abs(size.h - h) * nativeScaleY > resizeThreshold) {
+      const resizeThreshold = compact ? 3 : 1;
+      if (!size || Math.abs(size.w - w) * fitX > resizeThreshold ||
+          Math.abs(size.h - h) * fitY > resizeThreshold) {
         size = { w, h };
         host.style.width = `${w}px`;
         host.style.height = `${h}px`;
-        host.parentElement?.classList.remove?.('google-credit-gap');
         queueCredits();
       }
-      let offset = '';
+      let dx = 0, dy = 0;
       if (compact && !cameraDue) {
         const [px, py] = mercator.toGlobalPixels(previous.center, actualZoom);
         const [tx, ty] = mercator.toGlobalPixels(view.center, actualZoom);
-        offset = ` translate(${((px - tx) * nativeScaleX).toFixed(2)}px, ${((py - ty) * nativeScaleY).toFixed(2)}px)`;
+        dx = (px - tx) * nativeScaleX;
+        dy = (py - ty) * nativeScaleY;
       }
-      const desiredTransform = `translate(-50%, -50%)${offset} scale(${nativeScaleX.toFixed(5)}, ${nativeScaleY.toFixed(5)})`;
+      if (plane) {
+        const scale = (nativeScaleX/fitX).toFixed(5)+' '+(nativeScaleY/fitY).toFixed(5);
+        const shift = (dx/fitX).toFixed(2)+'px '+(dy/fitY).toFixed(2)+'px';
+        if (activeSlot.scale !== scale) {
+          plane.style.scale = activeSlot.scale = scale;
+        }
+        if (activeSlot.shift !== shift) plane.style.translate = activeSlot.shift = shift;
+        // Continue ambient darkness on the ground behind the SDK controls.
+        // Screen-space height stays constant even at the last digital zoom.
+        const shade = Math.round(night * 70) / 100;
+        const edge = ((height / 2 + 3) / nativeScaleY).toFixed(2);
+        if (activeSlot.edge !== edge || activeSlot.shade !== shade || activeSlot.screenHeight !== height) {
+          activeSlot.edge = edge;
+          activeSlot.screenHeight = height;
+          activeSlot.shade = shade;
+          plane.style.setProperty('--edge-offset', edge+'px');
+          plane.style.setProperty('--edge-height', (48 / nativeScaleY).toFixed(2)+'px');
+          plane.style.setProperty('--edge-darkness', String(shade));
+        }
+      }
+      const offset = !plane && (dx || dy) ? ' translate('+dx.toFixed(2)+'px, '+dy.toFixed(2)+'px)' : '';
+      const desiredTransform = `translate(-50%, -50%)${offset} scale(${fitX.toFixed(5)}, ${fitY.toFixed(5)})`;
       if (desiredTransform !== transform) host.style.transform = transform = desiredTransform;
-      const inset = Math.max(28, Math.ceil(25 * nativeScaleY));
+      const inset = Math.max(28, Math.ceil(25 * fitY));
       if (creditInset !== inset) {
         creditInset = inset;
         host.parentElement?.style?.setProperty('--google-attribution-inset', `${inset}px`);

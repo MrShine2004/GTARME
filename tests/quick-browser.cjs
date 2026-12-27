@@ -19,7 +19,7 @@ async function main() {
   await fsp.mkdir('outputs',{recursive:true});
   const profile = await fsp.mkdtemp(resolve('outputs/quick-chrome-'));
   const server = spawn(process.execPath, ['serve-lan.cjs', '127.0.0.1', '0'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', MAP_PROFILE: 'standard', GOOGLE_MAPS_BROWSER_KEY: '',
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', ...(process.env.QUICK_GOOGLE ? { MAP_PROFILE:'google' } : { MAP_PROFILE:'standard', GOOGLE_MAPS_BROWSER_KEY:'' }),
       SURVIVAL_SAVE_FILE: '' }, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
   });
   const chrome = spawn(process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--no-first-run',
@@ -67,6 +67,34 @@ async function main() {
     await command('Page.navigate',{url});
     await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if (process.env.QUICK_GOOGLE) {
+      // Opt in explicitly. A local fallback is not evidence that the SDK worked.
+      await until(()=>evaluate("googleWorld.classList.contains('is-active') && !!googleWorld.querySelector('a[href]')"));
+      await evaluate("worldDepth.value='models';worldDepth.dispatchEvent(new Event('change'));cameraTilt.value='35';cameraTilt.dispatchEvent(new Event('change'))");
+      let native;
+      for(const [w,h,step] of [[390,844,0],[390,844,9],[844,390,0],[1180,720,0]]){
+        await metrics(w,h);
+        await evaluate(`for(let i=0;i<${step};i++)zoomInButton.click()`);
+        await sleep(1800);
+        const info=await evaluate(`(()=>{
+          const screen=googleWorld.parentElement;
+          const credits=Array.from(googleWorld.querySelectorAll('a[href],.gm-style-cc'),a=>a.getBoundingClientRect())
+            .filter(r=>r.width>0 && r.height>0 && r.bottom>innerHeight-30);
+          return {width:credits.find(r=>r.left<80)?.width, on:googleWorld.classList.contains('is-active'),
+            inside:credits.length>=2 && credits.every(r=>r.left>=-2 && r.right<=innerWidth+2 && r.bottom<=innerHeight+2),
+            gap:screen.classList.contains('google-credit-gap'),
+            ground:googleWorld.querySelector('.terrain-projection')?.getBoundingClientRect().width};
+        })()`);
+        assert(info.on && info.inside && info.gap && info.width>0, JSON.stringify(info));
+        native ??= info.width;
+        assert(Math.abs(info.width-native)<2,'logo follows screen pixels');
+        if (step) assert(info.ground>w*1.5,'digital zoom still enlarges the ground');
+        await shot('google-'+w+'-'+step);
+      }
+      assert.equal(errors.length,0);
+      console.log('Google Maps OK, logo width',native);
+      return;
+    }
     async function tap(id){
       const point=await evaluate(`(()=>{const b=document.querySelector('#${id}').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
       await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
