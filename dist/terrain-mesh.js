@@ -74,13 +74,13 @@
       canvas.style.opacity=on?'0':'';
       output.hidden=!on;
     }
-    function render(enabled,box,camera) {
+    function render(enabled,box,camera,rise = 1.35) {
       if (!enabled || failed) return show(false);
       const center=height(camera.x,camera.y);
       if (center==null) return show(false);
       const width=box.right-box.left, depth=box.bottom-box.top;
       // Anchor the focal point. Taper at the viewport edges to avoid untextured borders.
-      const scale=1.35/(depth*metres);
+      const scale=rise/(depth*metres);
       let maximum=0;
       for(let j=1;j<rows;j++) {
         const y=box.top+j*depth/rows;

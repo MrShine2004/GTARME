@@ -85,6 +85,8 @@ async function main() {
     }
     await tap('closeGameMenu');
     if(process.env.QUICK_DEPTH){
+      assert.equal(await evaluate('cameraTilt.value'),'0');
+      await evaluate("cameraTilt.value='35';cameraTilt.dispatchEvent(new Event('change'))");
       const modes = ['flat','models','terrain','flat'];
       const setMode = async mode => {
         await evaluate(`worldDepth.value='${mode}'; worldDepth.dispatchEvent(new Event('change'))`);
@@ -94,6 +96,7 @@ async function main() {
       for(const mode of modes){
         await setMode(mode);
         assert.equal(await evaluate('worldDepth.value'), mode);
+        assert.equal(await evaluate('cameraTilt.disabled'),mode==='flat');
         if(mode==='terrain'){
           const visible=await evaluate("!!document.querySelector('.terrain-output:not([hidden])')");
           console.log('Height mesh visible:',visible);
@@ -103,8 +106,11 @@ async function main() {
         }
         await shot('depth-'+mode);
       }
-      for(let i=0;i<4;i++)await evaluate('zoomOutButton.click()');
       await setMode('models');
+      await evaluate("cameraTilt.value='0';cameraTilt.dispatchEvent(new Event('change'))");
+      await sleep(250);
+      await shot('same-scale-vertical');
+      for(let i=0;i<4;i++)await evaluate('zoomOutButton.click()');
     }
     const onMap=async label=>{
       await evaluate("mapButton.click(); if(nearbyList.hidden) nearbyActivities.click()");

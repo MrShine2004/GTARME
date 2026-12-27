@@ -64,7 +64,16 @@
   depthSelect.value = depthModes.includes(savedDepth) ? savedDepth : 'auto';
   const volumeEnabled = () => depthSelect.value !== 'flat' &&
     (depthSelect.value !== 'auto' || graphics !== graphicsProfiles.performance);
-  depthSelect.addEventListener('change', () => storePreference('hm-world-depth', depthSelect.value));
+  const tiltInput = byId('cameraTilt');
+  const storedTilt = readPreference('hm-camera-tilt');
+  tiltInput.value = ['15','25','35'].includes(storedTilt) ? storedTilt : '0';
+  tiltInput.addEventListener('change', () => storePreference('hm-camera-tilt', tiltInput.value));
+  tiltInput.disabled = depthSelect.value === 'flat';
+  depthSelect.addEventListener('change', () => {
+    tiltInput.disabled = depthSelect.value === 'flat';
+    storePreference('hm-world-depth', depthSelect.value);
+  });
+  let projection = window.WorldVolume.cameraProjection(0);
   const cameraSteps = [0.58, 0.76, 1, 1.36, 1.85, 2.55, 3.3, 4.25, 5.6, 7.2];
   const speedValue = byId('speedValue');
   const speedDial = speedValue.closest('.dashboard');
@@ -837,12 +846,23 @@
     for (const tree of trees) {
       const height = crownHeight(tree);
       while (next < airborne.length && airborne[next].height < height) airborne[next++].paint();
-      const gap = distance(focus.x, focus.y, tree.x, tree.y);
+      const rise = tree.size*camera.zoom > 3 ? height*projection.lift/metersPerUnit : 0;
+      const gap = distance(focus.x, focus.y, tree.x, tree.y-rise);
       const cover = focusAltitude < height ? clamp((tree.size + clearance - gap) / (clearance + 0.5), 0, 1) : 0;
       const opacity = 1 - 0.78 * cover * cover * (3 - 2 * cover);
-      art.drawTree(view, tree.x, tree.y, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
+      if (rise) {
+        const trunk = Math.max(0.09, tree.size*0.09);
+        view.save();
+        view.globalAlpha *= opacity;
+        view.fillStyle='#412f24';
+        view.fillRect(tree.x-trunk,tree.y-rise,2*trunk,rise);
+        view.fillStyle='#967351';
+        view.fillRect(tree.x-trunk,tree.y-rise,trunk*0.65,rise);
+        view.restore();
+      }
+      art.drawTree(view, tree.x, tree.y-rise, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
       if (festival && opacity===1 && camera.zoom*ratio>2 && Math.abs(Math.round(tree.x+tree.y))%7===0)
-        window.Festivals.emblem(view,festival.shape,tree.x,tree.y,Math.min(1.05,tree.size*0.55),festival.colors[1]);
+        window.Festivals.emblem(view,festival.shape,tree.x,tree.y-rise,Math.min(1.05,tree.size*0.55),festival.colors[1]);
     }
     while (next < airborne.length) airborne[next++].paint();
   }
@@ -1768,8 +1788,8 @@
     }
     if(!target || nearest<12) return;
     if(game.guide && lapGuide?.id===game.guide && lapGuide.ahead) target=lapGuide.ahead;
-    const a=Math.atan2(target.y-actor.y,target.x-actor.x);
-    const x=(actor.x-scene.left)*camera.zoom, y=(actor.y-scene.top)*camera.zoom;
+    const a=Math.atan2((target.y-actor.y)*projection.scaleY,target.x-actor.x);
+    const x=(actor.x-scene.left)*camera.zoom, y=(actor.y-scene.top)*camera.zoom*projection.scaleY;
     const offset=Math.min(nearest*camera.zoom,Math.max(48,Math.min(viewportWidth,viewportHeight)*0.16));
     view.save();
     view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
@@ -2694,12 +2714,16 @@
     return wall;
   }
 
+  function screenHeading(angle) {
+    return Math.atan2(Math.sin(angle)*projection.scaleY, Math.cos(angle));
+  }
+
   function worldPointAtScreen(clientX, clientY) {
     const bounds = canvas.getBoundingClientRect();
     const screenCenterY = viewportHeight * (viewportWidth < 580 ? 0.49 : 0.53);
     return {
       x: camera.x + (clientX - bounds.left - viewportWidth / 2) / camera.zoom,
-      y: camera.y + (terrainMesh.unproject((clientX-bounds.left)/viewportWidth, (clientY-bounds.top)/viewportHeight)*viewportHeight - screenCenterY) / camera.zoom,
+      y: camera.y + (terrainMesh.unproject((clientX-bounds.left)/viewportWidth, (clientY-bounds.top)/viewportHeight)*viewportHeight - screenCenterY) / (camera.zoom * projection.scaleY),
     };
   }
 
@@ -3010,6 +3034,75 @@
   let headlightStrength = 0;
   let lampTiles;
 
+  // At a tilt roofs project northward. Keep the ground footprint for
+  // collisions, door interactions, indoor lighting and the overhead map.
+  function paintRaisedBuildings(bounds, focus, altitude) {
+    if (!projection.lift || camera.zoom < 1.65 || satelliteScene && !satelliteOverlays.buildings) return;
+    const buildings = localBuildings({...bounds, bottom: bounds.bottom+65*projection.lift/metersPerUnit});
+    const sorted = [...buildings].sort((a,b)=>a.bounds.bottom-b.bounds.bottom);
+    for (const building of sorted) {
+      if (building.kind === 'pyramid') continue;
+      const {x,y,width,height,angle=0,levels,kind,heightMeters} = building;
+      const floors = Number(levels)>0 ? Number(levels) : kind==='apartments' ? 4 : kind==='industrial' ? 2 : 1;
+      const metres = clamp(Number(heightMeters)>0 ? Number(heightMeters) : floors*3.1+0.65, 1, 65);
+      if (altitude>=metres) continue;
+      const rise = metres * projection.lift / metersPerUnit;
+      if (rise*camera.zoom<1.2) continue;
+      const b=building.bounds;
+      const radius=playerMode==='foot'?0.8:2.6;
+      const obscures = focus.x>b.left-radius && focus.x<b.right+radius &&
+        focus.y>b.top-rise-radius && focus.y<b.bottom+radius;
+      view.save();
+      if (obscures) view.globalAlpha*=0.29;
+      // Extrude the swept footprint minus its roof. Even-odd clipping keeps
+      // open courtyards and avoids painting rear walls through a concave roof.
+      let rings=building.rings;
+      if (!rings?.length) {
+        const c=Math.cos(angle), s=Math.sin(angle);
+        rings=[[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>
+          [x+(u*width*c-v*height*s)/2,y+(u*width*s+v*height*c)/2])];
+      }
+      const roof = new Path2D();
+      for(const ring of rings) {
+        if (!ring.length) continue;
+        roof.moveTo(ring[0][0],ring[0][1]-rise);
+        for(let i=1;i<ring.length;i++) roof.lineTo(ring[i][0],ring[i][1]-rise);
+        roof.closePath();
+      }
+      view.save();
+      const facade = new Path2D(roof);
+      facade.rect(b.left-1,b.top-rise-1,b.right-b.left+2,b.bottom-b.top+rise+2);
+      view.clip(facade,'evenodd');
+      for(const ring of rings) for(let i=0;i<ring.length;i++) {
+        const [ax,ay]=ring[i], [bx,by]=ring[(i+1)%ring.length];
+        const span=Math.abs(bx-ax);
+        if(span*camera.zoom<0.7)continue;
+        const tint=(by-ay)*Math.sign(bx-ax);
+        view.fillStyle=tint>0?'#80776a':'#a39884';
+        view.beginPath();view.moveTo(ax,ay);view.lineTo(bx,by);
+        view.lineTo(bx,by-rise);view.lineTo(ax,ay-rise);view.closePath();view.fill();
+        if (!graphics.roofDetail || span*camera.zoom<13 || rise*camera.zoom<6) continue;
+        const count=clamp(Math.round(span*metersPerUnit/3.3),1,24);
+        const rows=clamp(Math.round(metres/3.1),1,18);
+        view.fillStyle='#283948a3';
+        for(let j=0;j<count;j++){
+          const t=(j+0.5)/count;
+          const cx=ax+(bx-ax)*t, cy=ay+(by-ay)*t;
+          for(let k=0;k<rows;k++) view.fillRect(cx-span*0.2/count,cy-rise*(k+0.75)/rows,
+            span*0.4/count,rise*0.4/rows);
+        }
+      }
+      view.restore();
+      view.fillStyle = roofs[(building.variant || 0)%roofs.length];
+      view.fill(roof,'evenodd');
+      view.fillStyle='#f9ebce24';view.fill(roof,'evenodd');
+      if(!satelliteScene || satelliteOverlays.outlines) {
+        view.strokeStyle='#23323eaa';view.lineWidth=0.16;view.stroke(roof);
+      }
+      view.restore();
+    }
+  }
+
   function localBuildings(box) {
     const buildings = new Set();
     useTiles(box.left, box.top, box.right, box.bottom, (tile) => {
@@ -3131,6 +3224,8 @@
   }
 
   let projectTerrain = false;
+  let terrainSlope = 0;
+  let satelliteScene = false;
   function paintScene(dt, sun, direct = 0, cameraElapsed = dt) {
     headlamps.length = 0;
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
@@ -3153,20 +3248,30 @@
     const centerX = canvas.width / 2;
     const centerY = canvas.height * (viewportWidth < 580 ? 0.49 : 0.53);
     const left = camera.x - centerX / zoomRatio;
-    const top = camera.y - centerY / zoomRatio;
+    // A provider map is an independent DOM renderer. Its local tangent plane
+    // and all ground-anchored overlays must use the exact same scale.
+    const degrees = depthSelect.value === 'flat' ? 0 : Number(tiltInput.value);
+    const reliefMode = !altitude && (depthSelect.value === 'terrain' ||
+      depthSelect.value === 'auto' && volumeEnabled());
+    const netMap = drivingSatellite.active || googleDriving.active;
+    const gradeY = reliefMode && netMap && degrees ? groundGrade(camera.x,camera.y)?.y || 0 : 0;
+    terrainSlope += (gradeY-terrainSlope) * (jump ? 1 : 1-Math.exp(-cameraElapsed*5));
+    projection = window.WorldVolume.cameraProjection(degrees, reliefMode && netMap ? terrainSlope : 0);
+    const zoomY = zoomRatio * projection.scaleY;
+    const top = camera.y - centerY / zoomY;
     const endX = left + canvas.width / zoomRatio;
-    const endY = top + canvas.height / zoomRatio;
+    const endY = top + canvas.height / zoomY;
     const bounds = { left, top, right: endX, bottom: endY };
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
-        x: camera.x, y: (top + endY) / 2, scale: camera.zoom, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
+        x: camera.x, y: (top + endY) / 2, scale: camera.zoom, verticalScale: projection.scaleY, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
         raster: graphics === graphicsProfiles.performance, compact: compactTouch,
       };
       if (wantsYandex()) drivingSatellite.update(imageryCamera);
       else googleDriving.update(googleType(), imageryCamera);
     }
     const online = drivingSatellite.active || googleDriving.active;
-    projectTerrain = !online && !googleOnly && !altitude && depthSelect.value === 'terrain';
+    projectTerrain = reliefMode && degrees > 0 && !online && !googleOnly && depthSelect.value === 'terrain';
     if (!online && !googleOnly && imageryMode !== 'vector' && fallbackDue(performance.now(), worldFallbackAt)) {
       const margin = 384;
       localImagery.update([{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
@@ -3184,7 +3289,8 @@
       view.fillStyle = '#35483d';
       view.fillRect(0, 0, canvas.width, canvas.height);
     }
-    view.setTransform(zoomRatio, 0, 0, zoomRatio, -left * zoomRatio, -top * zoomRatio);
+    view.setTransform(zoomRatio, 0, 0, zoomY, -left * zoomRatio, -top * zoomY);
+    satelliteScene = online || googleOnly || photo.length > 0;
     const fullPhoto = photo.some(layer => layer.left <= left && layer.top <= top &&
       layer.left + layer.width >= endX && layer.top + layer.height >= endY);
     if (!fullPhoto) paintSceneTiles(bounds, online || googleOnly);
@@ -3205,6 +3311,7 @@
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     terrainWeather.form(view, bounds);
+    if (reliefMode && satelliteScene) terrainWeather.surfaceNormals(view, bounds, sun);
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
     if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
       window.Festivals.decorate(view, localBuildings(bounds), festival, bounds, camera.zoom, sun?.night > 0.2);
@@ -3234,9 +3341,19 @@
       window.Festivals.emblem(view,festival.shape,p.x,p.y-3,2,view.strokeStyle);
       view.restore();
     }
-    const trees = visibleTrees(bounds, online || googleOnly || photo.length > 0);
+    if (!survivalWorld?.self.inside) paintRaisedBuildings(bounds,focus,altitude);
+    const trees = visibleTrees(projection.lift ? { ...bounds, bottom: bounds.bottom+14/metersPerUnit } : bounds, satelliteScene);
     view.save();
-    for (const { x, y, size } of trees) art.drawTreeShadow(view, x, y, size);
+    for (const { x, y, size } of trees) {
+      art.drawTreeShadow(view, x, y, size);
+      if (projection.lift && size*camera.zoom > 3) {
+        const rise = crownHeight({size})*projection.lift/metersPerUnit;
+        view.fillStyle = '#161f2260';
+        view.beginPath();
+        view.ellipse(x+size*0.32,y+rise*0.36,size*0.88,size+rise*0.32,0,0,tau);
+        view.fill();
+      }
+    }
     view.restore();
     const elevated = [];
     const atHeight = (height, paint) => elevated.push({ height, paint });
@@ -3381,16 +3498,16 @@
     }
     // Keep headlamps outside the frame, but skip their off-screen body geometry.
     if (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
-        Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/camera.zoom+9) {
+        Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/(camera.zoom*projection.scaleY)+9) {
       view.restore();
       return;
     }
     const tilt = window.EnvironmentView.vehicleTilt(groundGrade(vehicle.x, vehicle.y), vehicle.angle);
     const detail=camera.zoom*ratio*model.lengthM/metersPerUnit>44 && graphics!==graphicsProfiles.performance;
-    const appearance = { ...options, tilt, detail, steering:vehicle.steering||0,
+    const appearance = { ...options, tilt, lift: projection.lift, detail, steering:vehicle.steering||0,
       wet:detail && activeWeather().wet>0.15, headlights: lightsOn ? headlightStrength : 0,
       reversing: vehicle.speed < -0.4 || vehicle.reverse };
-    if (volumeEnabled() && camera.zoom*model.lengthM/metersPerUnit >= 14) {
+    if ((volumeEnabled() || projection.lift) && camera.zoom*model.lengthM/metersPerUnit >= 14) {
       view.scale(1/metersPerUnit, 1/metersPerUnit);
       window.WorldVolume.car(view, model, vehicle.angle, appearance);
     } else {
@@ -3538,9 +3655,9 @@
       .reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
     const detailed=camera.zoom*ratio>11 && graphics!==graphicsProfiles.performance;
     const gait=down?0:person.step!=null?Math.sin(person.step)*0.22:walkCycle(person);
-    const solid = volumeEnabled() && !down && !person.downed && !warmTarget && camera.zoom >= 5;
+    const solid = (volumeEnabled() || projection.lift) && !down && !person.downed && !warmTarget && camera.zoom >= 5;
     if (solid) {
-      window.WorldVolume.human(view, person, color, gait, variant, heldItemSprites[person.held]);
+      window.WorldVolume.human(view, person, color, gait, variant, heldItemSprites[person.held], projection.lift);
     } else {
       view.rotate(person.angle);
       if (down) {
@@ -5831,10 +5948,10 @@
       const walking = playerMode === 'foot' && !passenger && !self?.vehicle && !self?.airborne &&
         (self?.health ?? playerHealth) > 0;
       if (walking && byId('showOutline').checked && camera.zoom < 16) {
-        const x=(sceneFocus.x-scene.left)*camera.zoom, y=(sceneFocus.y-scene.top)*camera.zoom;
+        const x=(sceneFocus.x-scene.left)*camera.zoom, y=(sceneFocus.y-scene.top)*camera.zoom*projection.scaleY;
         view.save();
         view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
-        view.rotate(sceneFocus.angle || 0);
+        view.rotate(screenHeading(sceneFocus.angle || 0));
         view.beginPath();
         view.arc(0,0,10,0.42,tau-0.42);
         view.lineWidth=3.5; view.strokeStyle='#091719cc'; view.stroke();
@@ -5844,12 +5961,12 @@
         view.restore();
       } else if (!walking && sun.night>0.1 && byId('showOutline').checked && !visionMode) {
         const scale=camera.zoom;
-        const x=(sceneFocus.x-scene.left)*scale, y=(sceneFocus.y-scene.top)*scale;
+        const x=(sceneFocus.x-scene.left)*scale, y=(sceneFocus.y-scene.top)*scale*projection.scaleY;
         const span=playerMode==='car'?2.65:1;
         const radius=Math.max(15,span*scale);
         view.save();
         view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
-        view.rotate(sceneFocus.angle || 0);
+        view.rotate(screenHeading(sceneFocus.angle || 0));
         view.globalAlpha=0.84*sun.night;
         view.lineWidth=2;view.lineCap='round';
         for(const side of [-1,1]){
@@ -5861,14 +5978,14 @@
       }
       paintObjective(sceneFocus,scene);
       if(aimTouch && playerMode==='foot'){
-        const sx=(sceneFocus.x-scene.left)*camera.zoom, sy=(sceneFocus.y-scene.top)*camera.zoom;
+        const sx=(sceneFocus.x-scene.left)*camera.zoom, sy=(sceneFocus.y-scene.top)*camera.zoom*projection.scaleY;
         const hot=touch.has(aimTouch.id);
         view.save();
         view.setTransform(ratio,0,0,ratio,0,0);
         view.lineWidth=2;
         view.strokeStyle=hot?'#ffab69':'#b8f5ed';
         view.beginPath();view.arc(aimTouch.x,aimTouch.y,32,0,tau);view.stroke();
-        view.translate(sx,sy);view.rotate(pedestrian.angle);
+        view.translate(sx,sy);view.rotate(screenHeading(pedestrian.angle));
         view.beginPath();view.arc(Math.min(96,viewportWidth*0.2),0,6,0,tau);view.stroke();
         view.restore();
       }
@@ -5881,7 +5998,7 @@
       }
     }
 
-    terrainMesh.render(projectTerrain && !mapOpen, scene, camera);
+    terrainMesh.render(projectTerrain && !mapOpen, scene, camera, projection.lift);
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
@@ -6098,7 +6215,7 @@
         const radius=Math.hypot(dx,dy);
         if(radius>7){
           aimTouch.drag=true;
-          pedestrian.angle=Math.atan2(dy,dx);
+          pedestrian.angle=Math.atan2(dy/projection.scaleY,dx);
         }
         aimTouch.radius=radius;
         if(radius>=32) touch.set(event.pointerId,'fire');

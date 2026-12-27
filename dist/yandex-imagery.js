@@ -91,10 +91,10 @@
         unavailable ? 'Часть снимков Яндекса недоступна.' : 'Загружаем снимки Яндекса…');
     }
 
-    function update({ x, y, scale, width, height, pixelRatio }, now = performance.now()) {
+    function update({ x, y, scale, width, height, verticalScale = 1, pixelRatio }, now = performance.now()) {
       if (!map || width < 2 || height < 2 || scale <= 0) return;
       const projection = map.options.get('projection') || window.ymaps.projection.wgs84Mercator;
-      const view = window.DriveGeography.providerView(grid, projection, x, y, scale, scale, height / scale);
+      const view = window.DriveGeography.providerView(grid, projection, x, y, scale, scale, height / (scale * verticalScale));
       const jump = previous && Math.hypot(x - previous.x, y - previous.y) * Math.min(scale, previous.scale) >
         Math.min(width, height) * 0.5;
       if (jump) reset(now);
@@ -117,7 +117,7 @@
       const zoom = Math.max(min, Math.min(max, desiredZoom));
       previous = { x, y, scale };
       const nativeX = view.scaleX / 2 ** zoom;
-      const nativeY = view.scaleY / 2 ** zoom;
+      const nativeY = view.scaleY * verticalScale / 2 ** zoom;
       const center = projection.toGlobalPixels(view.center, zoom);
       const resize = !size || size.w * nativeX < width + guard * 2 || size.h * nativeY < height + guard * 2 ||
         size.w * nativeX > width * 1.19 + guard * 4 + 56 || size.h * nativeY > height * 1.19 + guard * 4 + 56;
@@ -143,7 +143,7 @@
       const actualZoom = map.getZoom?.() ?? request.zoom;
       const actualCenter = map.getGlobalPixelCenter?.() || request.center;
       const actualTarget = actualZoom === zoom ? center : projection.toGlobalPixels(view.center, actualZoom);
-      const sx = view.scaleX / 2 ** actualZoom, sy = view.scaleY / 2 ** actualZoom;
+      const sx = view.scaleX / 2 ** actualZoom, sy = view.scaleY * verticalScale / 2 ** actualZoom;
       const dx = (actualCenter[0] - actualTarget[0]) * sx, dy = (actualCenter[1] - actualTarget[1]) * sy;
       const marginY = Math.max(0, Math.ceil((size.h - height / sy) / 2 + guard / sy));
       const marginX = Math.max(0, Math.ceil((size.w - width / sx) / 2 + guard / sx));

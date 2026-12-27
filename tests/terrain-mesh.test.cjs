@@ -36,3 +36,28 @@ test('terrain preserves projected pointer positions, borders and flat fallback',
   assert.equal(canvas.style.opacity,'');
   assert.equal(mesh.unproject(0.5,0.3),0.3);
 });
+
+test('level cars stay centred and upright in a nadir view, incline follows the ground', () => {
+  const window={};
+  vm.runInNewContext(fs.readFileSync('dist/world-volume.js','utf8'),{window});
+  const { cameraProjection, projection } = window.WorldVolume;
+  for(const angle of [0,Math.PI/2,Math.PI,0.46]) {
+    const top=cameraProjection(0,0.14);
+    assert.equal(top.lift,0);
+    assert.equal(top.scaleY,1);
+    const level=projection(angle,0,0,top.lift);
+    assert.deepEqual(level(1,0,0),level(1,0,1.5));
+    const uphill=projection(angle,Math.atan(0.13),0,top.lift);
+    const downhill=projection(angle,-Math.atan(0.13),0,top.lift);
+    const [ux,uy]=uphill(0,0,1.5), [dx,dy]=downhill(0,0,1.5);
+    assert(ux*Math.cos(angle)+uy*Math.sin(angle)<0);
+    assert(Math.abs(ux+dx)+Math.abs(uy+dy)<1e-8);
+    const bank=projection(angle,0,Math.atan(0.1),top.lift)(0,0,1);
+    assert(bank[0]*Math.sin(angle)-bank[1]*Math.cos(angle)>0);
+  }
+  for(const slope of [-0.12,0,0.12]){
+    const {scaleY,lift}=cameraProjection(35,slope);
+    assert(Math.abs(scaleY*lift-Math.sin(35*Math.PI/180))<1e-8);
+    assert(scaleY>0 && scaleY<1);
+  }
+});

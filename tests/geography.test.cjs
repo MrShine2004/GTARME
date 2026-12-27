@@ -201,6 +201,13 @@ test('online imagery aims for device resolution and obeys the available zoom ran
   const center = grid.toWorld(47.8869, 56.6316);
   const camera = { ...center, scale: 7, width: 1200, height: 800, pixelRatio: 1 };
   layer.update(camera);
+  const parseScale = () => host.style.transform.match(/scale\(([^,]+), ([^)]+)\)/).slice(1).map(Number);
+  const flat = parseScale();
+  layer.update({...camera,verticalScale:0.82});
+  const tilted = parseScale();
+  assert.equal(tilted[0],flat[0]);
+  assert(Math.abs(tilted[1]/flat[1]-0.82)<0.0001);
+
   layer.update({ ...camera, pixelRatio: 2 });
   assert.equal(zooms[1], zooms[0] + 1, 'HiDPI targets one additional native zoom level');
   max = zooms[0] - 1;
@@ -343,6 +350,11 @@ test('Google keeps the native satellite or hybrid view at its local zoom limit',
   assert(xScale > 1.55 && yScale > 1.55);
   assert(Math.abs(parseFloat(host.style.width) * xScale - close.width) < 0.2);
   assert(Math.abs(parseFloat(host.style.height) * yScale - close.height) < 0.2);
+  layer.update('satellite', { ...close, verticalScale:0.82 });
+  const [tiltedX,tiltedY]=host.style.transform.match(/scale\(([^,]+), ([^)]+)\)/).slice(1).map(Number);
+  assert.equal(tiltedX,xScale);
+  assert(Math.abs(tiltedY/yScale-0.82)<0.0001);
+  assert(Math.abs(parseFloat(host.style.height)*tiltedY-close.height)<0.2);
   layer.update('hybrid', close);
   events.get('tilesloaded')();
   assert(layer.active);

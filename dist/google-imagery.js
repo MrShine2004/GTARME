@@ -191,9 +191,9 @@
       }
     }
 
-    function update(type, { x, y, scale, width, height, raster: useRaster = false, compact = false }) {
+    function update(type, { x, y, scale, width, height, verticalScale = 1, raster: useRaster = false, compact = false }) {
       if (failed || width < 2 || height < 2 || scale <= 0) return;
-      const view = window.DriveGeography.providerView(grid, mercator, x, y, scale, scale, height / scale);
+      const view = window.DriveGeography.providerView(grid, mercator, x, y, scale, scale, height / (scale * verticalScale));
       const center = { lat: view.center[0], lng: view.center[1] };
       const desiredZoom = Math.max(1, view.zoom);
       const covered = detailedAt && Math.hypot(x - detailedAt.x, y - detailedAt.y) <= 5500;
@@ -208,7 +208,7 @@
           gap >= 0.25 || Math.abs(zoom - previous.zoom) > 0.0001);
       const actualZoom = compact && !cameraDue ? previous.zoom : zoom;
       const nativeScaleX = view.scaleX / 2 ** actualZoom;
-      const nativeScaleY = view.scaleY / 2 ** actualZoom;
+      const nativeScaleY = view.scaleY * verticalScale / 2 ** actualZoom;
       const w = Math.max(1, Math.round(width / nativeScaleX * 64) / 64);
       const h = Math.max(1, Math.round(height / nativeScaleY * 64) / 64);
       // Subpixel changes in Mercator scale must not resize Google's renderer on every driving frame.

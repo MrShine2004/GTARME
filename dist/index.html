@@ -425,7 +425,17 @@
             <option value="terrain">Модели и рельеф</option>
           </select>
         </label>
-        <small id="depthHelp">Объёмный рельеф требует WebGL и данных высот. На онлайн-картах объём получают только модели.</small>
+        <small id="depthHelp">На спутнике уклон учитывается в масштабе кадра и тенях. Для изгиба отдельных участков локальной карты нужен WebGL.</small>
+        <label class="setting-row" for="cameraTilt">
+          <span>Наклон камеры</span>
+          <select id="cameraTilt" aria-describedby="tiltHelp">
+            <option value="0">Сверху · 0°</option>
+            <option value="15">Лёгкий · 15°</option>
+            <option value="25">Средний · 25°</option>
+            <option value="35">Высокий · 35°</option>
+          </select>
+        </label>
+        <small id="tiltHelp">При наклоне видны фасады и стволы. На спутнике их можно отключить в слоях зданий и деревьев.</small>
         <label class="setting-row" for="graphicsQuality">
           <span>Графика</span>
           <select id="graphicsQuality">

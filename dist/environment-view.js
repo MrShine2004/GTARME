@@ -110,6 +110,19 @@
       return contrast > 0 ? [245, 231, 206, Math.min(115, contrast)] :
         [25, 38, 57, Math.min(145, -contrast)];
     });
+    // Hillshade from local DEM normals, sampled independently of provider imagery.
+    // Quantise the sun so that the cached patch remains valid between frames.
+    const normals = patch(canvas, 36 / metersPerUnit, (x, y, key) => {
+      const r = 28/metersPerUnit;
+      const west=height(x-r,y), east=height(x+r,y), north=height(x,y-r), south=height(x,y+r);
+      if ([west,east,north,south].some(h=>h==null)) return null;
+      const bearing=key*Math.PI/12;
+      const dx=(east-west)/56, dy=(south-north)/56;
+      const incidence=(dx*Math.cos(bearing)+dy*Math.sin(bearing))/Math.hypot(dx,dy,1);
+      const alpha=Math.min(92,Math.abs(incidence)*530);
+      if (alpha<2) return null;
+      return incidence>0 ? [18,31,53,alpha] : [255,238,202,alpha*0.68];
+    });
     const sky = patch(canvas, 600 / metersPerUnit, (x, y) => {
       const spread = 850 / metersPerUnit;
       const local = urbanAmbient(radiance(x, y));
@@ -120,6 +133,10 @@
     });
 
     return {
+      surfaceNormals(ctx, box, sun) {
+        const direction = sun?.altitude > 3 ? Math.atan2(-sun.north,sun.east) : -Math.PI*0.75;
+        normals(ctx,box,0.82,Math.round(direction*12/Math.PI));
+      },
       form(ctx, box) { form(ctx, box, 0.83, 0); },
       relief(ctx, box, sun, opacity) {
         const horizontal = Math.cos(clamp(sun.altitude, 0, 90) * Math.PI / 180);
