@@ -570,7 +570,7 @@ const UtilityTransportSites = [
   {"id":"van-567","type":"van","name":"Кузнецы · у промзоны","x":201628.7,"y":46513.4,"angle":1.8559999999999999,"context":"industrial","source":"way/388679156"},
   {"id":"van-568","type":"van","name":"Абленки · у промзоны","x":209950.3,"y":45469.1,"angle":1.5919999999999999,"context":"industrial","source":"way/389389955"},
   {"id":"van-569","type":"van","name":"Чендемерово · у промзоны","x":214752.2,"y":49780.4,"angle":1.1840000000000002,"context":"industrial","source":"way/389391975"},
-  {"id":"van-570","type":"van","name":"Нурсола · у промзоны","x":214956.4,"y":52905.1,"angle":2.74,"context":"industrial","source":"way/389397217"},
+  {"id":"van-570","type":"van","name":"Нурсола · у промзоны","x":214954.3,"y":52903.7,"angle":2.74,"context":"industrial","source":"way/389397217"},
   {"id":"van-571","type":"van","name":"Большой Ляждур · у промзоны","x":224614.2,"y":58490.1,"angle":-0.774,"context":"industrial","source":"way/389403042"},
   {"id":"van-572","type":"van","name":"Юледур · у промзоны","x":219693.2,"y":60961.5,"angle":1.253,"context":"industrial","source":"way/389410905"},
   {"id":"van-573","type":"van","name":"Русские Шои · у промзоны","x":217842.4,"y":76230.6,"angle":-1.8359999999999999,"context":"industrial","source":"way/389444829"},
