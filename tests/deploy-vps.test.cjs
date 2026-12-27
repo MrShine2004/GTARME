@@ -28,7 +28,16 @@ test('VPS update archive runs multiplayer using only cached map files', {timeout
   const {stream,done}=archive(code);
   await Promise.all([done,pipeline(stream,tar.stdin)]);
   assert.equal((await extracted)[0],0);
-  for(const file of data) fs.linkSync(path.join(root,file),path.join(dir,file));
+  for (const file of data) {
+    const source=path.join(root,file), destination=path.join(dir,file);
+    // Sandboxed Windows checkouts may allow reads but prohibit new hard links.
+    try {
+      fs.linkSync(source,destination);
+    } catch (error) {
+      if (!['EPERM','ENOTSUP','EXDEV'].includes(error.code)) throw error;
+      fs.copyFileSync(source,destination,fs.constants.COPYFILE_EXCL);
+    }
+  }
   assert.equal(fs.existsSync(path.join(dir,'.env')),false);
   fs.mkdirSync(path.join(dir,'tests'));
   fs.copyFileSync(path.join(root,'tests/server.test.cjs'),path.join(dir,'tests/server.test.cjs'));
