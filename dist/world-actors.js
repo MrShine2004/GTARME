@@ -431,12 +431,12 @@
       onNotice(`${site.name} · ${site.controls}`);
     }
 
-    function updateProximity(pedestrian) {
+    function updateProximity(pedestrian, target) {
       if (!pedestrian || active || !canInteract()) {
         if (!ui.hidden) clearUi();
         return;
       }
-      const candidate = findNearby(pedestrian);
+      const candidate = target ?? findNearby(pedestrian);
       if (!candidate) {
         if (!ui.hidden) clearUi();
         return;
@@ -452,9 +452,9 @@
       ui.hidden = false;
     }
 
-    function interact(pedestrian) {
+    function interact(pedestrian, site = null) {
       if (active || !canInteract()) return false;
-      const candidate = findNearby(pedestrian);
+      const candidate = site || findNearby(pedestrian);
       return candidate ? activate(candidate) : false;
     }
 
@@ -801,7 +801,7 @@
         if (isNpc(site.type)) { if (!site.shared) drawNpc(ctx, item); }
         else if (site.type === 'car') drawSharedCar?.(item);
         else drawTransport(ctx, item, Boolean(site.npcDriver), atHeight, gradeAt);
-        if (!site.traffic || site.npcDriver && nearby?.id === site.id) drawSiteLabel(ctx, item);
+        if (nearby?.id===site.id || !site.traffic && !site.npcDriver) drawSiteLabel(ctx, item);
       }
       if (active && within(active, view, 18)) drawTransport(ctx, active, true, atHeight, gradeAt);
     }
@@ -837,7 +837,7 @@
     }
 
     return {
-      get active() { return active; }, interact, exit, update, updateProximity, travel, recoverSkis, markTransport,
+      get active() { return active; }, findNearby, interact, exit, update, updateProximity, travel, recoverSkis, markTransport,
       get markedTransport() {
         return guideDestination ? { site: guideDestination, available: !fleet || Boolean(guideDestination.shared) } : null;
       },

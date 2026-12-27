@@ -124,6 +124,12 @@ async function main() {
     await until(()=>evaluate("!activityHint.textContent.includes('старту')"));
     await tap('vehicleToggle');
     await sleep(500);
+    assert.equal(await evaluate('vehicleToggle.getAttribute("aria-label")'),'Сесть в свою машину');
+    const beforeZoom=await evaluate('localStorage.getItem("hm-driving-zoom-step")');
+    await evaluate("zoomInButton.click()");
+    assert.equal(await evaluate('localStorage.getItem("hm-driving-zoom-step")'),beforeZoom);
+    assert.equal(await evaluate('localStorage.getItem("hm-walking-zoom-step")'),'5');
+    await sleep(500);
     await shot('foot');
     if(process.env.QUICK_DEPTH) await evaluate("worldDepth.value='auto';worldDepth.dispatchEvent(new Event('change'))");
     assert.equal(await evaluate("touchInteract.innerText"),"Сесть");

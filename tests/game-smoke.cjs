@@ -90,6 +90,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
+    streetInteraction, fleetById, safeVehicleExit, worldActors,
     paintBuildingFootprint, satelliteSceneCache, pedestrian, action, car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
     placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
@@ -347,6 +348,39 @@ elements.carModel.dispatch('change');
 game.reset();
 elements.vehicleToggle.dispatch('click'); run(6);
 assert(document.querySelector('.nitro-readout').hidden, 'NOS hidden when walking');
+{
+  // A passing driver within reach previously took precedence even while the
+  // mobile button offered a return to the player's own car.
+  const drivingZoom = game.camera.mode;
+  const walkingZoom = game.camera.walkingMode;
+  assert(walkingZoom > drivingZoom);
+  elements.zoomInButton.dispatch('click');
+  assert.equal(game.camera.walkingMode,walkingZoom+1);
+  assert.equal(game.camera.mode,drivingZoom);
+  elements.zoomOutButton.dispatch('click');
+  const findSite = game.worldActors.findNearby;
+  const passing = {type:'car', id:'passing', model:'vaz',angle:car.angle,npcDriver:true};
+  const gapHome = Math.hypot(game.pedestrian.x-car.x,game.pedestrian.y-car.y);
+  game.worldActors.findNearby=()=>passing;
+  Object.assign(passing,{x:game.pedestrian.x+gapHome+0.2,y:game.pedestrian.y});
+  assert.equal(game.streetInteraction().kind,'personal');
+  passing.x=game.pedestrian.x+0.6;
+  assert.equal(game.streetInteraction().kind,'site');
+  const driver={...car,type:'car'};
+  const door=game.safeVehicleExit(driver);
+  assert(door);
+  Object.assign(passing,{x:door.x,y:door.y});
+  game.fleetById.set(passing.id,passing);
+  const alternate=game.safeVehicleExit(driver);
+  assert(!alternate || Math.hypot(door.x-alternate.x,door.y-alternate.y)>1.4);
+  game.fleetById.delete(passing.id);
+  passing.x=game.pedestrian.x+gapHome+0.2;
+  run(7);
+  assert.equal(elements.touchInteract.textContent,'Сесть');
+  elements.vehicleToggle.dispatch('click'); run(8);
+  game.worldActors.findNearby=findSite;
+  assert(!document.querySelector('.nitro-readout').hidden,'return to personal car without grabbing a passerby');
+}
 game.reset(); run(6);
 assert(!document.querySelector('.nitro-readout').hidden, 'NOS visible in the car');
 elements.calmCamera.checked=true;

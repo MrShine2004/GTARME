@@ -1131,7 +1131,15 @@
   let driftBest = Math.max(0, Number(readPreference('hm-drive-drift-best')) || 0);
   let nitroCharge = 100;
   let nitroActive = false;
-  const camera = { x: 0, y: 0, zoom: 6, mode: 2 };
+  // The range that works at walking speed is too narrow for fast traffic.
+  // Keep the user's framing for each, and let the existing camera ease between them.
+  function storedZoom(key, fallback) {
+    const value = Number.parseInt(readPreference(key), 10);
+    return Number.isInteger(value) && value>=0 && value<cameraSteps.length ? value : fallback;
+  }
+  const carZoomKey = 'hm-driving-zoom-step';
+  const footZoomKey = 'hm-walking-zoom-step';
+  const camera = { x: 0, y: 0, zoom: 6, mode: storedZoom(carZoomKey,3), walkingMode:storedZoom(footZoomKey,4) };
   const worldSight = window.WorldSight.create();
   let yandexReady = false;
   let yandexApiLoading = false;
@@ -2155,9 +2163,40 @@
     return fleetById.get(sharedVehicleId) || (ownedVehicle?.driver === multiplayerId ? ownedVehicle : null);
   }
 
+  function clearOfTraffic(x, y, vehicle) {
+    for (const other of fleetById.values()) {
+      if (other===vehicle || (vehicle.id && other.id===vehicle.id) || (other.altitude||0)>1.5 ||
+          Math.abs(other.x-x)>15 || Math.abs(other.y-y)>15) continue;
+      const model=window.VehicleContacts.dimensions(other);
+      if (!model) continue;
+      const c=Math.cos(other.angle), t=Math.sin(other.angle);
+      const dx=(x-other.x)*metersPerUnit, dy=(y-other.y)*metersPerUnit;
+      if (Math.abs(dx*c+dy*t)<model.lengthM/2+0.52 &&
+          Math.abs(dy*c-dx*t)<model.widthM/2+0.52) return false;
+    }
+    return true;
+  }
+
   function safeVehicleExit(vehicle) {
     return seatRules.exitPositions(vehicle).find(({ x, y }) => x >= 2 && y >= 2 && x <= width - 2 && y <= height - 2 &&
-      !pedestrianBlocked(x, y));
+      !pedestrianBlocked(x, y) && clearOfTraffic(x,y,vehicle));
+  }
+
+  // Resolve the target in one place for keyboard, mobile and the world prompt.
+  function streetInteraction() {
+    if (playerMode !== 'foot' || survivalWorld || battleUI.state || passenger || playerHealth<=0) return null;
+    const supplies = !exploring && streetCombat?.canRefill && ammoSupplyMap &&
+      nearestAmmo(pedestrian,ammoSupplyMap.radius);
+    if (supplies) return {kind:'ammo',supplies};
+    const gap = distance(pedestrian.x,pedestrian.y,car.x,car.y);
+    const personal = gap<=7 && (!ownedVehicle?.driver || ownedVehicle.driver===multiplayerId);
+    const site = worldActors.findNearby(pedestrian);
+    // Prefer the personal vehicle in a near tie. Walking toward another
+    // vehicle or a person still changes the action once they are clearly closer.
+    if (site && (!personal || distance(site.x,site.y,pedestrian.x,pedestrian.y)+0.4<gap)) {
+      return {kind:'site',site};
+    }
+    return personal ? { kind:'personal' } : null;
   }
 
   function menuVehicle() {
@@ -2598,20 +2637,13 @@
         return;
       }
       finishDrift();
-      const sideX = -Math.sin(car.angle) * 3.1;
-      const sideY = Math.cos(car.angle) * 3.1;
-      const candidates = [1, -1].map((side) => ({ x: car.x + sideX * side, y: car.y + sideY * side }));
-      const clearExit = candidates.find((point) => !pedestrianBlocked(point.x, point.y));
-      if (sharedVehicleId && !clearExit) {
+      const vehicle = controlledVehicle();
+      const exit = safeVehicleExit({ x:car.x, y:car.y, angle:car.angle, type:'car', id:vehicle?.id });
+      if (!exit) {
         showActivityNotice('Нет свободного места для выхода из машины.');
         return;
       }
-      const exit = clearExit || candidates[0];
       if (!sharedVehicleId && ownedVehicle?.seats.some((id, seat) => seat > 0 && id)) {
-        if (!clearExit) {
-          showActivityNotice('Нет свободного места для выхода из машины.');
-          return;
-        }
         requestVehicle('release', ownedVehicle.id, () => {
           Object.assign(pedestrian, exit, { angle: car.angle });
           playerMode = 'foot';
@@ -2633,12 +2665,13 @@
       showActivityNotice('Вы вышли из машины.');
       return;
     }
-    const ammo = nearestAmmo(pedestrian, ammoSupplyMap?.radius);
-    if (ammo && streetCombat?.canRefill && !exploring) {
-      requestCombat('resupply', ammo.id);
+    const intent = streetInteraction();
+    if (intent?.kind==='ammo') {
+      requestCombat('resupply', intent.supplies.id);
       return;
     }
-    if (worldActors.interact(pedestrian)) {
+    if (intent?.kind==='site') {
+      worldActors.interact(pedestrian, intent.site);
       if (worldActors.active) playerMode = 'transport';
       return;
     }
@@ -2702,6 +2735,7 @@
       view.strokeStyle = '#e0b967';
       view.lineWidth = 0.12;
       view.strokeRect(x - 0.64, y - 0.44, 1.24, 0.8);
+      if (camera.zoom<6.5 || playerMode!=='foot') continue;
       view.font = '700 1.6px system-ui, sans-serif';
       view.textAlign = 'center';
       view.lineWidth = 0.34;
@@ -3335,7 +3369,7 @@
     const focus = activeActor();
     festival = localFestival(focus,lastFrame || performance.now());
     const altitude = focus.altitude || 0;
-    const zoom = cameraTargetZoom(center, altitude, camera.mode);
+    const zoom = cameraTargetZoom(center, altitude, focus===pedestrian ? camera.walkingMode : camera.mode);
     const calm = calmCamera.checked;
     const jump = Math.hypot(focus.x-camera.x, focus.y-camera.y) * zoom > center * 0.65;
     const motion = jump ? 1 : 1 - Math.exp(-cameraElapsed * (calm ? 12 : 5));
@@ -5704,8 +5738,8 @@
     const ordinary = !exploring && !survivalWorld && !battleUI.state;
     const suppliesAvailable = ordinary && ammoSupplyMap?.points.length > 0;
     findAmmoButton.hidden = ammoMapLegend.hidden = !suppliesAvailable;
-    const nearAmmo = suppliesAvailable && playerMode === 'foot' && playerHealth > 0 && streetCombat?.canRefill &&
-      nearestAmmo(pedestrian, ammoSupplyMap.radius);
+    const intent = streetInteraction();
+    const nearAmmo = intent?.kind==='ammo';
     const wantedLevel = ordinary ? wanted?.level || 0 : 0;
     const wantedLabel = ordinary && wanted ? `${wantedLevel ? `Розыск ${wantedLevel}/5 · ` : ''}${wantedLabels[wanted.stage]}` : '';
     const personalCall = ordinary && wanted?.call ? policeCalls.find((call) => call.id === wanted.call) : null;
@@ -5823,14 +5857,16 @@
     const drop = survivalWorld?.self.airborne;
     const walking = playerMode === 'foot' && !drivingSurvival && !passenger;
     const shortLabel = drop === 'plane' ? 'Прыжок' : drop === 'fall' ? 'Купол' : nearAmmo ? 'Патроны' :
-      !walking ? 'Выйти' : !survivalWorld && distance(pedestrian.x, pedestrian.y, car.x, car.y) <= 7 ? 'Сесть' : 'Действие';
+      !walking ? 'Выйти' : intent?.kind==='personal' ? 'Сесть' :
+      intent?.site?.npcDriver ? 'Перехватить' : 'Действие';
     const interactionLabel = drop === 'plane' ? 'Выпрыгнуть' : drop === 'fall' ? 'Раскрыть парашют' :
-      nearAmmo ? 'Пополнить запас патронов' : walking ? 'Взаимодействовать' : 'Выйти из транспорта';
+      nearAmmo ? 'Пополнить запас патронов' : intent?.kind==='personal' ? 'Сесть в свою машину' :
+      walking ? 'Взаимодействовать' : 'Выйти из транспорта';
     const interact = byId('touchInteract');
     if (interact.textContent !== shortLabel) interact.textContent = shortLabel;
     vehicleToggle.setAttribute('aria-label', interactionLabel);
     vehicleToggle.title = `${interactionLabel} (E)`;
-    worldActors.updateProximity(playerMode === 'foot' && !survivalWorld && !battleUI.state ? pedestrian : null);
+    worldActors.updateProximity(intent?.kind==='site' ? pedestrian : null, intent?.site);
     if (survivalWorld && playerMode === 'foot' && !drivingSurvival && survivalMenu.hidden && inventoryPanel.hidden && !mapOpen && !settingsOpen) {
       if (aimPointer) aimPedestrianAt(aimPointer.x, aimPointer.y);
       if (action('fire')) fireWeapon();
@@ -6136,7 +6172,10 @@
   }
 
   function changeCamera(direction) {
-    camera.mode = clamp(camera.mode + direction, 0, cameraSteps.length - 1);
+    const walking = activeActor()===pedestrian;
+    const field = walking ? 'walkingMode' : 'mode';
+    camera[field] = clamp(camera[field] + direction, 0, cameraSteps.length - 1);
+    storePreference(walking ? footZoomKey : carZoomKey, String(camera[field]));
   }
 
   canvas.addEventListener('wheel', (event) => {
