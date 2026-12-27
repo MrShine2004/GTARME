@@ -42,3 +42,20 @@ test('upshift interrupts torque and drops RPM without hunting',()=>{
     assert.equal(update(-2,-1).gear,-1);
   }
 });
+
+test('nearby motor follows the audible driver, never a passenger, a parked car or our own seat',()=>{
+  const window={};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync('dist/game-audio.js','utf8'),{window});
+  const listener={x:0,y:0};
+  const npc={id:'a',npcDriver:'agent',type:'van',speed:9,x:-8,y:0};
+  const player={id:'b',vehicleId:'p',mode:'car',speed:9,x:25,y:0,drawPose:{x:7,y:0}};
+  const pick=(players,fleet,old,seat)=>window.GameAudio.nearbyMotor(listener,1,players,fleet,old,seat);
+  assert.equal(pick([player],[npc]).id,'b');
+  assert.equal(pick([player],[npc],'a').id,'a');
+  assert(pick([player],[npc],null,'p').pan<0);
+  assert(pick([player],[npc],null,'a').pan>0);
+  assert.equal(pick([{...player,mode:'passenger'}],[{...npc,npcDriver:null}]),undefined);
+  assert.equal(pick([],[{...npc,engineOff:true},{...npc,altitude:60},{...npc,type:'bicycle'}]),undefined);
+  const local={segment:{},speed:11,x:6,y:0};
+  assert.equal(pick([],[local]).id,local);
+});

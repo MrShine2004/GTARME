@@ -149,11 +149,68 @@ async function main() {
         const r=await c.startRendering();
         return [0,1].map(i=>Math.sqrt(r.getChannelData(i).reduce((a,x)=>a+x*x,0)/r.length));
       };
+      async function drive() {
+        const c=new OfflineAudioContext(2,48000*6,48000), m=GameAudio.create(c), engineState={};
+        const model='vaz2107';
+        const frame=speed=>m.update({dt:0.1,volume:0.85,speed,footSpeed:0,windSpeed:4,windLevel:0.7,
+          surface:'pavement',type:'car',model,engineState:DrivePhysics.engineState(engineState,DriveCars.models[model],
+          {speed,pedal:speed>0?0.86:0},0.1)});
+        frame(0); frame(9); await wait(600); frame(0);
+        const stops=Array.from({length:59},(_,i)=>c.suspend((i+1)/10));
+        const render=c.startRendering();
+        for(let i=0;i<stops.length;i++) {
+          await stops[i];
+          frame(Math.max(0,i-8)*0.4);
+          await c.resume();
+        }
+        const buffer=await render;
+        const data=buffer.getChannelData(0);
+        const rms=Array.from({length:6},(_,i)=>Math.sqrt(data.subarray(i*48000,i*48000+48000)
+          .reduce((a,v)=>a+v*v,0)/48000));
+        return {rms,peak:data.reduce((a,v)=>Math.max(a,Math.abs(v)),0)};
+      }
+      async function pass(cabin) {
+        const c=new OfflineAudioContext(2,48000*3,48000), m=GameAudio.create(c);
+        const car={id:'npc',npcDriver:'driver',model:'vaz2107',type:'car',speed:14,y:3};
+        const update=i=>{
+          car.x=(i-15)*1.4;
+          const remote=GameAudio.nearbyMotor({x:0,y:0},1,null,[car],car.id);
+          m.update({dt:0.1,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,surface:'wet',
+            type:cabin?'car':null,engineOff:cabin,model:car.model,remote});
+        };
+        update(0);
+        await wait(650);
+        update(0);
+        const stops=Array.from({length:29},(_,i)=>c.suspend((i+1)/10));
+        const render=c.startRendering();
+        for(let i=0;i<stops.length;i++) {
+          await stops[i];
+          update(i+1);
+          await c.resume();
+        }
+        const buffer=await render;
+        return [0,1].map(channel=>{
+          const data=buffer.getChannelData(channel);
+          const power=(start,end)=>{
+            const span=data.subarray(start*48000,end*48000);
+            return Math.sqrt(span.reduce((sum,v)=>sum+v*v,0)/span.length);
+          };
+          return [power(0.65,1.3),power(1.95,2.6),power(0,3),data.reduce((max,v)=>Math.max(max,Math.abs(v)),0)];
+        });
+      }
       const urls=new Set(loaded.map(x=>x[0]));
       const missing=Array.from(document.querySelectorAll('option'),o=>'sfx-'+o.value+'.mp3').filter(url=>!urls.has(url));
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
-      return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0)};
+      return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true)};
     })()`);
+    console.log('Drive through gears',result.drive);
+    assert(result.drive.peak<1 && result.drive.rms.every(x=>x>0));
+    console.log('Passing NPC, RMS before/after/total and peak',result.street,result.cabin);
+    for(const [left,right] of [result.street,result.cabin]){
+      assert(left[0]>2*right[0] && right[1]>2*left[1], 'pan travels across the listener');
+      assert(left[3]<1 && right[3]<1 && left[2]>0 && right[2]>0, 'audible without clipping');
+    }
+    assert(result.cabin[0][2]<result.street[0][2],'closed cabin attenuates passing traffic');
     assert.deepEqual(result.missing,[]);
     assert.deepEqual(errors,[]);
     assert(result.peak>0 && result.peak<1);

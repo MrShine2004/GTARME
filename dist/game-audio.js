@@ -110,6 +110,39 @@
     polo:['polo','running',1,2.45], duster:['duster','rev',0.96,1.8]
   };
 
+  // Follow one audible neighbour, even on crowded streets. A small
+  // advantage for the current source avoids alternating engines at ties.
+  function nearbyMotor(listener, unit, players, fleet, previous, occupied, poses) {
+    let best, strongest=0;
+    function consider(source, type, pose) {
+      if (!profiles[type] || source.engineOff || source.broken || source.emptyTank ||
+          source.marker || source.health===0 || source.mode==='passenger' ||
+          (occupied && (occupied===source.id || occupied===source.vehicleId))) return;
+      const dx=(pose.x-listener.x)*unit, dy=(pose.y-listener.y)*unit;
+      if (Math.abs(dx)>36 || Math.abs(dy)>36) return;
+      const dz=(pose.altitude||0)-(listener.altitude||0);
+      const gap=Math.sqrt(dx*dx+dy*dy+dz*dz);
+      if (!(gap<36)) return;
+      const id=source.id ?? source;
+      const speed=Math.abs(source.speed || source.vehicleSpeed || 0)*unit;
+      const level=(0.12+0.27*Math.min(1,speed/12))*(1-gap/36)**2;
+      const score=level*(id===previous ? 1.22 : 1);
+      if (score<=strongest || level<0.003) return;
+      strongest=score;
+      best={id,type,model:source.model,speed,distanceM:gap,level,pan:0.91*dx/Math.max(3,gap)};
+    }
+    if(players) for(const player of players) {
+      if (player.mode==='car' || player.mode==='transport') consider(player,
+        player.mode==='car'?'car':player.transport,player.drawPose || player);
+    }
+    if(fleet) for(const vehicle of fleet) {
+      // Local road traffic always has a driver. Parked network vehicles do not.
+      if (!vehicle.driver && !vehicle.npcDriver && !vehicle.segment) continue;
+      consider(vehicle,vehicle.type || 'car',poses?.get(vehicle.id) || vehicle);
+    }
+    return best;
+  }
+
   function create(context) {
     const master = context.createGain();
     master.gain.value = 0;
@@ -155,7 +188,7 @@
 
     // Never replay a late event. The existing synth covers cold and failed loads.
     const cache = new Map(), pending = [], loops = new Map();
-    let activeMotor, activeRoll, activePower;
+    let activeMotor, activeRoll, activePower, passingMotor;
     const remoteState = {};
     let lastSource, lastDistance, radialSpeed = 0, lastCut = false;
     function passBy(source, dt) {
@@ -232,13 +265,13 @@
       v.source.start();
       return true;
     }
-    function bed(name, level, rate=1, bearing=0) {
-      let v = loops.get(name);
+    function bed(name, level, rate=1, bearing=0, slot=name) {
+      let v = loops.get(slot);
       if (level < 0.0003) {
         if (v) {
           aim(v.gain.gain, 0, 0.045);
           v.source.stop(context.currentTime + 0.27);
-          loops.delete(name);
+          loops.delete(slot);
         }
         return false;
       }
@@ -249,7 +282,7 @@
         v.gain.gain.value = 0;
         v.source.playbackRate.value = rate;
         v.source.start();
-        loops.set(name, v);
+        loops.set(slot, v);
       }
       aim(v.gain.gain, level);
       aim(v.source.playbackRate, rate, 0.09);
@@ -321,8 +354,30 @@
       time += dt;
       aim(master.gain, volume * 0.75);
       const distant = !type && remote;
-      const doppler = passBy(distant,dt);
+      const neighbour = volume && !indoor && remote;
+      const passingPitch = passBy(neighbour,dt);
+      const doppler = distant ? passingPitch : 1;
       const cabin = type === 'car' || type === 'van' || type === 'tractor';
+      // Slot names keep another car of the same model from retuning
+      // the driver's engine or tyre loops. No new audio nodes per frame.
+      const exterior=neighbour && type && engines[remote.type];
+      const otherCar=exterior && remote.type==='car' && cars[remote.model];
+      const nextPass=exterior ? otherCar?.[0] || exterior[0] : null;
+      if (passingMotor && passingMotor!==nextPass) bed(passingMotor,0,1,0,'outside');
+      passingMotor=nextPass;
+      const bleed = cabin ? 0.43 : 0.87;
+      if (nextPass) {
+        const pitch=otherCar ? otherCar[2]*(0.92+Math.min(0.94,remote.speed/20)) :
+          exterior[1]+exterior[2]*limit(remote.speed/exterior[4]);
+        bed(nextPass,remote.level*profiles[remote.type][2]*(otherCar?.[3]||exterior[3])*bleed,
+          pitch*passingPitch,remote.pan,'outside');
+      }
+      const tyresOutside=neighbour && ['car','van','motorcycle','scooter'].includes(remote.type);
+      if (tyresOutside || loops.has('passingRoad')) {
+        const rate=tyresOutside ? limit(remote.speed/22) : 0;
+        const wash=tyresOutside ? remote.level*rate*bleed*(surface==='wet'?0.138:surface==='snow'?0.036:0.083) : 0;
+        bed('road',wash,(0.68+0.64*rate)*passingPitch,remote?.pan||0,'passingRoad');
+      }
       const cutoff = indoor ? 3200 : cabin ? 5600 : 19500;
       aim(environment.frequency, Math.min(cutoff,context.sampleRate*0.46), 0.16);
       const bearing=distant && distant.pan || 0;
@@ -429,5 +484,5 @@
     return /dirt|gravel|sand|unpaved/.test(material) ? 'gravel' : 'grass';
   }
 
-  window.GameAudio = { create, surface, motorized: (type) => Boolean(profiles[type]) };
+  window.GameAudio = { create, surface, nearbyMotor, motorized: (type) => Boolean(profiles[type]) };
 })();

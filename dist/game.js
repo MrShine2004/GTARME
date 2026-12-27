@@ -1211,7 +1211,7 @@
   let audio = null;
   let muted = readPreference('hm-drive-muted') === 'on';
   let soundPosition = null;
-  let soundWalking = 0;
+  let soundWalking = 0, lastMotor;
   let soundElapsed = 0;
   let engineSound = {};
   let selectedStart = district.spawn;
@@ -2048,7 +2048,7 @@
     }
     if (Array.isArray(data.npcReactions)) {
       if (!networkTraffic) traffic.reset();
-      networkTraffic = data.vehicles.filter((vehicle) => vehicle.type === 'car' && vehicle.npcDriver);
+      networkTraffic = data.vehicles.filter(vehicle => vehicle.npcDriver);
       npcReactions = data.npcReactions;
       densityInput.disabled = true;
       const serverDensity = data.gameSettings?.trafficDensity;
@@ -2090,7 +2090,7 @@
       const stamp = data.worldTime ?? received;
       passenger.playback.observe(stamp, received);
       passenger.track.add(stamp, current, current.driver);
-      Object.assign(passenger, { target: current, altitude: current.altitude, speed: current.speed, engineOff: current.engineOff,
+      Object.assign(passenger, { target: current, model: current.model, altitude: current.altitude, speed: current.speed, engineOff: current.engineOff,
         seat: current.seats.indexOf(multiplayerId), name: vehicleName(current) });
     } else if (passenger && current?.driver === multiplayerId) {
       mountSharedVehicle(current);
@@ -5693,27 +5693,18 @@
     const travel = soundPosition ? distance(actor.x, actor.y, soundPosition.x, soundPosition.y) * metersPerUnit : 0;
     soundPosition = { x: actor.x, y: actor.y };
     soundWalking += ((travel < 2 ? travel / Math.max(dt, 0.001) : 0) - soundWalking) * (1 - Math.exp(-dt * 12));
-    let remote;
-    if (!type && !indoor) {
-      let closest = 28;
-      const sources = self ? survivalWorld.vehicles.filter((vehicle) => vehicle.driver) : multiplayerPlayers.values();
-      for (const source of sources) {
-        const engine = self ? source.type : source.mode === 'car' ? 'car' : source.transport;
-        if (source.engineOff || !window.GameAudio.motorized(engine) || source.mode === 'passenger') continue;
-        const gap = distance(actor.x, actor.y, source.x, source.y);
-        if (gap >= closest) continue;
-        closest = gap;
-        remote = { type: engine, model: source.model, id: source.id, distanceM: gap*metersPerUnit, pan:0.87*(source.x-actor.x)/Math.max(3,gap), speed: Math.abs(source.speed || source.vehicleSpeed || 0),
-          level: 0.24 * (1 - gap / 28) ** 2 };
-      }
-    }
+    const audible = !muted && !mapOpen && !settingsOpen && !gameMenu.open && !document.hidden;
+    const remote = audible && !indoor && window.GameAudio.nearbyMotor(actor, metersPerUnit,
+      self ? null : multiplayerPlayers.values(), self ? survivalWorld.vehicles : networkTraffic || traffic.vehicles,
+      lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null);
+    lastMotor = remote?.id;
     audio.update({ dt, type, speed, model, lateralSpeed:Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
       shotLevel:Number(byId('shotVolume').value)/100,
       rain: activeWeather().rainVisual || 0, rainLevel: Number(byId('rainVolume').value)/100,
       windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
-      volume: muted || mapOpen || settingsOpen || gameMenu.open || document.hidden ? 0 : Number(audioVolume.value) / 100 });
+      volume: audible ? Number(audioVolume.value) / 100 : 0 });
   }
 
   const welcomeKey = compactTouch ? 'hm-touch-welcome' : 'hm-desktop-welcome';
