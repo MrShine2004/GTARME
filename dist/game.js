@@ -847,9 +847,9 @@
       const height = crownHeight(tree);
       while (next < airborne.length && airborne[next].height < height) airborne[next++].paint();
       const rise = tree.size*camera.zoom > 3 ? height*projection.lift/metersPerUnit : 0;
-      const gap = distance(focus.x, focus.y, tree.x, tree.y-rise);
+      const gap = distance(focus.x, focus.y, tree.x, clamp(focus.y,tree.y-rise,tree.y));
       const cover = focusAltitude < height ? clamp((tree.size + clearance - gap) / (clearance + 0.5), 0, 1) : 0;
-      const opacity = 1 - 0.78 * cover * cover * (3 - 2 * cover);
+      const opacity = 1 - 0.85 * cover * cover * (3 - 2 * cover);
       if (rise) {
         const trunk = Math.max(0.09, tree.size*0.09);
         view.save();
@@ -858,9 +858,28 @@
         view.fillRect(tree.x-trunk,tree.y-rise,2*trunk,rise);
         view.fillStyle='#967351';
         view.fillRect(tree.x-trunk,tree.y-rise,trunk*0.65,rise);
+        if (rise*camera.zoom>18 && Math.trunc(tree.variant)%3 && season==='winter') {
+          view.strokeStyle='#504337';
+          view.lineWidth=trunk;
+          view.beginPath();
+          for(const side of [-1,1]) {
+            const base=tree.y-rise*(side>0?0.46:0.58);
+            const tip=tree.x+side*tree.size*0.57;
+            view.moveTo(tree.x,base);
+            view.lineTo(tip,tree.y-rise*0.89);
+            view.lineTo(tip+side*tree.size*0.27,tree.y-rise*1.1);
+          }
+          view.stroke();
+        }
         view.restore();
       }
-      art.drawTree(view, tree.x, tree.y-rise, tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
+      const conifer = rise && Math.abs(Math.trunc(tree.variant))%3===0;
+      if (conifer) {
+        // Reuse the same cached crown at two elevations, broad lower branches first.
+        art.drawTree(view, tree.x, tree.y-rise*0.57, tree.size, tree.variant, season, snow,
+          graphics.treeDetail, opacity*0.94, camera.zoom*ratio);
+      }
+      art.drawTree(view, tree.x, tree.y-rise, conifer ? tree.size*0.66 : tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
       if (festival && opacity===1 && camera.zoom*ratio>2 && Math.abs(Math.round(tree.x+tree.y))%7===0)
         window.Festivals.emblem(view,festival.shape,tree.x,tree.y-rise,Math.min(1.05,tree.size*0.55),festival.colors[1]);
     }
@@ -3036,15 +3055,21 @@
 
   // At a tilt roofs project northward. Keep the ground footprint for
   // collisions, door interactions, indoor lighting and the overhead map.
-  function paintRaisedBuildings(bounds, focus, altitude) {
+  function buildingMetres(building) {
+    const floors = Number(building.levels)>0 ? Number(building.levels) :
+      building.kind==='apartments' ? 4 : building.kind==='industrial' ? 2 : 1;
+    const height = Number(building.heightMeters);
+    return clamp(height>0 ? height : floors*3.1+0.65, 1, 65);
+  }
+
+  function paintRaisedBuildings(bounds, focus, altitude, night) {
     if (!projection.lift || camera.zoom < 1.65 || satelliteScene && !satelliteOverlays.buildings) return;
     const buildings = localBuildings({...bounds, bottom: bounds.bottom+65*projection.lift/metersPerUnit});
     const sorted = [...buildings].sort((a,b)=>a.bounds.bottom-b.bounds.bottom);
     for (const building of sorted) {
       if (building.kind === 'pyramid') continue;
-      const {x,y,width,height,angle=0,levels,kind,heightMeters} = building;
-      const floors = Number(levels)>0 ? Number(levels) : kind==='apartments' ? 4 : kind==='industrial' ? 2 : 1;
-      const metres = clamp(Number(heightMeters)>0 ? Number(heightMeters) : floors*3.1+0.65, 1, 65);
+      const {x,y,width,height,angle=0} = building;
+      const metres = buildingMetres(building);
       if (altitude>=metres) continue;
       const rise = metres * projection.lift / metersPerUnit;
       if (rise*camera.zoom<1.2) continue;
@@ -3053,7 +3078,7 @@
       const obscures = focus.x>b.left-radius && focus.x<b.right+radius &&
         focus.y>b.top-rise-radius && focus.y<b.bottom+radius;
       view.save();
-      if (obscures) view.globalAlpha*=0.29;
+      if (obscures) view.globalAlpha*=0.22;
       // Extrude the swept footprint minus its roof. Even-odd clipping keeps
       // open courtyards and avoids painting rear walls through a concave roof.
       let rings=building.rings;
@@ -3075,27 +3100,62 @@
       view.clip(facade,'evenodd');
       for(const ring of rings) for(let i=0;i<ring.length;i++) {
         const [ax,ay]=ring[i], [bx,by]=ring[(i+1)%ring.length];
+        if (Math.max(ax,bx)<bounds.left || Math.min(ax,bx)>bounds.right ||
+            Math.min(ay,by)-rise>bounds.bottom || Math.max(ay,by)<bounds.top) continue;
         const span=Math.abs(bx-ax);
         if(span*camera.zoom<0.7)continue;
         const tint=(by-ay)*Math.sign(bx-ax);
         view.fillStyle=tint>0?'#80776a':'#a39884';
         view.beginPath();view.moveTo(ax,ay);view.lineTo(bx,by);
         view.lineTo(bx,by-rise);view.lineTo(ax,ay-rise);view.closePath();view.fill();
+        // Contact shadow under the eaves, lighter stone at the foundation.
+        view.fillStyle='#1b202637';
+        view.beginPath();
+        view.moveTo(ax,ay-rise);view.lineTo(bx,by-rise);
+        view.lineTo(bx,by-rise*0.88);view.lineTo(ax,ay-rise*0.88);
+        view.closePath();view.fill();
         if (!graphics.roofDetail || span*camera.zoom<13 || rise*camera.zoom<6) continue;
         const count=clamp(Math.round(span*metersPerUnit/3.3),1,24);
         const rows=clamp(Math.round(metres/3.1),1,18);
-        view.fillStyle='#283948a3';
+        const paneWidth=span*0.42/count, paneHeight=rise*0.43/rows;
+        const light = night>0.22 && !survivalWorld?.outage;
+        const seed = Math.floor(x*7+y*13);
         for(let j=0;j<count;j++){
           const t=(j+0.5)/count;
-          const cx=ax+(bx-ax)*t, cy=ay+(by-ay)*t;
-          for(let k=0;k<rows;k++) view.fillRect(cx-span*0.2/count,cy-rise*(k+0.75)/rows,
-            span*0.4/count,rise*0.4/rows);
+          const cx=ax+(bx-ax)*t-paneWidth/2, cy=ay+(by-ay)*t;
+          for(let k=0;k<rows;k++){
+            const wy=cy-rise*(k+0.75)/rows;
+            const occupied=light && Math.abs((seed+j*17+k*11)%7)<2;
+            view.fillStyle=occupied ? '#ffcf82' : '#233543bb';
+            view.fillRect(cx,wy,paneWidth,paneHeight);
+            if(paneHeight*camera.zoom>5) {
+              view.fillStyle='#ffffff4b';
+              view.fillRect(cx,wy+paneHeight,paneWidth,0.09);
+            }
+          }
         }
       }
       view.restore();
-      view.fillStyle = roofs[(building.variant || 0)%roofs.length];
+      const roofTint = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
+      view.fillStyle = roofTint || roofs[(building.variant || 0)%roofs.length];
       view.fill(roof,'evenodd');
+      view.save();
+      view.clip(roof,'evenodd');
       view.fillStyle='#f9ebce24';view.fill(roof,'evenodd');
+      if (graphics.roofDetail && Math.min(width,height)*camera.zoom>22) {
+        const centre = y-rise;
+        const depth = Math.min(height*0.5, 5/metersPerUnit);
+        const roofLight = view.createLinearGradient(0,centre-depth,0,centre+depth);
+        roofLight.addColorStop(0,'#ffe2ae12');
+        roofLight.addColorStop(0.495,'#fff4dc34');
+        roofLight.addColorStop(0.505,'#121d2b35');
+        roofLight.addColorStop(1,'#101d2421');
+        view.fillStyle=roofLight;
+        view.fillRect(b.left,b.top-rise,b.right-b.left,b.bottom-b.top);
+        view.strokeStyle='#fff1cf63';view.lineWidth=0.18;
+        view.beginPath();view.moveTo(b.left,centre);view.lineTo(b.right,centre);view.stroke();
+      }
+      view.restore();
       if(!satelliteScene || satelliteOverlays.outlines) {
         view.strokeStyle='#23323eaa';view.lineWidth=0.16;view.stroke(roof);
       }
@@ -3199,7 +3259,7 @@
       const glow = window.EnvironmentView.radianceGlow(radianceAt(building.x, building.y));
       const occupation = /apartments|house|residential|detached/.test(building.kind) ? 0.16 : 0.07;
       return facadeWindows(building, rings, window.DriveGeography.containsBuilding)
-        .map((entry) => ({ ...entry, occupancy: occupation + glow * 0.46 }));
+        .map((entry) => ({ ...entry, facadeHeight:buildingMetres(building), occupancy: occupation + glow * 0.46 }));
     });
     if (festival) {
       // Fixed colors per emitter. Never strobe or cover the player with a screen tint.
@@ -3223,10 +3283,52 @@
       altitude: Math.min(115, flight.height), transport: 'plane' };
   }
 
+  const visibleNames = [];
+  function paintPlayerNames(scene, focus) {
+    if (!visibleNames.length) return;
+    // Resolve labels in CSS pixels after the night mask. A name can move up
+    // several lanes but never covers the controlled actor or another driver.
+    const xAt = x => (x-scene.left)*camera.zoom;
+    const yAt = y => (y-scene.top)*camera.zoom*projection.scaleY;
+    const block = (actor) => {
+      const margin = clamp(camera.zoom*2.6/metersPerUnit, 10, 110);
+      return { x:xAt(actor.x),y:yAt(actor.y),w:margin,h:margin+4 };
+    };
+    const occupied=[block(focus)];
+    for(const {pose} of visibleNames) occupied.push(block(pose));
+    view.save();
+    view.setTransform(ratio,0,0,ratio,0,0);
+    view.font='bold 12px system-ui';
+    view.textAlign='center';
+    view.textBaseline='middle';
+    for(const {pose,name} of visibleNames) {
+      const x=xAt(pose.x), base=yAt(pose.y);
+      if(x<0 || x>viewportWidth || base<0 || base>viewportHeight) continue;
+      const w=Math.min(84,Math.ceil(view.measureText(name).width/2)+6);
+      const start=clamp(camera.zoom*2.6/metersPerUnit,10,110)+16;
+      for(let lane=0;lane<4;lane++){
+        const y=base-start-lane*22;
+        if(y<12) break;
+        if(occupied.some(other=>Math.abs(other.x-x)<w+other.w && Math.abs(other.y-y)<other.h+10))continue;
+        view.fillStyle='#0b1822d9';
+        view.beginPath();
+        if (view.roundRect) view.roundRect(x-w,y-10,w*2,20,5);
+        else view.rect(x-w,y-10,w*2,20);
+        view.fill();
+        view.fillStyle='#fff8e9';
+        view.fillText(name,x,y,w*2-8);
+        occupied.push({x,y,w,h:11});
+        break;
+      }
+    }
+    view.restore();
+  }
+
   let projectTerrain = false;
   let terrainSlope = 0;
   let satelliteScene = false;
   function paintScene(dt, sun, direct = 0, cameraElapsed = dt) {
+    visibleNames.length = 0;
     headlamps.length = 0;
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
     const center = Math.min(viewportWidth, viewportHeight);
@@ -3341,18 +3443,20 @@
       window.Festivals.emblem(view,festival.shape,p.x,p.y-3,2,view.strokeStyle);
       view.restore();
     }
-    if (!survivalWorld?.self.inside) paintRaisedBuildings(bounds,focus,altitude);
     const trees = visibleTrees(projection.lift ? { ...bounds, bottom: bounds.bottom+14/metersPerUnit } : bounds, satelliteScene);
     view.save();
-    for (const { x, y, size } of trees) {
-      art.drawTreeShadow(view, x, y, size);
+    for (const tree of trees) {
+      const { x,y,size } = tree;
       if (projection.lift && size*camera.zoom > 3) {
-        const rise = crownHeight({size})*projection.lift/metersPerUnit;
-        view.fillStyle = '#161f2260';
+        const rise = crownHeight(tree)*projection.lift/metersPerUnit;
+        view.fillStyle = sun?.altitude > 4 ? '#161f224d' : '#13191c30';
         view.beginPath();
-        view.ellipse(x+size*0.32,y+rise*0.36,size*0.88,size+rise*0.32,0,0,tau);
+        const dx = sun?.altitude > 4 ? -sun.east : 0.52;
+        const dy = sun?.altitude > 4 ? sun.north : 0.78;
+        const span = Math.min(rise, size*1.7);
+        view.ellipse(x+dx*span,y+dy*span,size+span*0.34,size*0.89,Math.atan2(dy,dx),0,tau);
         view.fill();
-      }
+      } else art.drawTreeShadow(view,x,y,size);
     }
     view.restore();
     const elevated = [];
@@ -3375,7 +3479,9 @@
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor, inSight);
-      paintOverhead(trees, elevated, focus, Math.max(personHeight(survivalWorld.self), altitude));
+      const eyeHeight = Math.max(personHeight(survivalWorld.self), altitude);
+      if (!survivalWorld.self.inside) paintRaisedBuildings(bounds, focus, eyeHeight, sun?.night || 0);
+      paintOverhead(trees, elevated, focus, eyeHeight);
       if (limitedSight) worldSight.shade(view, bounds);
       window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
       return bounds;
@@ -3453,11 +3559,7 @@
       }
       if (player.mode === 'passenger' || pose.x < left - 18 || pose.x > endX + 18 ||
           pose.y < top - 18 || pose.y > endY + 18 || !inSight(pose)) continue;
-      if (player.name) {
-        view.save(); view.font = 'bold 2.4px system-ui'; view.textAlign = 'center';
-        view.strokeStyle = '#172023'; view.lineWidth = 0.65; view.fillStyle = '#fff';
-        view.strokeText(player.name, pose.x, pose.y - 4); view.fillText(player.name, pose.x, pose.y - 4); view.restore();
-      }
+      if (player.name) visibleNames.push({name:player.name,pose});
       if (player.mode === 'transport') {
         worldActors.drawRemote(view, { ...player, ...pose }, atHeight, groundGrade);
       } else if (player.mode === 'foot') {
@@ -3481,6 +3583,8 @@
       }
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing && !car.headlightsOff });
     }
+    // South-facing walls hide scenery behind them, with a cutaway around the driver.
+    paintRaisedBuildings(bounds, focus, altitude, sun?.night || 0);
     paintOverhead(trees, elevated, focus, altitude);
     if (limitedSight) worldSight.shade(view, bounds);
     return bounds;
@@ -3502,13 +3606,18 @@
       view.restore();
       return;
     }
-    const tilt = window.EnvironmentView.vehicleTilt(groundGrade(vehicle.x, vehicle.y), vehicle.angle);
+    const slope = groundGrade(vehicle.x, vehicle.y);
+    const tilt = window.EnvironmentView.vehicleTilt(slope, vehicle.angle);
     const detail=camera.zoom*ratio*model.lengthM/metersPerUnit>44 && graphics!==graphicsProfiles.performance;
     const appearance = { ...options, tilt, lift: projection.lift, detail, steering:vehicle.steering||0,
       wet:detail && activeWeather().wet>0.15, headlights: lightsOn ? headlightStrength : 0,
       reversing: vehicle.speed < -0.4 || vehicle.reverse };
     if ((volumeEnabled() || projection.lift) && camera.zoom*model.lengthM/metersPerUnit >= 14) {
       view.scale(1/metersPerUnit, 1/metersPerUnit);
+      if (slope && (detail || vehicle===car || vehicle.driver)) {
+        appearance.tilt=window.WorldVolume.wheelTilt(groundHeight, vehicle.x, vehicle.y, vehicle.angle,
+          model, metersPerUnit, tilt);
+      }
       window.WorldVolume.car(view, model, vehicle.angle, appearance);
     } else {
       view.rotate(vehicle.angle);
@@ -5938,11 +6047,14 @@
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           const outage=survivalWorld?.outage;
-          nightScene.paint(ctx, { generator:survivalWorld?.power ? survivalWorld.shelter : null, box: scene, width: canvas.width, height: canvas.height,
+          const raisedLights = projection.lift && camera.zoom>=1.65 &&
+            !survivalWorld?.self.inside && !(satelliteScene && !satelliteOverlays.buildings);
+          nightScene.paint(ctx, { facadeLift:raisedLights ? projection.lift/metersPerUnit : 0, generator:survivalWorld?.power ? survivalWorld.shelter : null, box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${festival?.kind || ""}|${holidayLights()?.total || 0}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
           outage?0:fixtures, conditions, headlamps, localHour < 5, outage?0:urbanGlow);
         });
+      paintPlayerNames(scene,sceneFocus);
       // A small screen-space marker stays readable without illuminating the world.
       const self = survivalWorld?.self;
       const walking = playerMode === 'foot' && !passenger && !self?.vehicle && !self?.airborne &&

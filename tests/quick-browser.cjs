@@ -143,6 +143,17 @@ async function main() {
     await shot('camp');
     await evaluate("servicesButton.click()");
     const [local]=(await (await fetch(url+'multiplayer')).json()).players;
+    if(process.env.QUICK_DEPTH) {
+      await evaluate(`window.nameStats=[];
+        const originalText=CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText=function(label,x,y,...rest){
+          if(label==='Сосед' && this.canvas===gameCanvas) {
+            const m=this.getTransform();
+            nameStats.push({x:m.a*x+m.e,y:m.d*y+m.f,scale:m.d});
+          }
+          return originalText.call(this,label,x,y,...rest);
+        }`);
+    }
     const host={id:randomUUID(),sessionToken:randomBytes(24).toString('hex'),name:'Сосед',mode:'foot',
       x:local.x+5,y:local.y,angle:0,model:'vaz'};
     const sync=async action=>{
@@ -154,6 +165,12 @@ async function main() {
     const peerView=await (await fetch(url+'multiplayer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(host)})).json();
     assert.equal(peerView.services.life.camps.length,1);
     assert.equal(peerView.services.life.group.length,1);
+    if(process.env.QUICK_DEPTH) {
+      await until(()=>evaluate('nameStats.length>0'),5000);
+      const name=await evaluate('nameStats.at(-1)');
+      assert(name.y>0 && name.y<844*0.49-18, 'another driver’s name clears the focus');
+      assert.equal(name.scale,1);
+    }
     const open=await sync('open-grid');
     assert(open.waiting);
     await onMap('Войти · Энергосеть');
@@ -175,6 +192,9 @@ async function main() {
         assert(await evaluate("hudSwitch.offsetWidth>0 && !touchInteract.offsetWidth"));
       }
       await shot(w);
+      if(w===320 && process.env.QUICK_TILT_DRIVE) {
+        await evaluate("worldDepth.value='models';worldDepth.dispatchEvent(new Event('change'));cameraTilt.value='35';cameraTilt.dispatchEvent(new Event('change'))");
+      }
       if(w===320){
         await tap('vehicleToggle');
         await until(()=>evaluate("touchInteract.innerText==='Выйти'"),5000);

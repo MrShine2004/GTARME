@@ -217,9 +217,14 @@
         ctx.strokeStyle = ctx.fillStyle;
         ctx.beginPath();
         if (point === 'window') {
-          ctx.lineWidth = 0.36;
-          ctx.moveTo(light.x - light.tx * 0.52, light.y - light.ty * 0.52);
-          ctx.lineTo(light.x + light.tx * 0.52, light.y + light.ty * 0.52);
+          // Keep the pool of light on the pavement. Only the source moves up
+          // the visible wall. An outward normal facing north is behind the roof.
+          const lift = frame.facadeLift * light.facadeHeight;
+          if(lift && Math.sin(light.angle)<0.08) continue;
+          const dy = lift ? Math.min(lift*0.52,frame.facadeLift*1.65) : 0;
+          ctx.lineWidth=0.36;
+          ctx.moveTo(light.x-light.tx*0.52,light.y-light.ty*0.52-dy);
+          ctx.lineTo(light.x+light.tx*0.52,light.y+light.ty*0.52-dy);
           ctx.stroke();
         } else {
           ctx.arc(light.x, light.y, 0.32, 0, tau);

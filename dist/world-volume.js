@@ -10,6 +10,24 @@
     const scaleY = Math.cos(angle) - rise * Math.max(-0.2, Math.min(0.2, gradeY));
     return { scaleY, lift: rise / scaleY, rise };
   }
+  // Use the terrain near the wheel contacts for the pose. Driving forces still
+  // use the stable regional grade, which is smoothed over hundreds of metres.
+  function wheelTilt(height, x, y, angle, model, metresPerUnit, fallback) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const halfAxle = (model.wheelbaseM || model.lengthM*0.6)*0.5;
+    const halfTrack = (model.trackM || model.widthM*0.8)*0.5;
+    function slope(dx,dy,r) {
+      const u = dx*r/metresPerUnit, v = dy*r/metresPerUnit;
+      const a=height(x-u,y-v), b=height(x+u,y+v);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+      return (b-a)/(2*r);
+    }
+    // A missing DEM neighbour or a tile seam must not flip the chassis.
+    const pitch = slope(c,s,halfAxle), roll = slope(-s,c,halfTrack);
+    const tilt = (value, previous) => value==null || Math.abs(value)>0.52 ? previous : Math.atan(value);
+    return { pitch:tilt(pitch,fallback.pitch), roll:tilt(roll,fallback.roll) };
+  }
+
   function projection(angle, pitch = 0, roll = 0, lift = 0) {
     const c = Math.cos(angle), s = Math.sin(angle);
     const cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
@@ -246,5 +264,5 @@
     ctx.fillStyle=shade;ctx.fillRect(0,0,560,116);
     ctx.restore();
   }
-  window.WorldVolume = { car, human, landscape, cameraProjection, projection };
+  window.WorldVolume = { car, human, landscape, cameraProjection, projection, wheelTilt };
 })();

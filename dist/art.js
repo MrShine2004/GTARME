@@ -162,14 +162,11 @@
   const crownMargin = 1.24;
 
   function drawTreeSprite(ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale) {
-    if (detail && size * pixelScale * 2 * crownMargin > crownPixels * 1.3) {
-      drawTree(ctx, x, y, size, variant, season, snow, detail, opacity);
-      return;
-    }
+
     const snowLevel = snow <= 0.12 ? 0 : Math.min(0.8, Math.max(0.125, Math.round(snow * 20) / 20));
     const broad = size > 6;
     const bare = snow > 0.38;
-    const key = `${variant}:${season}:${snowLevel}:${bare}:${broad}:${detail}`;
+    const key = `${Math.abs(Math.trunc(variant))%30}:${season}:${snowLevel}:${bare}:${broad}:${detail}`;
     let sprite = crowns.get(key);
     if (!sprite) {
       sprite = document.createElement('canvas');
@@ -208,40 +205,89 @@
 
     ctx.save();
     ctx.globalAlpha *= opacity;
-    if (bare) {
-      ctx.strokeStyle = '#453c35';
-      ctx.lineCap = 'round';
-      ctx.lineWidth = Math.max(0.23, size * 0.095);
-      ctx.beginPath();
-      for (let i = 0; i < 7; i++) {
-        const heading = i * 0.89 + style;
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + Math.cos(heading) * size * 0.62, y + Math.sin(heading) * size * 0.62);
-        ctx.lineTo(x + Math.cos(heading + 0.15) * size * 0.90, y + Math.sin(heading + 0.15) * size * 0.90);
-        if (detail === 2 && i % 2 === 0) {
-          ctx.moveTo(x + Math.cos(heading) * size * 0.62, y + Math.sin(heading) * size * 0.62);
-          ctx.lineTo(x + Math.cos(heading - 0.25) * size * 0.81, y + Math.sin(heading - 0.25) * size * 0.81);
+    if (evergreen && size > 0) {
+      // Five progressively smaller whorls. Use the existing crown cache, so
+      // individual branches are only tessellated when a sprite is created.
+      ctx.translate(x,y);
+      ctx.scale(size,size);
+      function tuft(points,fill){
+        ctx.beginPath();
+        ctx.moveTo(...points[0]);
+        for (let i=1;i<points.length;i++)ctx.lineTo(...points[i]);
+        ctx.closePath();
+        ctx.fillStyle=fill;
+        ctx.fill();
+      }
+      for (let tier=0;tier<5;tier++) {
+        const radius = 0.96 - 0.159*tier;
+        const cy = 0.12-tier*0.105;
+        const count = detail===2 ? 15 : 10;
+        for (let branch=0;branch<count;branch++) {
+          const direction = branch*Math.PI*2/count + style + tier*0.53;
+          const dx=Math.cos(direction), dy=Math.sin(direction);
+          const spread=radius*3.95/count;
+          const length=radius*(0.93+0.10*Math.sin(style+branch*49+tier*18));
+          const tipX=dx*length, tipY=cy+dy*length;
+          const pixel = (t,side) => [tipX*t-dy*spread*side,cy+dy*length*t+dx*spread*side];
+          const lit = (dx+dy<0 ? light : middle);
+          tuft([[0,cy],pixel(0.62,1),[tipX,tipY],pixel(0.61,-1)],dark);
+          tuft([[0,cy],pixel(0.65,-0.85),pixel(0.96,0),pixel(0.62,0.21)],lit);
+          if (snow>0.12) {
+            ctx.save();
+            ctx.globalAlpha*=Math.min(0.94,snow*1.35);
+            tuft([pixel(0.17,0),pixel(0.53,-0.65),pixel(0.83,0),pixel(0.55,0.48)],
+              dx+dy<0?'#f0f6f5':'#aec4cd');
+            ctx.restore();
+          }
         }
       }
-      ctx.stroke();
-      oval(ctx, x, y, Math.max(0.46, size * 0.16), Math.max(0.46, size * 0.16), '#302c27');
       ctx.restore();
       return;
     }
-    oval(ctx, x, y, size * 0.96, size, dark);
-    oval(ctx, x - size * 0.12, y - size * 0.17, size * 0.78, size * 0.78, middle);
-    oval(ctx, x + size * 0.36 * offset, y + size * 0.10, size * 0.51, size * 0.53, middle);
-    oval(ctx, x - size * 0.23, y - size * 0.30, size * 0.50, size * 0.44, light);
-    if (snow > 0.12) {
-      ctx.save();
-      ctx.globalAlpha *= Math.min(0.8, snow);
-      oval(ctx, x - size * 0.18, y - size * 0.27, size * 0.59, size * 0.43, '#d4e2dd');
+    if (bare) {
+      // Different branch lengths and forks break up the regular radial silhouette.
+      ctx.lineCap='round';
+      for (let j=0;j<9;j++) {
+        const theta=style+j*2.4;
+        const len=size*(0.69+0.29*Math.abs(Math.cos(j*29+style)));
+        const px=x+Math.cos(theta)*len*0.54, py=y+Math.sin(theta)*len*0.54;
+        ctx.strokeStyle='#43382f';
+        ctx.lineWidth=Math.max(0.11,size*0.087);
+        ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(px,py);ctx.stroke();
+        for(const side of [-1,1]){
+          const turn=theta+side*(j%2?0.51:0.36);
+          ctx.lineWidth=Math.max(0.09,size*0.049);
+          ctx.beginPath();ctx.moveTo(px,py);
+          ctx.lineTo(px+Math.cos(turn)*len*0.44,py+Math.sin(turn)*len*0.44);
+          ctx.stroke();
+          if (snow>0.12) {
+            ctx.strokeStyle='#ccdfebbb';
+            ctx.lineWidth=size*0.033;
+            ctx.stroke();
+            ctx.strokeStyle='#43382f';
+          }
+        }
+      }
+      oval(ctx,x,y,size*0.13,size*0.13,'#362e29');
       ctx.restore();
+      return;
+    }
+    // Interlocked clusters with decreasing radius toward the sunlit crown.
+    for(let layer=0;layer<3;layer++) {
+      const n=layer===0?10:6;
+      for(let j=0;j<n;j++){
+        const angle=style*0.72+j*Math.PI*2/n+layer*1.33;
+        const radius=size*(0.64-layer*0.22);
+        const cx=x+Math.cos(angle)*radius-size*0.09*layer;
+        const cy=y+Math.sin(angle)*radius-size*0.11*layer;
+        const r=size*(0.32+Math.sin(j*16+style)*0.065);
+        oval(ctx,cx,cy,r*1.12,r,layer===0?dark:middle);
+        oval(ctx,cx-r*0.14,cy-r*0.24,r*0.90,r*0.78,layer===0?middle:light);
+      }
     }
     if (detail) {
-      for (const [index, [dx, dy, radius]] of foliage.entries()) {
-        const color = index % 3 === 0 ? dark : index % 3 === 1 ? middle : light;
-        oval(ctx, x + dx * size * offset, y + dy * size, size * radius, size * radius * 0.72, color);
+      for (const [i, [dx, dy, radius]] of foliage.entries()) {
+        oval(ctx, x + dx * size * offset, y + dy * size, size * radius, size * radius * 0.82, i%3===0 ? middle : light);
       }
     }
     if (size > 6) {

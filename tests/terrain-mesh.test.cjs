@@ -61,3 +61,22 @@ test('level cars stay centred and upright in a nadir view, incline follows the g
     assert(scaleY>0 && scaleY<1);
   }
 });
+
+test('wheel heights drive pitch and bank symmetrically, DEM seams fall back to the road grade',()=>{
+  const window={};
+  vm.runInNewContext(fs.readFileSync('dist/world-volume.js','utf8'),{window});
+  const {wheelTilt} = window.WorldVolume;
+  const model = {wheelbaseM:2.5,trackM:1.6};
+  const read = (fn,angle=0)=>wheelTilt(fn,10,20,angle,model,0.5,{pitch:0,roll:0});
+  const road=(x,y)=>100+(x-10)*0.05-(y-20)*0.03;
+  const east=read(road),north=read(road,-Math.PI/2);
+  assert(Math.abs(Math.tan(east.pitch)-0.1)<1e-9);
+  assert(Math.abs(Math.tan(east.roll)+0.06)<1e-9);
+  assert(Math.abs(north.pitch+east.roll)<1e-9);
+  assert(Math.abs(north.roll-east.pitch)<1e-9);
+  for(const fn of [()=>null,()=>6,x=>x>10?120:2]) {
+    const {pitch,roll}=read(fn);
+    assert.equal(pitch,0);
+    assert.equal(roll,0);
+  }
+});
