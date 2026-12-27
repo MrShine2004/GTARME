@@ -365,7 +365,11 @@ assert(document.querySelector('.nitro-readout').hidden, 'NOS hidden when walking
   Object.assign(passing,{x:game.pedestrian.x+gapHome+0.2,y:game.pedestrian.y});
   assert.equal(game.streetInteraction().kind,'personal');
   passing.x=game.pedestrian.x+0.6;
-  assert.equal(game.streetInteraction().kind,'site');
+  assert.equal(game.streetInteraction().kind,'personal','stay at the same door while another vehicle passes');
+  const startX=game.pedestrian.x;
+  game.pedestrian.x+=1;
+  assert.equal(game.streetInteraction().kind,'site','a step toward the other vehicle changes the target');
+  game.pedestrian.x=startX;
   const driver={...car,type:'car'};
   const door=game.safeVehicleExit(driver);
   assert(door);

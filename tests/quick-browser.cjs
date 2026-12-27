@@ -67,6 +67,50 @@ async function main() {
     await command('Page.navigate',{url});
     await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    async function drive(provider){
+      if (process.env.QUICK_TIMINGS) {
+        // Use the ordinary exploration controls to keep the benchmark in
+        // motion even if an NPC has parked in front of the starting point.
+        await evaluate("explorationToggle.click();explorationCollision.checked=false;explorationButton.click()");
+        await until(()=>evaluate("multiplayerText.textContent.includes('Исследование')"),12000);
+      }
+      const gas=await evaluate("(()=>{const b=touchDrivePedals.firstElementChild.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
+      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[gas]});
+      try {
+        await until(()=>evaluate("Number(speedValue.textContent)>2"),5000);
+        await shot(provider==='Google'?'google-drive':'drive');
+        if(process.env.QUICK_TIMINGS){
+          try{
+            for(const rate of [1,4]){
+              await command('Emulation.setCPUThrottlingRate',{rate});
+              const timing=await evaluate(`new Promise(resolve=>{
+                const gaps=[]; let first,last,missing=0,fastest=0,moving=0;
+                function frame(t){
+                  first??=t;
+                  if(!googleWorld.classList.contains('is-active')) missing++;
+                  const speed=Number(speedValue.textContent);
+                  fastest=Math.max(fastest,speed);
+                  if(speed>2) moving++;
+                  if(last) gaps.push(t-last);
+                  last=t;
+                  if(t-first<4000) return requestAnimationFrame(frame);
+                  gaps.sort((a,b)=>a-b);
+                  resolve({frames:gaps.length,fps:Math.round(gaps.length*1000/(t-first)),p95ms:Math.round(gaps[Math.floor(gaps.length*.95)]),over100:gaps.filter(d=>d>100).length,missing,fastest,moving});
+                }
+                requestAnimationFrame(frame);
+              })`);
+              if(provider==='Google') assert.equal(timing.missing,0,'online map stays active throughout the drive');
+              else delete timing.missing;
+              console.log(provider,'gas held, CPU slowdown x'+rate,timing);
+              assert(timing.moving>timing.frames*0.8,'drive must be moving during the benchmark');
+            }
+          }finally{await command('Emulation.setCPUThrottlingRate',{rate:1});}
+        }
+      } finally {
+        await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        if(process.env.QUICK_TIMINGS) await evaluate('explorationToggle.click()');
+      }
+    }
     if (process.env.QUICK_GOOGLE) {
       // Opt in explicitly. A local fallback is not evidence that the SDK worked.
       await until(()=>evaluate("googleWorld.classList.contains('is-active') && !!googleWorld.querySelector('a[href]')"));
@@ -92,6 +136,13 @@ async function main() {
         await shot('google-'+w+'-'+step);
       }
       assert.equal(errors.length,0);
+      if(process.env.QUICK_TIMINGS){
+        await metrics(390,844);
+        await evaluate("for(let i=0;i<6;i++) zoomOutButton.click()");
+        await sleep(1800);
+        await drive('Google');
+        assert.equal(errors.length,0);
+      }
       console.log('Google Maps OK, logo width',native);
       return;
     }
@@ -221,6 +272,9 @@ async function main() {
       if(w===1280)await command('Emulation.setTouchEmulationEnabled',{enabled:false});
       await metrics(w,h); await sleep(700);
       if(w===1280){
+        // A separate desktop visitor should see the onboarding hint, even
+        // if the mobile driver has already started a pursuit or a challenge.
+        await evaluate("sessionStorage.clear()");
         await command('Page.reload');
         await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online') && activityHint.textContent.includes('WASD')"),30000);
         assert(await evaluate("hudSwitch.offsetWidth>0 && !touchInteract.offsetWidth"));
@@ -232,34 +286,7 @@ async function main() {
       if(w===320){
         await tap('vehicleToggle');
         await until(()=>evaluate("touchInteract.innerText==='Выйти'"),5000);
-        const gas=await evaluate("(()=>{const b=touchDrivePedals.firstElementChild.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
-        await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[gas]});
-        try {
-          await until(()=>evaluate("Number(speedValue.textContent)>2"),5000);
-          await shot('drive');
-          if(process.env.QUICK_TIMINGS){
-            try{
-              for(const rate of [1,4]){
-                await command('Emulation.setCPUThrottlingRate',{rate});
-                const timing=await evaluate(`new Promise(resolve=>{
-                  const gaps=[]; let first,last;
-                  function frame(t){
-                    first??=t;
-                    if(last) gaps.push(t-last);
-                    last=t;
-                    if(t-first<4000) return requestAnimationFrame(frame);
-                    gaps.sort((a,b)=>a-b);
-                    resolve({frames:gaps.length,fps:Math.round(gaps.length*1000/(t-first)),p95ms:Math.round(gaps[Math.floor(gaps.length*.95)]),over100:gaps.filter(d=>d>100).length});
-                  }
-                  requestAnimationFrame(frame);
-                })`);
-                console.log('320x640 vector, gas held, CPU slowdown x'+rate,timing);
-              }
-            }finally{await command('Emulation.setCPUThrottlingRate',{rate:1});}
-          }
-        } finally {
-          await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-        }
+        await drive('320x640 vector');
       }
     }
     if(process.env.QUICK_SURVIVAL){
@@ -268,12 +295,28 @@ async function main() {
       await evaluate('inventoryButton.click()');
       await until(()=>evaluate("!survivalInventory.hidden && fieldAdvice.innerText.includes('дом')"),10000);
       await shot('shelter');
-      await metrics(390,844);
-      await sleep(900);
+      await command('Emulation.setTouchEmulationEnabled',{enabled:true});
+      for (const [w,h] of [[640,320],[320,640],[390,844]]) {
+        await metrics(w,h);
+        await sleep(450);
+        const layout=await evaluate(`(()=>{
+          survivalInventory.scrollTop=survivalInventory.scrollHeight;
+          const close=inventoryClose.getBoundingClientRect();
+          const slots=survivalHotbar.getBoundingClientRect();
+          return {close:document.elementFromPoint(close.x+10,close.y+10)===inventoryClose,
+            slots:slots.y>=survivalInventory.getBoundingClientRect().bottom && slots.bottom<=innerHeight,
+            fits:survivalInventory.scrollWidth<=survivalInventory.clientWidth+1};
+        })()`);
+        assert(layout.close && layout.slots && layout.fits,w+' inventory '+JSON.stringify(layout));
+        await evaluate("survivalInventory.scrollTop=0");
+        await shot('shelter-touch-'+w);
+      }
       await shot('shelter-mobile');
       assert(await evaluate("survivalInventory.scrollWidth<=survivalInventory.clientWidth+1"));
       await tap('inventoryClose');
       await until(()=>evaluate("survivalInventory.hidden"),5000);
+      assert(await evaluate("touchFire.innerText==='Удар' && ![...survivalHotbar.children].some(b=>b.offsetWidth && !b.querySelector('span'))"));
+      await shot('survival-street');
       if(process.env.QUICK_TIMINGS){
         try {
           await command('Emulation.setCPUThrottlingRate',{rate:4});

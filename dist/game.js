@@ -1411,8 +1411,14 @@
     paceLabel.hidden = touchPace.hidden = !onFoot;
     touchDodge.hidden = !onFoot;
     touchDodge.disabled = !survivalWorld?.self.dodgeReady;
-    const held = survivalWorld?.self.weapon || streetCombat?.weapon;
+    const held = survivalWorld ? survivalWorld.self.weapon : streetCombat?.weapon;
     const spec = survivalItems[held]?.weapon;
+    const attackName = spec?.ammo ? 'Огонь' : 'Удар';
+    const attack = byId('touchFire');
+    if (attack.textContent !== attackName) {
+      attack.textContent = attackName;
+      attack.setAttribute('aria-label', attackName);
+    }
     const armedOnStreet = !exploring && !survivalWorld && playerMode === 'foot' && Boolean(streetCombat);
     touchSwap.hidden = !armedOnStreet;
     touchWeapon.hidden = survivalWorld ? !onFoot || !spec : !armedOnStreet || !spec?.ammo;
@@ -1448,10 +1454,13 @@
 
   function setInventory(open) {
     inventoryPanel.hidden = !(open && survivalWorld && (!survivalWorld.battle || survivalWorld.self.health > 0));
+    gameRoot.classList.toggle('pack-open', !inventoryPanel.hidden);
     inventoryButton.setAttribute('aria-expanded', String(!inventoryPanel.hidden));
     inventoryUI.closeContext();
     byId('inventoryFeedback').hidden = true;
     if (!inventoryPanel.hidden) {
+      clearTouch();
+      inventoryPanel.scrollTop = 0;
       survivalMenu.hidden = true;
       survivalButton.setAttribute('aria-expanded', 'false');
       battleUI.setOpen(false);
@@ -1515,7 +1524,9 @@
 
   function survivalGoal() {
     const self = survivalWorld.self;
-    if (self.airborne === 'plane') return 'На борту · E — выпрыгнуть';
+    if (self.airborne === 'plane') return compactTouch ? 'На борту · нажмите «Прыжок»' : 'На борту · E — выпрыгнуть';
+    if (self.airborne && compactTouch) return Math.round(self.dropHeight)+' м · стик для управления · '+
+      (self.airborne==='fall' ? 'нажмите «Купол»' : 'парашют раскрыт');
     if (self.airborne) return `${Math.round(self.dropHeight)} м · WASD — управление${self.airborne === 'fall' ? ' · E — раскрыть парашют' : ' · парашют раскрыт'}`;
     if (self.downed) return `Вы сбиты · помощь напарника · ${Math.ceil(self.bleedTime / 1000)} с`;
     if (self.reviveTime) return `Поднимаете напарника · ${Math.ceil(self.reviveTime / 1000)} с`;
@@ -1683,6 +1694,9 @@
   const streetColors = { civilian: '#977961', worker: '#587b63', security: '#596754', police: '#405a87' };
 
   function clearStreetLife() {
+    transportServices = serviceCommand = null;
+    fleetById.clear();
+    personalDoor = null;
     streetPedestrians.clear();
     worldActors.setPeople([]);
     npcReactions = [];
@@ -2182,6 +2196,14 @@
       !pedestrianBlocked(x, y) && clearOfTraffic(x,y,vehicle));
   }
 
+  let personalDoor = null;
+  function leavePersonalCar(exit) {
+    Object.assign(pedestrian, exit, {angle:car.angle});
+    personalDoor = exit;
+    playerMode = 'foot';
+    showActivityNotice('Вы вышли из машины.');
+  }
+
   // Resolve the target in one place for keyboard, mobile and the world prompt.
   function streetInteraction() {
     if (playerMode !== 'foot' || survivalWorld || battleUI.state || passenger || playerHealth<=0) return null;
@@ -2190,6 +2212,13 @@
     if (supplies) return {kind:'ammo',supplies};
     const gap = distance(pedestrian.x,pedestrian.y,car.x,car.y);
     const personal = gap<=7 && (!ownedVehicle?.driver || ownedVehicle.driver===multiplayerId);
+    // A passing driver cannot steal the interaction while we are still
+    // standing at the door we used. Walking away releases the preference.
+    if (personalDoor) {
+      if (personal && distance(personalDoor.x,personalDoor.y,pedestrian.x,pedestrian.y)*metersPerUnit<0.7)
+        return {kind:'personal'};
+      personalDoor = null;
+    }
     const site = worldActors.findNearby(pedestrian);
     // Prefer the personal vehicle in a near tie. Walking toward another
     // vehicle or a person still changes the action once they are clearly closer.
@@ -2469,6 +2498,7 @@
 
   function reset(position = selectedStart) {
     motionEpoch++;
+    personalDoor = null;
     finishDrift();
     nitroActive = false;
     worldActors.travel();
@@ -2644,10 +2674,7 @@
         return;
       }
       if (!sharedVehicleId && ownedVehicle?.seats.some((id, seat) => seat > 0 && id)) {
-        requestVehicle('release', ownedVehicle.id, () => {
-          Object.assign(pedestrian, exit, { angle: car.angle });
-          playerMode = 'foot';
-        });
+        requestVehicle('release', ownedVehicle.id, () => leavePersonalCar(exit));
         return;
       }
       if (sharedVehicleId) {
@@ -2660,9 +2687,7 @@
         });
         return;
       }
-      Object.assign(pedestrian, exit, { angle: car.angle });
-      playerMode = 'foot';
-      showActivityNotice('Вы вышли из машины.');
+      leavePersonalCar(exit);
       return;
     }
     const intent = streetInteraction();
@@ -5493,7 +5518,6 @@
               multiplayerPlayers.clear();
               networkTraffic = [];
               clearStreetLife();
-              transportServices = null;
               worldActors.setFleet([]);
             }
           }
@@ -5839,16 +5863,16 @@
     const gun = streetCombat?.weapon;
     const armed = ordinary && gun ? ` · ${survivalItems[gun]?.label || 'Кулаки'}${streetCombat.reloading ? ' · перезарядка' :
       Number.isFinite(streetCombat.rounds) ? ` ${streetCombat.rounds}/${streetCombat.ammo}` : ''}` : '';
-    const ammoHint = nearAmmo ? ' · E — пополнить патроны' : suppliesAvailable && streetCombat?.rounds === 0 && streetCombat.ammo === 0
+    const ammoHint = nearAmmo ? (compactTouch ? ' · нажмите «Патроны»' : ' · E — пополнить патроны') : suppliesAvailable && streetCombat?.rounds === 0 && streetCombat.ammo === 0
       ? ' · Меню → Найти патроны' : '';
-    const hint = passenger ? shuttle ? `Шаттл · ${shuttle.atStop ? shuttle.atStop + ' · E выйти' : 'следующая — ' + shuttle.next}` :
-      `Пассажир · место ${passenger.seat} · Q места · E выйти` : mounted
+    const hint = passenger ? shuttle ? `Шаттл · ${shuttle.atStop ? shuttle.atStop + (compactTouch ? ' · Выйти' : ' · E выйти') : 'следующая — ' + shuttle.next}` :
+      `Пассажир · место ${passenger.seat} · ${compactTouch ? 'Ещё → Места' : 'Q места · E выйти'}` : mounted
       ? `${actor.controls} · E — выйти`
       : playerMode === 'foot' ? `Пешком · ♥ ${Math.ceil(playerHealth)}${armed}${ammoHint}` : '';
     const leaders = [...multiplayerPlayers.values()].filter((player) => player.score > 0);
     const score = exploring || !playerScore && !leaders.length ? '' : `Счёт: вы ${playerScore}${leaders
       .sort((a, b) => b.score - a.score).slice(0, 3).map((player, index) => ` · ${player.name || races.playerName(player.id)} ${player.score}`).join('')}`;
-    const survivalHint = drivingSurvival ? 'Q — места в машине' :
+    const survivalHint = drivingSurvival ? (compactTouch ? 'Ещё → Места' : 'Q — места в машине') :
       survivalWorld ? equippedWeapon(survivalWorld.self) : '';
     const routes = byId('nearbyActivities');
     const label = festival && !survivalWorld && !battleUI.state ? '✧ '+festival.label+' · Игры и маршруты' : 'Игры и маршруты';
@@ -6434,7 +6458,7 @@
   miniMapToggle.addEventListener('click', toggleMiniMap);
   touchDodge.addEventListener('click', () => requestSurvival('dodge'));
   touchWeapon.addEventListener('click', () => {
-    const weapon = survivalWorld?.self.weapon || streetCombat?.weapon;
+    const weapon = survivalWorld ? survivalWorld.self.weapon : streetCombat?.weapon;
     if (survivalWorld) requestSurvival(survivalItems[weapon]?.weapon?.ammo ? 'reload' : 'throw');
     else requestCombat('reload');
   });
@@ -6599,12 +6623,9 @@
     passenger = null;
     vehicleCommand = null;
     exploreSpawn = null;
-    serviceCommand = null;
-    transportServices = null;
     clearStreetLife();
     combatCommand = streetCombat = null;
     visibleShots.length = 0;
-    fleetById.clear();
     multiplayerPlayers.clear();
     if (sharedFleetOnline) worldActors.setFleet([]);
     closeSeatMenu();
