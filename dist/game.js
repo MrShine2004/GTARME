@@ -5215,11 +5215,12 @@
     yandexApiLoading = true;
     let finished = false;
     let script;
-    let timer;
+    let timer, slowConnection;
     function finish(stage, message) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      clearTimeout(slowConnection);
       yandexApiLoading = false;
       if (message) {
         script?.remove();
@@ -5248,7 +5249,14 @@
         }
       }, () => finish('init-error', 'Ошибка инициализации API Яндекса. Показан резервный фон.'));
     }
-    timer = setTimeout(() => finish('timeout', 'Истекло время подключения к Яндексу. Показан резервный фон.'), 9000);
+    // Local imagery is already eligible after 1.8 s. Do not throw away
+    // a valid SDK response just because the first connection was slow.
+    slowConnection = setTimeout(() => {
+      if (wantsYandex()) satelliteStatus('slow-network',
+        'Пока показан резервный фон. Яндекс продолжает загружаться…');
+    }, 9000);
+    timer = setTimeout(() => finish('timeout',
+      'Истекло время подключения к Яндексу. Показан резервный фон.'), 45000);
     if (window.ymaps) init();
     else {
       satelliteStatus('script-loading', 'Загрузка JavaScript API Яндекса…');
