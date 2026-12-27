@@ -2728,21 +2728,35 @@
   function drawAmmoCrates(bounds, inSight) {
     for (const { x, y } of ammoSupplyMap?.points || []) {
       if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom || !inSight({ x, y })) continue;
-      view.fillStyle = '#14231bc9';
-      view.fillRect(x - 0.68, y - 0.36, 1.45, 0.98);
-      view.fillStyle = '#615d37';
-      view.fillRect(x - 0.64, y - 0.44, 1.24, 0.8);
-      view.strokeStyle = '#e0b967';
-      view.lineWidth = 0.12;
-      view.strokeRect(x - 0.64, y - 0.44, 1.24, 0.8);
+      const lift=projection.lift*0.52;
+      view.fillStyle='#0c1521a3';
+      view.fillRect(x-0.60,y-0.23,1.4,0.82);
+      view.fillStyle='#414831';
+      view.fillRect(x-0.64,y-0.4-lift,1.28,0.8+lift);
+      view.fillStyle='#85915a';
+      view.fillRect(x-0.64,y-0.4-lift,1.28,0.8);
+      if(camera.zoom>10) {
+        view.fillStyle='#273225';
+        view.fillRect(x-0.57,y-0.32-lift,1.14,0.64);
+        for(const side of [-1,1]) {
+          view.fillStyle='#b8aa78';
+          view.fillRect(x+side*0.45-0.055,y-0.4-lift,0.11,0.8+lift);
+        }
+        view.fillStyle='#efc177';
+        for(const offset of [-0.16,0,0.16]){
+          view.fillRect(x+offset-0.045,y-0.16-lift,0.09,0.3);
+          view.fillRect(x+offset-0.055,y+0.17-lift,0.11,0.05);
+        }
+      }
       if (camera.zoom<6.5 || playerMode!=='foot') continue;
-      view.font = '700 1.6px system-ui, sans-serif';
+      const fontSize=clamp(1.6*camera.zoom,12,16)/camera.zoom;
+      view.font = '700 '+fontSize+'px system-ui, sans-serif';
       view.textAlign = 'center';
-      view.lineWidth = 0.34;
+      view.lineWidth = 3/camera.zoom;
       view.strokeStyle = '#17201a';
-      view.strokeText('Патроны', x, y - 0.72);
+      view.strokeText('Патроны', x, y - 0.62 - lift);
       view.fillStyle = '#f3d39b';
-      view.fillText('Патроны', x, y - 0.72);
+      view.fillText('Патроны', x, y - 0.62 - lift);
     }
     view.textAlign = 'start';
   }
@@ -3632,7 +3646,10 @@
     if (lightsOn && headlightStrength > 0.08) {
       const length = model.lengthM * 0.47 / metersPerUnit;
       headlamps.push({ x: vehicle.x + Math.cos(vehicle.angle) * length, y: vehicle.y + Math.sin(vehicle.angle) * length,
-        angle: vehicle.angle, power: headlightStrength, range: 85 / metersPerUnit, half: 0.35 });
+        angle: vehicle.angle, power: headlightStrength, range: 85 / metersPerUnit, half: 0.35,
+        lenses: camera.zoom >= 5 ? {length, spacing: model.widthM*0.33/metersPerUnit,
+          lift:projection.lift*(/suv/i.test(model.bodyStyle)?0.98:0.83)/metersPerUnit,
+          braking:options.braking, reverse:vehicle.speed < -0.4 || vehicle.reverse} : null });
     }
     // Keep headlamps outside the frame, but skip their off-screen body geometry.
     if (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
@@ -3642,11 +3659,12 @@
     }
     const slope = groundGrade(vehicle.x, vehicle.y);
     const tilt = window.EnvironmentView.vehicleTilt(slope, vehicle.angle);
-    const detail=camera.zoom*ratio*model.lengthM/metersPerUnit>44 && graphics!==graphicsProfiles.performance;
+    const nearby = camera.zoom*model.lengthM/metersPerUnit;
+    const detail = graphics === graphicsProfiles.performance ? nearby>70 && (vehicle===car || vehicle.driver) : nearby*ratio>44;
     const appearance = { ...options, tilt, lift: projection.lift, detail, steering:vehicle.steering||0,
       wet:detail && activeWeather().wet>0.15, headlights: lightsOn ? headlightStrength : 0,
       reversing: vehicle.speed < -0.4 || vehicle.reverse };
-    if ((volumeEnabled() || projection.lift) && camera.zoom*model.lengthM/metersPerUnit >= 14) {
+    if ((volumeEnabled() || projection.lift || (depthSelect.value==='auto' && nearby>54)) && nearby >= 14) {
       view.scale(1/metersPerUnit, 1/metersPerUnit);
       if (slope && (detail || vehicle===car || vehicle.driver)) {
         appearance.tilt=window.WorldVolume.wheelTilt(groundHeight, vehicle.x, vehicle.y, vehicle.angle,

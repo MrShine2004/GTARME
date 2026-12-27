@@ -69,8 +69,23 @@
     const lift = options.lift || 0;
     const project = projection(angle, pitch, roll, lift);
     const l = model.lengthM / 2, w = model.widthM / 2;
-    const high = model.bodyStyle === 'suv', short = high || /hatch|samara/i.test(model.bodyStyle);
-    const sill = high ? 1.03 : 0.88, roof = high ? 1.7 : 1.44;
+    const style = model.bodyStyle;
+    const high = /suv/i.test(style), short = high || /hatch|samara/i.test(style);
+    const square = /classic|upright|shortSuv/.test(style), sleek = /sport|liftback/.test(style);
+    const sill = high ? 1.03 : 0.88, roof = high ? 1.7 : sleek ? 1.4 : 1.46;
+    const detailed = options.detail;
+    // Reflections use the projected body axes and weather. No screen-space
+    // filter or shadow blur is applied to the scene.
+    function lacquer(z) {
+      const strip=ctx.createLinearGradient(...project(-0.2,-w,z),...project(0.2,w,z));
+      strip.addColorStop(0,'#06152455');
+      strip.addColorStop(0.12,'#d7f0ff95');
+      strip.addColorStop(0.24,'#c4deed40');
+      strip.addColorStop(0.62,'#d8e6e807');
+      strip.addColorStop(0.87,options.wet?'#ffebc061':'#ffe6c425');
+      strip.addColorStop(1,'#111a2980');
+      return strip;
+    }
     const paint = options.color || '#b44232';
     const ring = (rear, nose, width, z, bevel) => [
       project(rear+bevel,-width,z), project(nose-bevel,-width,z), project(nose,-width+bevel,z),
@@ -94,16 +109,34 @@
         const [u,v] = project(x,side*w*0.92,0.06);
         ctx.save();
         ctx.translate(u,v);
-        ctx.rotate(angle+steer);
+        ctx.rotate(angle+(steer || 0));
         ctx.fillStyle = '#0c1116';
         ctx.fillRect(-0.33,-0.15,0.66,0.3);
         ctx.restore();
       }
     }
-    const base = ring(-l,l,w*0.96,0.19,0.18);
-    const belt = ring(-l,l,w,sill,0.17);
-    walls(ctx,base,belt,paint,'#06122266');
+    const bevel=square?0.105:sleek?0.30:0.21;
+    const base = ring(-l,l,w*0.96,high?0.23:0.16,bevel);
+    const belt = ring(-l,l,w,sill,bevel);
+    walls(ctx,base,belt,paint,'#06122252');
+    if(detailed && lift>0.08) {
+      walls(ctx,base,ring(-l,l,w*0.99,0.34,bevel),'#0c1826ae');
+      for(const end of [-1,1]) if(end*Math.sin(angle)>0) {
+        const panel=(width,z,h,color)=>face(ctx,[project(end*l,-width,z),project(end*l,width,z),
+          project(end*l,width,z+h),project(end*l,-width,z+h)],color);
+        panel(w*0.52,0.36,0.23,'#0d1923');
+        panel(0.23,0.41,0.12,'#c3cfd2');
+        if(end>0) panel(w*0.43,sill-0.21,0.16,'#111b24');
+      }
+    }
     face(ctx,belt,paint,'#101d27');
+    if (detailed) {
+      face(ctx,belt,lacquer(sill));
+      for(const side of [-1,1]) {
+        face(ctx,[project(l*0.44,side*w*0.70,sill),project(l-0.17,side*w*0.48,sill),
+          project(l-0.21,side*w*0.43,sill),project(l*0.44,side*w*0.63,sill)],'#dcefff66');
+      }
+    }
     // The projected sill overlaps the wheels. Show the hub on the near side.
     const near = Math.cos(angle) >= 0 ? 1 : -1;
     const visibility = Math.abs(Math.cos(angle))*Math.min(1,lift*1.6);
@@ -142,7 +175,7 @@
         project(-0.12,side,0.23),project(-0.15,side,0.23)],'#111d2988');
     }
     const bottom = ring(short?-l*0.93:-l*0.73,l*0.5,w*0.95,sill,0.1);
-    const top = ring(short?-l*0.79:-l*0.51,l*0.19,w*0.78,roof,0.09);
+    const top = ring(short?-l*0.79:sleek?-l*0.44:-l*0.54,l*(square?0.28:sleek?0.12:0.19),w*0.78,roof,square?0.05:0.13);
     face(ctx,bottom,'#182736');
     walls(ctx,bottom,top,'#24394a','#10182333');
     // With a nearly vertical camera both slanted panes are visible.
@@ -159,15 +192,26 @@
         project(l*0.25,side*w*1.2,sill),project(l*0.26,side*w,sill)],paint,'#121f2b');
     }
     face(ctx,top,paint,'#0e1e29');
-    face(ctx,top,'#ffffff25');
+    face(ctx,top,detailed?lacquer(roof):'#ffffff25');
     if (options.detail) {
-      // Clip reflections to the forward glass so they cannot float behind the roof.
-      const a=bottom[2], b=bottom[3], d=top[2];
+      // Interpolate on the glass itself. Different roof shapes must not
+      // leave a detached glint hovering in front of the windscreen.
+      const a=bottom[2], b=bottom[3], d=top[2], e=top[3];
+      const blend=(v,u,t)=>[v[0]+(u[0]-v[0])*t,v[1]+(u[1]-v[1])*t];
       if ((b[0]-a[0])*(d[1]-a[1]) > (b[1]-a[1])*(d[0]-a[0])) {
-        face(ctx,[top[2],top[3],project(l*0.25,w*0.71,roof-0.09),project(l*0.25,-w*0.71,roof-0.09)],'#c0e0ec88');
+        const glass=ctx.createLinearGradient(...d,...a);
+        glass.addColorStop(0,'#182a3ada');
+        glass.addColorStop(0.32,'#aed4e8bc');
+        glass.addColorStop(0.52,'#6281948c');
+        glass.addColorStop(1,'#102132ea');
+        face(ctx,[a,b,e,d],glass);
+        face(ctx,[blend(d,e,0.15),blend(d,e,0.27),blend(a,b,0.5),blend(a,b,0.35)],'#e5fcff57');
       }
-      face(ctx,[top[0],top[1],project(l*0.12,-w*0.56,roof),project(-l*0.46,-w*0.56,roof)],'#ffffff54');
-      face(ctx,[belt[1],belt[2],project(l-0.28,-w*0.58,sill),project(l*0.51,-w*0.72,sill)],'#ffffff4d');
+      for(const side of [-1,1]){
+        const i=side<0?0:4,j=side<0?1:5;
+        face(ctx,[top[i],top[j],blend(top[j],top[side<0?4:1],0.06),
+          blend(top[i],top[side<0?5:0],0.06)],'#dfedfa70');
+      }
       if (high) for (const side of [-1,1]) face(ctx,[
         project(-l*0.7,side*0.61,roof+0.07),project(l*0.1,side*0.61,roof+0.07),
         project(l*0.1,side*0.69,roof+0.07),project(-l*0.7,side*0.69,roof+0.07)],'#20313b');

@@ -163,6 +163,22 @@
       }
       const fog = clamp(conditions.fogVisual || 0, 0, 1), snow = clamp(conditions.snow || 0, 0, 1);
       for (const lamp of headlamps.slice(0, economical ? 3 : 5)) {
+        if (lamp.lenses) {
+          const {length, spacing, lift, braking, reverse} = lamp.lenses;
+          const c=Math.cos(lamp.angle), s=Math.sin(lamp.angle);
+          // Lift only the luminous lenses. The beam and its occlusion rays
+          // remain on the pavement. Reuse the existing radial textures.
+          for (const end of [1,-1]) {
+            const rear=end<0;
+            const x=lamp.x+(end-1)*length*c, y=lamp.y+(end-1)*length*s-lift;
+            const range=spacing*(rear ? braking ? 2.4 : 1.35 : 2.1);
+            for (const side of [-1,1]) {
+              const light={x:x-side*spacing*s,y:y+side*spacing*c,range};
+              lights.push({light, color:rear && !reverse?'255,49,26':'255,239,191',
+                power:lamp.power*(rear ? braking ? 1 : 0.66 : 0.94), lens:true});
+            }
+          }
+        }
         const beam = { ...lamp, range: lamp.range * (1 - fog * 0.52), dispersion: 0.58 };
         const edges = lamp.edges || walls(beam.x, beam.y, beam.range);
         const polygon = edges.length ? beamPath(beam, edges, economical ? 16 : 22) : null;
@@ -206,9 +222,11 @@
       ctx.drawImage(layer, 0, 0, width, height);
       ctx.setTransform(width / (box.right - box.left), 0, 0, height / (box.bottom - box.top),
         -box.left * width / (box.right - box.left), -box.top * height / (box.bottom - box.top));
-      for (const { light, point, color, power, polygon } of lights) {
+      for (const { light, point, color, power, polygon, lens } of lights) {
         const strength = point ? fixtureStrength : 1;
-        if (!economical || !point) {
+        if (lens) {
+          shadeLight(ctx, light, power * (conditions.wet > 0.25 ? 0.46 : 0.32), color);
+        } else if (!economical || !point) {
           shadeLight(ctx, light, clamp(power * strength * (0.13 + fog * 0.11 + (conditions.wet || 0) * 0.043), 0, 0.28),
             color, polygon || light.polygon);
         }
