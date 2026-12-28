@@ -511,7 +511,7 @@ const server = http.createServer((request, response) => {
             if (data.exploreSpawn && typeof data.exploreSpawn === 'object' && !carModels.has(data.exploreSpawn.model)) data.exploreSpawn.model = model;
             const snapshot = exploration.update(data.id, player, data, previous?.exploring ? previous : undefined, explorers(), now);
             sendGameSnapshot(request, response, { ...snapshot, excursion: excursions.sync(data.id,player,data.excursion,exploration.fleet,players,now,data.liveCalendar!==false), players: activePlayers(true, scoped ? player : null, far), farPlayers: far, vehicleCorrection: player.vehicleCorrection, worldTime: now,
-              weather: conditionsAt(player.x, player.y, now) });
+              survey: surveySnapshot(data, player, now), weather: conditionsAt(player.x, player.y, now) });
             return;
           }
           if (previous?.exploring) exploration.disconnect(data.id, now);
@@ -557,6 +557,7 @@ const server = http.createServer((request, response) => {
           if (save && wasSurviving && !oldSession.battle && data.survivalCommand?.action === 'leave' && !await save.flush(survival.rooms, now)) {
             snapshot.survivalError = 'save';
           }
+          if (data.survey) snapshot.survey = surveySnapshot(data, player, now);
           sendGameSnapshot(request, response, snapshot);
         } catch { response.writeHead(400).end(); }
       });
@@ -694,6 +695,46 @@ function initGame() {
 
   isReady = true;
   console.log('[SUCCESS] Игра успешно инициализирована и готова к работе!');
+}
+
+// A camera never joins the simulation. Only read already active entities.
+// Session membership, not a graphics setting, determines the allowed actors.
+const surveyTimes = new Map();
+function surveySnapshot(data, viewer, now) {
+  const point = data.survey;
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+      !district.locations.locate(point.x,point.y) || survival.membership.has(data.id)) return;
+  if (now - (surveyTimes.get(data.id) || 0) < 150) return;
+  if (surveyTimes.size >= 512) surveyTimes.delete(surveyTimes.keys().next().value);
+  surveyTimes.set(data.id, now);
+  const race = races.membership.get(data.id);
+  const allowed = !excursions.games.players.has(data.id) && (viewer.exploring || race ||
+    process.env.GAME_REMOTE_VIEW === '1');
+  const result = { scope: !allowed ? 'land' : race ? 'race' : 'live', actors: [] };
+  if (!allowed) return result;
+  const fleetView = viewer.exploring ? exploration.fleet : fleet;
+  const near = a => Math.abs(a.x-point.x)<900 && Math.abs(a.y-point.y)<900;
+  function add(id, a, type) {
+    if (result.actors.length >= 80 || !near(a)) return;
+    result.actors.push({id, x:a.x, y:a.y, angle:a.angle, type, color:a.color, model:a.model,
+      altitude:a.altitude, speed:a.speed, driver:Boolean(a.driver), headlightsOff:a.headlightsOff,
+      flashlightOn:a.flashlightOn, name:a.name});
+  }
+  for (const [id,p] of players) {
+    if (!!p.exploring!==!!viewer.exploring || !p.health || survival.membership.has(id) ||
+        (race && races.membership.get(id)!==race) || p.mode==='passenger') continue;
+    const ride=fleetView.drivenBy(id);
+    if (ride) add(ride.id, {...ride,name:p.name},ride.type);
+    else if(p.mode==='foot') add(id,p,'foot');
+  }
+  if (!race) {
+    for (const vehicles of [fleetView.vehicles,fleetView.personal]) for(const v of vehicles.values()) {
+      if ((!v.owner || v.materialized) && (!v.driver || v.npcDriver)) add(v.id,v,v.type);
+    }
+    if (!viewer.exploring) for(const [id,p] of civilians.actors)
+      if (p.health>0 && !p.ride) add(id,p,'foot');
+  }
+  return result;
 }
 
 function explorers() {

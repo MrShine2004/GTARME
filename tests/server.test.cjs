@@ -17,6 +17,7 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   env.GOOGLE_MAPS_PERMITTED = 'false';
   env.MAP_PROFILE = 'standard';
   env.GAME_TRAFFIC_DENSITY = '45';
+  env.GAME_REMOTE_VIEW = '0';
   env.GAME_POLICE_MAX_CREWS = '2';
   env.GAME_WANTED_SECONDS = 'invalid';
   env.GAME_ADMIN_PASSWORD = 'server-test-admin-password';
@@ -427,7 +428,17 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert.deepEqual(riding.players.map(({ id }) => id).sort(), [host.id, visitor.id].sort());
   const switchWithPassenger = await snapshot({ ...host, exploreSpawn: { id: randomUUID(), type: 'helicopter' } });
   assert.equal(switchWithPassenger.exploreAck.vehicleId, null);
-  const normal = await snapshot(player(500));
+  const scout={...player(500),mode:'foot'};
+  const normal = await snapshot({...scout,survey:district.spawn});
+  assert.deepEqual(normal.survey,{scope:'land',actors:[]});
+  await delay(165);
+  const photo=await snapshot({...scout,exploring:true,playerScope:'near',survey:district.spawn});
+  assert.equal(photo.survey.scope,'live');
+  assert.equal(photo.survey.actors.filter(a=>a.id===planned.id).length,1);
+  assert(!photo.survey.actors.some(a=>a.sessionToken || a.seats));
+  assert.equal(photo.players.find(p=>p.id===scout.id).x,500);
+  assert(!photo.vehicles.some(v=>v.id===planned.id));
+  assert.equal((await snapshot({...scout,exploring:true,survey:{x:-1,y:0}})).survey,undefined);
   assert(normal.players.every(({ id }) => id !== host.id && id !== visitor.id));
   assert(normal.vehicles.every(({ id }) => id !== planned.id));
   await snapshot({ ...visitor, exploring: false });
