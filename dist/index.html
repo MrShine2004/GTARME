@@ -63,6 +63,7 @@
   <script src="game-inventory.js" defer></script>
   <script src="battle-ui.js" defer></script>
   <script src="world-volume.js" defer></script>
+  <script src="survey-camera.js" defer></script>
   <script src="terrain-mesh.js" defer></script>
   <script src="game.js" defer></script>
 </head>
@@ -273,8 +274,8 @@
         <button id="miniMapToggle" aria-label="Изменить размер мини-карты" class="mini-map-toggle" type="button" aria-controls="miniMap" aria-pressed="false" aria-keyshortcuts="N">Обзор +</button>
       </div>
       <div class="hud-nav-actions">
-        <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="M">
-          <span class="map-icon" aria-hidden="true"></span>Карта <kbd>M</kbd>
+        <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="Shift+M">
+          <span class="map-icon" aria-hidden="true"></span>Карта <kbd>⇧M</kbd>
         </button>
         <button id="gameMenuButton" class="map-open" type="button" aria-haspopup="dialog" aria-controls="gameMenu" aria-expanded="false" aria-keyshortcuts="Escape">
           <span class="menu-icon" aria-hidden="true"></span>Меню <kbd>Esc</kbd>
@@ -409,6 +410,26 @@
       <button id="ferryButton" class="action-button" type="button" title="На паром (F)" aria-keyshortcuts="F">На паром</button>
     </div>
 
+    <section id="surveyPanel" aria-label="Обзор местности" hidden>
+      <div id="surveySurface" tabindex="0" aria-label="Перемещение камеры. Колесо меняет масштаб, правая кнопка меняет ракурс."></div>
+      <div class="survey-title">
+        <strong id="surveyName"></strong>
+        <span id="surveyInfo"></span>
+      </div>
+      <button id="surveyBack" type="button" aria-keyshortcuts="M Escape">К игроку</button>
+      <div class="survey-controls">
+        <button id="surveyNorth" type="button" aria-label="Север сверху"><span id="surveyCompass">↑</span> С</button>
+        <button id="surveyTilt" type="button" aria-label="Наклон камеры">25°</button>
+        <button id="surveyIn" type="button" aria-label="Приблизить">+</button>
+        <button id="surveyOut" type="button" aria-label="Отдалить">−</button>
+      </div>
+      <div class="survey-bar">
+        <button id="surveyMap" type="button">Карта и маршруты</button>
+        <button id="surveyTravel" type="button">Переехать</button>
+      </div>
+      <span class="survey-target" aria-hidden="true"></span>
+      <a class="survey-source" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+    </section>
     <dialog id="mapPanel" class="map-overlay" aria-labelledby="mapHeading" hidden>
       <div class="map-dialog panel">
         <header class="map-dialog-header">
@@ -482,6 +503,7 @@
           <div class="map-view-tools" role="group" aria-label="Масштаб карты">
             <button id="mapFit" class="map-fit" type="button" title="Показать локацию целиком">Вся локация</button>
             <button id="mapZoomOut" class="map-zoom" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб">−</button>
+            <button id="surveyHere" type="button" class="map-zoom" title="Открыть в игровой камере (M)">Обзор</button>
             <button id="mapZoomIn" class="map-zoom" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
           </div>
         </div>
@@ -615,6 +637,11 @@
           </select>
         </label>
         <small id="tiltHelp">При наклоне видны фасады и стволы. На спутнике их можно отключить в слоях зданий и деревьев.</small>
+        <label class="setting-row" for="heightFactor">
+          <span>Масштаб рельефа</span>
+          <select id="heightFactor"><option value="0">0× · без перепадов</option><option value="1" selected>1× · естественный</option><option value="2">2×</option><option value="3">3×</option></select>
+        </label>
+        <small>Меняет вид склонов при наклоне камеры. M открывает обзор, Shift + M — карту маршрутов. На локальном фоне в обзоре можно вращать камеру правой кнопкой мыши или двумя пальцами.</small>
         <label class="setting-row" for="graphicsQuality">
           <span>Графика</span>
           <select id="graphicsQuality">

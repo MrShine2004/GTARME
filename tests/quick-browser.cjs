@@ -41,7 +41,7 @@ async function main() {
     let sequence = 0;
     ws.addEventListener('message', ({ data }) => {
       const packet = JSON.parse(data);
-      if (packet.method === 'Runtime.exceptionThrown') errors.push(packet.params.exceptionDetails);
+      if (packet.method === 'Runtime.exceptionThrown') { errors.push(packet.params.exceptionDetails); console.error(packet.params.exceptionDetails.exception?.description?.slice(0,340)); }
 
       pending.get(packet.id)?.(packet);
     });
@@ -71,6 +71,97 @@ async function main() {
       console.log('Live weather in game',await evaluate("weatherStatus.textContent"));
     }
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if(process.env.QUICK_SURVEY) {
+      const key=async(code,modifiers=0)=>{
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key:code.slice(3).toLowerCase(),code,modifiers});
+        await command('Input.dispatchKeyEvent',{type:'keyUp',key:code.slice(3).toLowerCase(),code,modifiers});
+      };
+      if(process.env.QUICK_GOOGLE) {
+        await evaluate("imageryMode.value='google';imageryMode.dispatchEvent(new Event('change'))");
+        await until(()=>evaluate("googleWorld.classList.contains('is-active')"));
+      }
+      const player=async()=> (await (await fetch(url+'multiplayer')).json()).players[0];
+      const origin=await player();
+      await evaluate("worldDepth.value='terrain';worldDepth.dispatchEvent(new Event('change'))");
+      await key('KeyM');
+      await sleep(1800);
+      assert(await evaluate("!surveyPanel.hidden"));
+      const settleGoogle=async()=>{
+        if(!process.env.QUICK_GOOGLE)return;
+        await sleep(6000);
+        await until(()=>evaluate("googleWorld.classList.contains('is-active')"),12000);
+      };
+      await shot('survey-mobile');
+      await metrics(1180,720);
+      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await evaluate("calmCamera.checked=false;worldDepth.value='terrain';worldDepth.dispatchEvent(new Event('change'));heightFactor.value='3';surveyIn.click();surveyIn.click()");
+      await sleep(1600);
+      if(!process.env.QUICK_GOOGLE) {
+        await until(()=>evaluate("!!document.querySelector('.terrain-output:not([hidden])')"),4000);
+        await command('Input.dispatchMouseEvent',{type:'mousePressed',x:415,y:340,button:'right',buttons:2,clickCount:1});
+        await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:540,y:280,button:'right',buttons:2});
+        await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:540,y:280,button:'right',clickCount:1});
+        await until(()=>evaluate("surveyCompass.style.transform!=='rotate(0rad)'"),3000);
+      }
+      await sleep(850);await settleGoogle();
+      await shot('survey-'+(process.env.QUICK_GOOGLE?'sat':'orbit'));
+      const frames=await evaluate(`new Promise(resolve=>{
+        const times=[],start=performance.now();
+        for(let i=0;i<9;i++)surveyOut.click();
+        function frame(time){
+          times.push(time);
+          if(time-start>2100)resolve(times);else requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      })`);
+      const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
+      console.log('Zoom rAF intervals (ms), median and p95',...[0.5,0.95].map(q=>Math.round(gaps[Math.floor(q*gaps.length)])));
+      await sleep(400);await shot('survey-region');
+      await evaluate("surveyMap.click()");
+      await until(()=>evaluate("mapPanel.open"),5000);
+      await evaluate("destinationFilter.value='Йошкар-Ола';destinationFilter.dispatchEvent(new Event('input'));destinationSelect.value=destinationResults.firstElementChild.value;destinationSelect.dispatchEvent(new Event('change'))");
+      await sleep(500);
+      await evaluate("surveyHere.click()");
+      await sleep(400);
+      await evaluate("for(let i=0;i<5;i++)surveyIn.click()");
+      await sleep(3300);await settleGoogle();await shot(process.env.QUICK_GOOGLE?'survey-google-city':'survey-city');
+      const still=await player();
+      assert(Math.hypot(still.x-origin.x,still.y-origin.y)<1);
+      await key('KeyM');
+      await until(()=>evaluate("surveyPanel.hidden"),6000);
+      await key('KeyM',8);
+      await until(()=>evaluate("mapPanel.open"),4000);
+      await evaluate("destinationFilter.value='Йошкар-Ола';destinationFilter.dispatchEvent(new Event('input'));destinationSelect.value=destinationResults.firstElementChild.value;destinationSelect.dispatchEvent(new Event('change'));travelButton.click()");
+      await until(()=>evaluate("surveyPanel.classList.contains('in-flight')&&!surveyPanel.hidden"),12000);
+      await sleep(1450);await shot('survey-cloud');
+      await until(()=>evaluate("surveyPanel.hidden && !mapPanel.open"),8000);
+      await sleep(900);
+      const landed=await player();
+      assert(Math.hypot(landed.x-origin.x,landed.y-origin.y)>30000);
+      await shot('survey-arrival');
+      if(!process.env.QUICK_GOOGLE) {
+        await key('KeyM',8);
+        await until(()=>evaluate("mapPanel.open"));
+        await evaluate("mapRegion.value='paris';mapRegion.dispatchEvent(new Event('change'));surveyHere.click()");
+        await until(()=>evaluate("!surveyPanel.hidden && surveyName.textContent.includes('Париж')"),7000);
+        await evaluate("surveyIn.click();surveyIn.click();surveyIn.click()");
+        await sleep(2200);
+        await shot('survey-paris');
+        const beforeTravel=await player();
+        assert(Math.hypot(beforeTravel.x-landed.x,beforeTravel.y-landed.y)<1);
+        await evaluate('surveyTravel.click()');
+        await until(()=>evaluate("surveyPanel.classList.contains('in-flight')&&!surveyPanel.hidden"),12000);
+        await until(()=>evaluate("surveyPanel.hidden && !mapPanel.open"),8000);
+        await until(()=>evaluate("hudRegion.textContent.includes('Париж')"),7000);
+        const abroad=await player();
+        const regions=require('../dist/landmark-regions.js').layout(require('../dist/volga-regions.js').extent);
+        assert.equal(regions.locate(landed.x,landed.y)?.id,'volga');
+        assert.equal(regions.locate(abroad.x,abroad.y)?.id,'paris');
+      }
+      assert.deepEqual(errors,[]);
+      console.log('Survey, orbit/zoom, passive city inspection and trip OK');
+      return;
+    }
     if(process.env.QUICK_SWITCHES) {
       // Two real clients in separate windows, with independent session storage.
       const enter = "explorationToggle.click();explorationTime.value='night';explorationCollision.checked=false;explorationButton.click()";
@@ -93,6 +184,7 @@ async function main() {
             const scene=create(...args),paint=scene.paint;
             return {...scene,paint(...args){
               probe.beams=args[5].map(l=>l.half);
+              probe.survey=args[1].worldSpace===true;
               probe.frames++;
               return paint.apply(scene,args);
             }};
@@ -138,12 +230,27 @@ async function main() {
       await expect('car',true,true,false);
       await evaluate('lightToggle.click()');
       await expect('car',true,false,false);
+      async function inspectBeam(half) {
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key:'m',code:'KeyM'},sessionId);
+        await command('Input.dispatchKeyEvent',{type:'keyUp',key:'m',code:'KeyM'},sessionId);
+        await read('surveyIn.click();surveyIn.click();surveyIn.click()');
+        await until(()=>read("probe.survey && surveyInfo.textContent.includes('Наблюдение')"),8000);
+        await until(()=>read('!probe.beams.includes('+half+')'));
+        await evaluate('lightToggle.click()');
+        await until(()=>read('probe.survey && probe.beams.includes('+half+')'),5000);
+        await evaluate('lightToggle.click()');
+        await until(()=>read('probe.survey && !probe.beams.includes('+half+')'),5000);
+        await read('surveyBack.click()');
+        await until(()=>read('surveyPanel.hidden && !probe.survey'));
+      }
+      await inspectBeam(0.35);
       await evaluate('vehicleToggle.click()');
       await expect('foot',false,false,false);
       await evaluate('lightToggle.click()');
       await expect('foot',false,false,true);
       await evaluate('lightToggle.click()');
       await expect('foot',false,false,false);
+      await inspectBeam(0.60);
       assert.deepEqual(errors,[]);
       console.log('Late join, independent engine and headlights, exit and flashlight OK across two Chrome clients');
       return;

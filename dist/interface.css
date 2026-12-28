@@ -518,3 +518,31 @@
   #survivalInventory .equipment-slots button { grid-template-columns:32px minmax(0,1fr); align-items:center; }
   #survivalInventory .equipment-slots button .item-icon { grid-column:1; grid-row:1/3; }
 }
+
+/* The survey uses the actual game canvas. Leave provider links outside its gesture area. */
+.game.surveying > :not(.game-canvas,.satellite-world,#surveyPanel,.vignette) {visibility:hidden;}
+#surveyPanel:not([hidden]) {display:block; position:absolute; inset:0; z-index:12; pointer-events:none; color:#f9eddb;
+  --bottom:calc(var(--edge-bottom) + var(--credit-clearance) + 10px); font:500 13px/1.35 system-ui;}
+#surveySurface {position:absolute; inset:0 0 32px; pointer-events:auto; touch-action:none; cursor:grab; outline:none;}
+#surveySurface:active {cursor:grabbing;}
+#surveyPanel button,.survey-title,.survey-source {border:1px solid #d6eff52d; background:#0b1c22ed; border-radius:12px;
+  color:inherit; padding:9px 14px; box-shadow:0 4px 18px #09171a26;}
+#surveyPanel button {min-width:44px;min-height:44px;pointer-events:auto;font:650 13px system-ui;cursor:pointer;}
+#surveyPanel button:hover {border-color:#f6ac6c;}
+#surveyPanel button:active {background:#31505c;}
+.survey-title {position:absolute;left:var(--edge-left);top:var(--edge-top);max-width:calc(100% - 145px);}
+.survey-title strong {font-size:15px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#surveyInfo {display:block;color:#a8c6ce;font-size:12px;}
+#surveyBack {position:absolute;right:var(--edge-right);top:var(--edge-top);}
+.survey-controls {position:absolute;right:var(--edge-right);display:grid;gap:4px;top:50%;transform:translateY(-50%);}
+#surveyPanel .survey-controls button {padding:4px;}
+#surveyPanel :is(#surveyIn,#surveyOut) {font-size:22px;}
+#surveyCompass {display:inline-block;color:#ffad67;font-size:17px;}
+.survey-bar {position:absolute;left:50%;bottom:var(--bottom);transform:translateX(-50%);white-space:nowrap;display:flex;gap:6px;}
+#surveyPanel #surveyTravel {background:#ffc084;color:#12242b;}
+.survey-target {position:absolute;top:50%;left:50%;width:14px;height:14px;transform:translate(-50%,-50%);border:2px solid #fff9e8;border-radius:50%;box-shadow:0 0 0 1px #11222a99,inset 0 0 0 1px #11222a88;}
+.survey-source {position:absolute;left:var(--edge-left);bottom:calc(var(--bottom) - 6px);font-size:11px;padding:3px 6px;pointer-events:auto;}
+#surveyHere {width:auto;padding-inline:12px;font-size:13px;}
+#surveyPanel.in-flight :is(.survey-bar,.survey-controls,.survey-target) {display:none;}
+@media (max-width:600px){.survey-source {bottom:calc(var(--bottom) + 49px);}}
+@media (max-height:400px){.survey-controls {grid-template-columns:repeat(2,1fr);}}

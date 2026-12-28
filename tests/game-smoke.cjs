@@ -43,7 +43,8 @@ class Element {
   focus(){document.activeElement=this;}
   matches(){return false;}
   getBoundingClientRect(){return {left:0,top:0,width:this.id==='gameCanvas'?1360:this.id==='miniMap'?220:800,height:this.id==='gameCanvas'?780:this.id==='miniMap'?138:620};}
-  getContext(){return ctx;}
+  after(){}
+  getContext(kind){return kind==='webgl'?null:ctx;}
   setAttribute(key,value){this.attributes.set(key,value);}
   showModal(){this.open=true;}
   close(){this.open=false;}
@@ -422,6 +423,10 @@ assert.equal(elements.trafficDensityValue.textContent,'0 %');
 elements.closeSettingsButton.dispatch('click');
 assert(!elements.settingsPanel.open);
 down('KeyM');run(3);
+assert(!elements.surveyPanel.hidden);
+down('KeyM');run(2);
+assert(elements.surveyPanel.hidden);
+elements.mapButton.dispatch('click');run(3);
 assert(elements.mapPanel.open);
 assert(elements.overviewMapScale.textContent.includes('км'));
 assert.equal(elements.overviewImageryStatus.textContent, 'Снимки Copernicus Sentinel‑2');
@@ -439,7 +444,7 @@ elements.travelButton.dispatch('click');run(3);
 assert(!elements.mapPanel.open);
 assert(Math.hypot(target.x-car.x,target.y-car.y)<350,'travel to settlement');
 assert(game.roadClearance(car.x,car.y)<0&&game.dry(car.x,car.y));
-down('KeyM');run(2);
+elements.mapButton.dispatch('click');run(2);
 elements.mapZoomIn.dispatch('click');run(2);
 assert(game.overviewView.zoom>1,'zoom in');
 const p=game.travelPosition(target);

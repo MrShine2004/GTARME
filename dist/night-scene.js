@@ -218,10 +218,15 @@
       }
       mask.globalCompositeOperation = 'source-over';
       ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(layer, 0, 0, width, height);
-      ctx.setTransform(width / (box.right - box.left), 0, 0, height / (box.bottom - box.top),
-        -box.left * width / (box.right - box.left), -box.top * height / (box.bottom - box.top));
+      if (frame.worldSpace) {
+        // The survey already applied the world transform (including yaw and tilt).
+        ctx.drawImage(layer, box.left, box.top, box.right - box.left, box.bottom - box.top);
+      } else {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(layer, 0, 0, width, height);
+        ctx.setTransform(width / (box.right - box.left), 0, 0, height / (box.bottom - box.top),
+          -box.left * width / (box.right - box.left), -box.top * height / (box.bottom - box.top));
+      }
       for (const { light, point, color, power, polygon, lens } of lights) {
         const strength = point ? fixtureStrength : 1;
         if (lens) {
@@ -235,6 +240,7 @@
         ctx.strokeStyle = ctx.fillStyle;
         ctx.beginPath();
         if (point === 'window') {
+          if(frame.worldSpace)continue; // Survey paints individual panes on rotating facades.
           // Keep the pool of light on the pavement. Only the source moves up
           // the visible wall. An outward normal facing north is behind the roof.
           const lift = frame.facadeLift * light.facadeHeight;

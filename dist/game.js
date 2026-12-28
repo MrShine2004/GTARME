@@ -64,6 +64,9 @@
   depthSelect.value = depthModes.includes(savedDepth) ? savedDepth : 'auto';
   const volumeEnabled = () => depthSelect.value !== 'flat' &&
     (depthSelect.value !== 'auto' || graphics !== graphicsProfiles.performance);
+  const heightFactor = byId('heightFactor');
+  heightFactor.value = ['0','2','3'].includes(readPreference('hm-height-factor')) ? readPreference('hm-height-factor') : '1';
+  heightFactor.addEventListener('change',()=>storePreference('hm-height-factor',heightFactor.value));
   const tiltInput = byId('cameraTilt');
   const storedTilt = readPreference('hm-camera-tilt');
   tiltInput.value = ['15','25','35'].includes(storedTilt) ? storedTilt : '0';
@@ -658,6 +661,11 @@
       }
       return;
     }
+    paintRoof(ctx, building);
+  }
+
+  function paintRoof(ctx, building, outline=true) {
+    const { points, x, y, width, height, variant=0 } = building;
     traceBuilding(ctx, building);
     const mappedColor = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
     ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
@@ -670,9 +678,11 @@
       ctx.fillStyle = light;
       ctx.fill('evenodd');
     }
-    ctx.strokeStyle = '#2d372d77';
-    ctx.lineWidth = 0.36;
-    ctx.stroke();
+    if(outline) {
+      ctx.strokeStyle = '#2d372d77';
+      ctx.lineWidth = 0.36;
+      ctx.stroke();
+    }
     if (building.roof === 'flat') return;
     ctx.save();
     ctx.clip('evenodd');
@@ -3433,7 +3443,7 @@
     const netMap = drivingSatellite.active || googleDriving.active;
     const gradeY = reliefMode && netMap && degrees ? groundGrade(camera.x,camera.y)?.y || 0 : 0;
     terrainSlope += (gradeY-terrainSlope) * (jump ? 1 : 1-Math.exp(-cameraElapsed*5));
-    projection = window.WorldVolume.cameraProjection(degrees, reliefMode && netMap ? terrainSlope : 0);
+    projection = window.WorldVolume.cameraProjection(degrees, reliefMode && netMap ? terrainSlope * Number(heightFactor.value) : 0);
     const zoomY = zoomRatio * projection.scaleY;
     const top = camera.y - centerY / zoomY;
     const endX = left + canvas.width / zoomRatio;
@@ -3485,9 +3495,13 @@
       if (coverage) view.restore();
     }
     if (sun) terrainWeather.relief(view, bounds, sun, direct);
+    if (graphics.roofDetail && sun && direct>0.1 && sun.altitude>=3 && !survivalWorld?.self.inside &&
+        (!satelliteScene||satelliteOverlays.buildings) && camera.zoom>2)
+      paintSunShadows(localBuildings(bounds),sun,direct);
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     terrainWeather.form(view, bounds);
+    paintCloudShade(bounds,activeWeather(),direct);
     if (reliefMode && satelliteScene) terrainWeather.surfaceNormals(view, bounds, sun);
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
     if (festival && zoomRatio > 1.4 && altitude < 25 && !survivalWorld?.self.inside) {
@@ -3693,8 +3707,8 @@
     const lightsOn = !vehicle.headlightsOff && (options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35));
     if (lightsOn) vehicleLights(vehicle, model, options.braking);
     // Keep headlamps outside the frame, but skip their off-screen body geometry.
-    if (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
-        Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/(camera.zoom*projection.scaleY)+9) {
+    if (!survey && (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
+        Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/(camera.zoom*projection.scaleY)+9)) {
       view.restore();
       return;
     }
@@ -4675,11 +4689,11 @@
   }
 
   function redrawOverview() {
-    if (queuedMapDraw || !mapOpen || earthOpen) return;
+    if (survey || queuedMapDraw || !mapOpen || earthOpen) return;
     queuedMapDraw = true;
     requestAnimationFrame(() => {
       queuedMapDraw = false;
-      if (mapOpen && !earthOpen) paintMap(overview, true);
+      if (mapOpen && !survey && !earthOpen) paintMap(overview, true);
     });
   }
 
@@ -4979,6 +4993,8 @@
       }
       position = safe;
     }
+    const origin=homePose();
+    const fly=mapOpen && !calmCamera.checked && !reducedMotion && distance(origin.x,origin.y,position.x,position.y)>160;
     selectedStart = position;
     travelStatus.textContent = '';
     reset(position);
@@ -4986,6 +5002,8 @@
     updateHud();
     paintMap(miniMap, false);
     canvas.focus();
+    if(fly) startSurvey(origin,origin.zoom,{start:performance.now(),from:origin,home:homePose(),
+      same:locations.locate(origin.x,origin.y)===locations.locate(position.x,position.y)});
   }
 
   function nearestRoadPosition(origin = car) {
@@ -5116,7 +5134,487 @@
     if (spawnStatus.textContent !== status) spawnStatus.textContent = status;
   }
 
+  // Survey uses the driving canvas and projection. Actor state, simulation interest
+  // and permission to travel are always anchored at activeActor().
+  const flightMath=window.SurveyCamera;
+  const surveyPanel=byId('surveyPanel'), surveySurface=byId('surveySurface');
+  const touches=new Map();
+  let survey=null;
+  function homePose() {
+    const actor=activeActor();
+    return {x:actor.x,y:actor.y,yaw:0,tilt:depthSelect.value==='flat'?0:Number(tiltInput.value),
+      zoom:cameraTargetZoom(Math.min(viewportWidth,viewportHeight),actor.altitude||0,
+        actor===pedestrian?camera.walkingMode:camera.mode)};
+  }
+  function fitSurvey(area) {
+    return Math.min(viewportWidth/(area.right-area.left),viewportHeight/(area.bottom-area.top))*0.96;
+  }
+  function canOrbit() { return !googleType() && !wantsYandex(); }
+  function placeSurvey(target,animate=true) {
+    const s=survey;
+    target.zoom=clamp(target.zoom,fitSurvey(s.area),48);
+    if (!canOrbit()) target.yaw=0;
+    if (!volumeEnabled()) target.tilt=0;
+    flightMath.limit(target,s.area);
+    s.target=target;
+    if(!animate || calmCamera.checked) Object.assign(s.pose,target);
+    s.lastDraw=-Infinity;
+  }
+  function startSurvey(point,zoom,trip) {
+    if(survey || settingsOpen || !inventoryPanel.hidden || earthOpen || choosingBattleSpawn ||
+      choosingSurvivalSpawn || races.isPicking() || pendingDeparture || crossing) return;
+    if(mapOpen) setMap(false);
+    const home=homePose();
+    const area=locations.locate(point.x,point.y);
+    if(!area)return;
+    const pose={...home,x:point.x,y:point.y};
+    if(!trip && point!==activeActor()) pose.zoom=zoom;
+    mapOpen=true;
+    survey={area,pose,actors:new Map(),scope:'land',nextSend:0,started:performance.now(),
+      trip,lastDraw:-Infinity,lastStatus:0};
+    placeSurvey({...pose,zoom,tilt:volumeEnabled()?(home.tilt||25):0});
+    surveyPanel.hidden=false;
+    gameRoot.classList.add('surveying');
+    surveyPanel.classList.toggle('in-flight',!!trip);
+    byId('surveyTravel').hidden=!!(survivalWorld||battleUI.state||races.teleportLocked()||passenger||
+      controlledVehicle()?.seats.some((id,i)=>i && id)||transportServices?.job||transportServices?.life?.goal||
+      transportServices?.life?.towing||(streetGame()?.kind && !streetGame().end));
+    byId('surveyTilt').hidden=!volumeEnabled();
+    byId('surveyBack').textContent=trip?'Пропустить':'К игроку';
+    keys.clear();clearTouch(); touches.clear();
+    surveySurface.focus();
+  }
+  function finishSurvey() {
+    if(!survey)return;
+    survey=null;mapOpen=false;
+    touches.clear();
+    gameRoot.classList.remove('surveying');
+    surveyPanel.hidden=true;
+    Object.assign(camera,homePose());
+    terrainMesh.render(false);
+    lastMap=0;
+    canvas.focus();
+  }
+  function returnSurvey() {
+    if(!survey)return;
+    if(survey.trip || survey.returning || calmCamera.checked) return finishSurvey();
+    const home=homePose();
+    survey.returning={from:{...survey.pose},start:performance.now(),home,
+      same:locations.locate(home.x,home.y)===survey.area};
+    byId('surveyBack').textContent='Пропустить';
+    surveyPanel.classList.add('in-flight');
+  }
+  function openSurvey() {
+    if(survey) return returnSurvey();
+    const a=activeActor();
+    startSurvey(a,Math.max(viewportWidth,viewportHeight)/1350);
+  }
+  function surveyZoom(factor,x=viewportWidth/2,y=viewportHeight/2) {
+    if(!survey || survey.trip || survey.returning)return;
+    const target={...survey.target};
+    flightMath.zoomAt(target,clamp(target.zoom*factor,fitSurvey(survey.area),48),x-viewportWidth/2,y-viewportHeight/2);
+    placeSurvey(target);
+  }
+  function surveyQuery(now) {
+    if(!survey || survey.trip || survey.returning || survivalWorld || battleUI.state ||
+       survey.pose.zoom<0.42 || now<survey.nextSend)return;
+    survey.nextSend=now+205;
+    return {x:survey.pose.x,y:survey.pose.y};
+  }
+  function acceptSurvey(packet,now) {
+    if(!survey || !packet)return;
+    survey.scope=packet.scope;
+    const next=new Map();
+    for(const a of packet.actors) {
+      const old=survey.actors.get(a.id);
+      if(old && distance(a.x,a.y,old.x,old.y)<45) a.draw=old.draw;
+      a.draw ||= {x:a.x,y:a.y,angle:a.angle};
+      next.set(a.id,a);
+    }
+    survey.actors=next;
+    survey.received=now;
+  }
+  function surveyInput(e) {
+    if(!survey)return false;
+    if(e.code==='Escape'||e.code==='KeyM') {if(!e.repeat)returnSurvey();}
+    else if(e.code==='Equal'||e.code==='NumpadAdd')surveyZoom(1.6);
+    else if(e.code==='Minus'||e.code==='NumpadSubtract')surveyZoom(0.625);
+    else if(e.code.startsWith('Arrow')) {
+      const d=flightMath.offset(survey.target,(Number(e.code==='ArrowRight')-Number(e.code==='ArrowLeft'))*80,
+        (Number(e.code==='ArrowDown')-Number(e.code==='ArrowUp'))*80);
+      placeSurvey({...survey.target,x:survey.target.x+d.x,y:survey.target.y+d.y});
+    } else return true;
+    e.preventDefault();return true;
+  }
+  surveySurface.addEventListener('contextmenu',e=>e.preventDefault());
+  surveySurface.addEventListener('wheel',e=>{
+    e.preventDefault();surveyZoom(Math.exp(clamp(-e.deltaY*0.0026,-1,1)),e.clientX,e.clientY);
+  },{passive:false});
+  surveySurface.addEventListener('dblclick',e=>surveyZoom(2.6,e.clientX,e.clientY));
+  surveySurface.addEventListener('pointerdown',e=>{
+    if(!survey||survey.trip||survey.returning||touches.size>=2)return;
+    surveySurface.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId,e);
+  });
+  for(const name of ['pointerup','lostpointercapture','pointercancel']) surveySurface.addEventListener(name,e=>touches.delete(e.pointerId));
+  surveySurface.addEventListener('pointermove',e=>{
+    const old=touches.get(e.pointerId);
+    if(!old||!survey||survey.trip||survey.returning)return;
+    touches.set(e.pointerId,e);
+    const target={...survey.pose};
+    const dx=e.clientX-old.clientX, dy=e.clientY-old.clientY;
+    if(touches.size===2) {
+      const other=[...touches.values()].find(a=>a!==e);
+      const vector=a=>[a.clientX-other.clientX,a.clientY-other.clientY];
+      const u=vector(old),v=vector(e);
+      const anchor=a=>flightMath.offset(target,(a.clientX+other.clientX-viewportWidth)/2,(a.clientY+other.clientY-viewportHeight)/2);
+      const before=anchor(old);
+      target.zoom=clamp(target.zoom*Math.max(10,Math.hypot(...v))/Math.max(10,Math.hypot(...u)),fitSurvey(survey.area),48);
+      if(canOrbit()) target.yaw+=Math.atan2(v[1],v[0])-Math.atan2(u[1],u[0]);
+      const after=anchor(e);
+      target.x+=before.x-after.x; target.y+=before.y-after.y;
+    } else if(e.buttons===2) {
+      target.yaw+=dx*0.006;target.tilt=clamp(target.tilt-dy*0.24,0,35);
+    } else {
+      const d=flightMath.offset(target,dx,dy);
+      target.x-=d.x;target.y-=d.y;
+    }
+    placeSurvey(target,false);
+  });
+  byId('surveyIn').addEventListener('click',()=>surveyZoom(2));
+  byId('surveyOut').addEventListener('click',()=>surveyZoom(0.5));
+  byId('surveyNorth').addEventListener('click',()=>placeSurvey({...survey.target,yaw:0}));
+  byId('surveyTilt').addEventListener('click',()=>{
+    const tilt=survey.target.tilt;
+    placeSurvey({...survey.target,tilt:tilt<15?15:tilt<25?25:tilt<35?35:0});
+  });
+  byId('surveyBack').addEventListener('click',returnSurvey);
+  byId('surveyHere').addEventListener('click',()=>{
+    const box=overview.getBoundingClientRect();
+    startSurvey(overviewView,mapTransform(box.width,box.height,true).scale);
+  });
+  function planningMap() {
+    const {area,pose}=survey;
+    finishSurvey();setMap(true);showRegion(area);
+    const box=overview.getBoundingClientRect();
+    const base=mapTransform(box.width,box.height,true).scale/overviewView.zoom;
+    overviewView.zoom=clamp(pose.zoom/base,1,survivalWorld?512:128);
+    mapZoomOut.disabled=overviewView.zoom<=1;
+    mapZoomIn.disabled=overviewView.zoom>=(survivalWorld?512:128);
+    panMap(pose.x,pose.y);
+  }
+  byId('surveyMap').addEventListener('click',planningMap);
+  byId('surveyTravel').addEventListener('click',()=>{
+    const position={x:survey.pose.x,y:survey.pose.y,angle:activeActor().angle};
+    planningMap();
+    depart(position);
+  });
+  // A single periodic opacity field for the flight and wind-borne cloud shade.
+  // Bake both tints lazily, never evaluate noise in the driving loop.
+  let cloudBanks;
+  function cloudTexture() {
+    if(cloudBanks)return cloudBanks;
+    const size=128;
+    const bank=document.createElement('canvas'),shade=document.createElement('canvas');
+    bank.width=bank.height=shade.width=shade.height=size;
+    const ctx=bank.getContext('2d'), pixels=ctx.createImageData(size,size);
+    for(let i=0;i<size*size;i++) {
+      const x=2*(i%size),y=2*Math.floor(i/size);
+      const n=valueNoise(x,y,5,39)*0.51+valueNoise(x,y,11,45)*0.27+
+        valueNoise(x,y,23,872)*0.15+valueNoise(x,y,49,32)*0.07;
+      const b=flightMath.ease((n-0.31)/0.42);
+      pixels.data[i*4]=180+75*b; pixels.data[i*4+1]=201+54*b;
+      pixels.data[i*4+2]=216+39*b; pixels.data[i*4+3]=255*b;
+    }
+    ctx.putImageData(pixels,0,0);
+    const mask=shade.getContext('2d');
+    mask.drawImage(bank,0,0); mask.globalCompositeOperation='source-in';
+    mask.fillStyle='#13243c';mask.fillRect(0,0,size,size);
+    return cloudBanks={bank,shade};
+  }
+  function paintCloudShade(box,conditions,direct) {
+    const cover=conditions.cloudVisual||0;
+    if(!graphics.roofDetail || compactTouch || calmCamera.checked || direct<0.18 || cover<0.08 ||
+        cover>0.95 || survivalWorld?.self.inside || !Number(weatherEffects.value))return;
+    const size=1350/metersPerUnit, t=lastFrame*0.001/metersPerUnit;
+    const dx=t*(conditions.windX||0),dy=t*(conditions.windY||0);
+    const tile=cloudTexture().shade;
+    view.save();view.globalAlpha*=0.18*direct*4*cover*(1-cover)*Number(weatherEffects.value)/100;
+    for(let x=Math.floor((box.left-dx)/size)*size+dx;x<box.right;x+=size)
+      for(let y=Math.floor((box.top-dy)/size)*size+dy;y<box.bottom;y+=size)view.drawImage(tile,x,y,size,size);
+    view.restore();
+  }
+
+  function paintSunShadows(buildings,sun,direct) {
+    if(!buildings.size || sun.altitude<3 || direct<0.08)return;
+    const length=Math.min(2.6,1/Math.max(0.18,Math.sin(sun.altitude*Math.PI/180)))/metersPerUnit;
+    view.save();
+    view.fillStyle='#172232';
+    view.globalAlpha*=direct*0.24;
+    for(const building of buildings) {
+      const ring=lightRings(building)[0];
+      if(!ring?.length)continue;
+      const h=buildingMetres(building)*length, dx=-sun.east*h, dy=sun.north*h;
+      view.beginPath();
+      for(let i=0;i<ring.length;i++) {
+        const [x,y]=ring[i],[a,b]=ring[(i+1)%ring.length];
+        if ((a-x)*dy-(b-y)*dx<0)continue;
+        view.moveTo(x,y); view.lineTo(a,b); view.lineTo(a+dx,b+dy); view.lineTo(x+dx,y+dy);view.closePath();
+      }
+      view.fill();
+    }
+    view.restore();
+  }
+
+  // The roof is offset along screen up even when orbiting; depth-sort by
+  // projected ground centre. Use only loaded footprints, including courtyard rings.
+  function surveyBuildings(buildings,p,sun) {
+    const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
+    const depth=b=>b.x*s+b.y*c;
+    const lift=projection.lift/metersPerUnit;
+    for(const b of [...buildings].sort((a,b)=>depth(a)-depth(b))) {
+      if(Math.max(b.width,b.height)*p.zoom<1.6)continue;
+      if(b.kind==='pyramid') {paintBuilding(view,b);continue;}
+      const h=buildingMetres(b)*lift, dx=-h*s,dy=-h*c;
+      const roof=new Path2D();
+      for(const ring of lightRings(b)) {
+        if(!ring.length)continue;
+        roof.moveTo(ring[0][0]+dx,ring[0][1]+dy);
+        for(let i=0;i<ring.length;i++) {
+          const [x,y]=ring[i],[a,d]=ring[(i+1)%ring.length];
+          roof.lineTo(a+dx,d+dy);
+          const span=(a-x)*c-(d-y)*s;
+          if(h*p.zoom<0.7 || Math.abs(span)*p.zoom<0.5)continue;
+          const norm=Math.hypot(a-x,d-y);
+          const intensity=((d-y)*sun.east+(a-x)*sun.north)*Math.sign(span)/norm;
+          view.fillStyle=intensity>0.32?'#b8aa96':intensity< -0.3?'#615e5a':'#918675';
+          view.beginPath();view.moveTo(x,y);view.lineTo(a,d);
+          view.lineTo(a+dx,d+dy);view.lineTo(x+dx,y+dy);view.closePath();view.fill();
+          if(h*p.zoom>7 && Math.abs(span)*p.zoom>13) {
+            const floors=Math.min(14,Math.max(1,Math.floor(buildingMetres(b)/3)));
+            const n=Math.min(22,Math.ceil(norm/3.6));
+            for(let k=0;k<n;k++)for(let j=0;j<floors;j++){
+              const t=(k+0.5)/n,u=(j+0.5)/floors;
+              view.strokeStyle=sun.night>0.2 && (Math.floor(b.x)+k*5+j*3)%11<4?'#ffe5a0':'#303a41aa';
+              view.lineWidth=Math.min(1.25,h/floors*0.53);
+              view.beginPath();
+              view.moveTo(x+(a-x)*(t-0.18/n)+dx*u,y+(d-y)*(t-0.18/n)+dy*u);
+              view.lineTo(x+(a-x)*(t+0.18/n)+dx*u,y+(d-y)*(t+0.18/n)+dy*u);
+              view.stroke();
+            }
+          }
+        }
+        roof.closePath();
+      }
+      if(b.points && graphics.roofDetail && Math.min(b.width,b.height)*p.zoom>19) {
+        view.save();view.translate(dx,dy);
+        paintRoof(view,b,!satelliteScene || satelliteOverlays.outlines);
+        view.restore();
+        continue;
+      }
+      view.fillStyle=roofs[Math.abs(b.variant||0)%roofs.length]||'#b7ad94';view.fill(roof,'evenodd');
+      if(p.zoom>0.65 && (!satelliteScene || satelliteOverlays.outlines)) {
+        view.strokeStyle='#202e354d';view.lineWidth=0.65/p.zoom;view.stroke(roof);
+      }
+    }
+  }
+
+  function paintSurveyActors(now,p,box,dt) {
+    const s=survey;
+    headlamps.length=0;
+    if(survivalWorld || battleUI.state || p.zoom<0.38 || s.trip)return;
+    if(s.scope==='land' || now-s.received>1100) {
+      const me=activeActor();
+      if(playerHealth>0 && me.x>=box.left && me.x<=box.right && me.y>=box.top && me.y<=box.bottom) {
+        if(playerMode==='car')paintVehicle(car,{color:carColor,model:selectedCar,headlights:!car.headlightsOff});
+        if(playerMode==='foot' && p.zoom>=1.8)paintPedestrian({...pedestrian,flashlightOn},carColor);
+      }
+      return;
+    }
+    const k=1-Math.exp(-dt*12);
+    for(const actor of s.actors.values()) {
+      const d=actor.draw;
+      d.x+=(actor.x-d.x)*k;d.y+=(actor.y-d.y)*k;
+      d.angle+=Math.atan2(Math.sin(actor.angle-d.angle),Math.cos(actor.angle-d.angle))*k;
+      if(d.x<box.left-6||d.y<box.top-6||d.x>box.right+6||d.y>box.bottom+6)continue;
+      const a={...actor,...d};
+      if(a.type==='foot') {
+        if(p.zoom>=1.8)paintPedestrian(a,a.color || '#c39770');
+      } else if(a.type==='car') {
+        paintVehicle(a,{model:a.model,color:a.color||'#598998',headlights:a.driver && !a.headlightsOff});
+      } else if(p.zoom>=0.95) window.WorldActors.drawRemote(view,{...a,transport:a.type},(_,paint)=>paint(),groundGrade);
+    }
+  }
+
+  function drawSurvey(now,dt) {
+    const s=survey,p=s.pose;
+    const W=viewportWidth,H=viewportHeight;
+    const change=s.trip || s.returning;
+    const elapsed=change ? (now-change.start)*(s.trip?1:3.6) : 0;
+    if(change) {
+      if(elapsed>=3200) {finishSurvey();return;}
+      Object.assign(p,flightMath.flight(change.from,change.home,elapsed,W,H,change.same));
+    } else {
+      const k=1-Math.exp(-dt*10);
+      // Logarithmic interpolation keeps the pointer's world anchor fixed.
+      const z=flightMath.scale(p.zoom,s.target.zoom,k);
+      const f=Math.abs(s.target.zoom-p.zoom)<1e-8?k:(1/z-1/p.zoom)/(1/s.target.zoom-1/p.zoom);
+      p.x+=(s.target.x-p.x)*f;p.y+=(s.target.y-p.y)*f;p.zoom=z;
+      p.tilt+=(s.target.tilt-p.tilt)*k;p.yaw+=(s.target.yaw-p.yaw)*k;
+    }
+    const a=activeActor();
+    const still=!change && Math.abs(s.target.zoom/p.zoom-1)<0.001 && Math.abs(p.tilt-s.target.tilt)<0.05 &&
+      Math.hypot(p.x-s.target.x,p.y-s.target.y)*p.zoom<0.3 && Math.abs(p.yaw-s.target.yaw)<0.001;
+    if(still) Object.assign(p,s.target);
+    const local=locations.locate(p.x,p.y)||s.area;
+    const span=Math.max(W,H)/p.zoom;
+    const far=span>18500 && local===locations.primary;
+    if(still && now-s.lastDraw < (p.zoom<0.4?170:s.scope==='land'?110:compactTouch?50:30))return;
+    if(span>5000 && now-s.lastDraw<32)return;
+    const frameTime=Math.min(0.25,(now-s.lastDraw)/1000);
+    s.lastDraw=now;
+    const {lat,lon}=geoGrid.toGeo(p.x,p.y);
+    const sun=window.WeatherView.daylight(viewTime(now,p),lat,lon);
+    const conditions=activeWeather();
+    const lighting=window.WeatherView.lighting(conditions,sun);
+    const direct=lighting.direct;
+    const factor=Number(heightFactor.value);
+    const slope=(!canOrbit() && factor && p.tilt && span<1800)?groundGrade(p.x,p.y)?.y||0:0;
+    projection=window.WorldVolume.cameraProjection(p.tilt,slope*factor);
+    camera.x=p.x;camera.y=p.y;camera.zoom=p.zoom;
+    const z=p.zoom*ratio,sy=projection.scaleY;
+    const box=flightMath.bounds(p,W,H*Math.cos(p.tilt*Math.PI/180)/sy);
+    const spanY=H/(p.zoom*sy);
+    const plane={left:p.x-W/2/p.zoom,right:p.x+W/2/p.zoom,top:p.y-spanY/2,bottom:p.y+spanY/2};
+    const c=Math.cos(p.yaw),sin=Math.sin(p.yaw);
+    if(!canOrbit()) {
+      const params={x:p.x,y:p.y,scale:p.zoom,verticalScale:sy,night:sun.night,width:W,height:H,
+        pixelRatio:deviceRatio(),raster:graphics===graphicsProfiles.performance,compact:compactTouch};
+      if(wantsYandex())drivingSatellite.update(params);
+      else googleDriving.update(googleType(),params);
+    }
+    const online=drivingSatellite.active||googleDriving.active;
+    const images={box,overview:span>8000,detail:span<18000,network:still,metersPerPixel:metersPerUnit/z};
+    const localPhoto=!online && !googleOnly && imageryMode!=='vector';
+    if(localPhoto)localImagery.update([images]);
+    const photo=localPhoto?localImagery.ready(images):[];
+    satelliteScene=online||googleOnly||photo.length>0;
+    const detailed=span<(compactTouch?345:465) && (box.right-box.left)*(box.bottom-box.top)<180000;
+    view.setTransform(1,0,0,1,0,0);view.clearRect(0,0,canvas.width,canvas.height);
+    if(!online){view.fillStyle='#25383d';view.fillRect(0,0,canvas.width,canvas.height);}
+    view.save();
+    view.translate(canvas.width/2,canvas.height/2);
+    view.scale(z,z*sy);view.rotate(p.yaw);view.translate(-p.x,-p.y);
+    if(!online && !googleOnly && !detailed)paintMapGround(view,box,p.zoom,far);
+    if(!online && detailed)paintSceneTiles(box,false);
+    for(const layer of photo)paintRaster(view,layer,box.left,box.top,box.right,box.bottom);
+    if(detailed && satelliteScene)paintSceneTiles(box,true);
+    if(!detailed && !googleOnly && (!satelliteScene || satelliteOverlays.roads))paintMapRoads(view,box,p.zoom,far,span>9500);
+    if(span<60000)mapTerrain.relief(view,box,sun.altitude<4?mapReliefSun:sun,0.85);
+    if(span<4800)mapTerrain.form(view,box);
+    if(span<1050)paintCloudShade(box,conditions,direct);
+    if(detailed && !survivalWorld && distance(a.x,a.y,p.x,p.y)<300)
+      groundWeather.paint(view,box,Number(weatherCover.value)/100);
+    const pad=65*projection.lift/metersPerUnit;
+    const buildings=span<3100 && (!satelliteScene||satelliteOverlays.buildings)?
+      localBuildings({left:box.left-pad,top:box.top-pad,right:box.right+pad,bottom:box.bottom+pad}):new Set();
+    view.save();
+    view.globalAlpha=flightMath.ease((3100-span)/1400);
+    if(span<1550)paintSunShadows(buildings,sun,direct);
+    headlightStrength=clamp(sun.night*1.05+(1-direct)*0.20,0,1);
+    paintSurveyActors(now,p,box,frameTime);
+    if(p.tilt>0.5 || !detailed)surveyBuildings(buildings,p,sun);
+    view.restore();
+    if(span<780) {
+      const trees=visibleTrees(box,satelliteScene);
+      const season=window.WeatherView.seasonAt(viewTime(now,p),lat);
+      const opacity=flightMath.ease((780-span)/300);
+      for(const tree of trees) {
+        const h=crownHeight(tree)*projection.lift/metersPerUnit;
+        const x=tree.x-sin*h, y=tree.y-c*h;
+        if(h*p.zoom>1.5) {
+          view.strokeStyle='#49372c';view.lineWidth=tree.size*0.16;
+          view.beginPath();view.moveTo(tree.x,tree.y);view.lineTo(x,y);view.stroke();
+        }
+        art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,opacity,z);
+      }
+    }
+    const scale=p.zoom;
+    const lightDetail=flightMath.ease((680-span)/320);
+    if(lightDetail && lighting.darkness>0.04) {
+      // Clip headlights against the same walls as in driving view. Keep the
+      // lighting buffer bounded even on a diagonal phone viewport.
+      const power=survivalWorld?.outage ? 0 : lightDetail;
+      headlamps.sort((a,b)=>distance(a.x,a.y,p.x,p.y)-distance(b.x,b.y,p.x,p.y));
+      view.save();
+      view.globalAlpha=lightDetail;
+      nightScene.paint(view,{worldSpace:true,box,width:(box.right-box.left)*z,height:(box.bottom-box.top)*z,
+        revision:'survey|'+geometryRevision,lightLimit:Math.min(700,graphics.lightLimit),facadeLift:0},
+        lighting.darkness*0.73,lighting.fixtures*power,conditions,headlamps,
+        Number(window.WeatherView.formatTime(viewTime(now,p),local.timeZone).slice(0,2))<5,lighting.urbanGlow*power);
+      view.restore();
+    }
+    if(!survivalWorld) {
+      view.save();view.scale(1/scale,1/scale);
+      races.drawMap(view,{scale,left:0,top:0},true);view.restore();
+    } else if(survivalWorld.battle) window.BattleUI.paintZones(view,survivalWorld.battle,box,scale);
+    view.restore();
+    view.setTransform(ratio,0,0,ratio,0,0);
+    if(sun.night>0.04 && lightDetail<1) {
+      view.fillStyle='rgba(8,19,42,'+(sun.night*0.33*(1-lightDetail))+')';view.fillRect(0,0,W,H);
+    }
+    if(span>380) {
+      const mist=view.createLinearGradient(0,0,0,H);
+      mist.addColorStop(0,'rgba(183,210,217,'+(0.22*flightMath.ease((span-380)/2100))+')');
+      mist.addColorStop(1,'#7896aa00');view.fillStyle=mist;view.fillRect(0,0,W,H);
+    }
+    if(span>2500 && !googleOnly && !online) {
+      view.save();
+      const labels=[];
+      view.font='600 12px system-ui';view.textAlign='center';view.lineWidth=3;
+      for(const place of placesOnMap) {
+        if(place.x<box.left || place.y<box.top || place.x>box.right || place.y>box.bottom ||
+          span>70000 && place.kind!=='city')continue;
+        const dx=place.x-p.x,dy=place.y-p.y;
+        const x=W/2+(dx*c-dy*sin)*scale, y=H/2+(dy*c+dx*sin)*scale*sy;
+        if(x<40||x>W-50||y<45||y>H-42||labels.some(l=>Math.abs(l.x-x)<112&&Math.abs(l.y-y)<25))continue;
+        labels.push({x,y});view.strokeStyle='#172832';view.fillStyle='#f9f4e3';
+        view.strokeText(place.name,x,y);view.fillText(place.name,x,y);
+        if(labels.length>=36)break;
+      }
+      view.restore();
+    }
+    const ax=W/2+((a.x-p.x)*c-(a.y-p.y)*sin)*scale;
+    const ay=H/2+((a.y-p.y)*c+(a.x-p.x)*sin)*scale*sy;
+    if(!change && !survivalWorld?.battle?.spectator && (p.zoom<5 || survivalWorld || playerMode==='transport' || passenger))paintPlayerMapMarker(view,ax,ay,a.angle+p.yaw,'#ffb665',7);
+    if(p.cloud>0) {
+      const glow=view.createRadialGradient(W*0.44,H*0.46,0,W*0.44,H*0.46,W*0.74);
+      glow.addColorStop(0,'#d7e3e7');glow.addColorStop(1,'#92aebd');
+      view.globalAlpha=p.cloud;view.fillStyle=glow;view.fillRect(0,0,W,H);
+      const bank=cloudTexture().bank;
+      const drift=elapsed/3200;
+      view.globalAlpha=p.cloud*0.86;
+      view.drawImage(bank,-W*0.42*drift,-0.23*H,1.48*W,1.58*H);
+      if(!compactTouch)view.drawImage(bank,-W*0.7*(1-drift),-H*0.45*drift,1.9*W,2*H);
+      view.globalAlpha=1;
+    }
+    terrainMesh.render(Boolean(factor && volumeEnabled() && !online && !googleOnly && p.tilt>0.1 && span<28000),
+      plane,p,projection.lift*factor,p.yaw);
+    if(now-s.lastStatus>100||!s.lastStatus) {
+      s.lastStatus=now;
+      const elevation=groundHeight(p.x,p.y);
+      const width=W/scale*metersPerUnit;
+      const size=width>=1000?(width/1000).toFixed(width>10000?0:1)+' км':Math.round(width)+' м';
+      const scope=s.scope==='race'?'Заезд':s.scope==='live' && now-s.received<1100?'Наблюдение':'Местность';
+      byId('surveyName').textContent=change?'Перелёт':span<14000 && closestPlace(p.x,p.y,2400)?.name || local.name;
+      byId('surveyInfo').textContent=scope+' · '+size+(elevation!=null?' · '+Math.round(elevation)+' м н.у.м.':'');
+      byId('surveyCompass').style.transform='rotate('+p.yaw+'rad)';
+      byId('surveyTilt').textContent=Math.round(p.tilt)+'°';
+    }
+  }
+
   function setMap(nextOpen) {
+    if(survey)finishSurvey();
     if (mapOpen === nextOpen || (nextOpen && settingsOpen)) return;
     mapOpen = nextOpen;
     if (mapOpen) overviewFallbackAt = performance.now() + 1800;
@@ -5126,6 +5624,7 @@
     clearTouch();
     for (const button of document.querySelectorAll('[data-action]')) button.classList.remove('is-pressed');
     mapButton.setAttribute('aria-expanded', String(nextOpen));
+    byId('surveyHere').hidden=!!(choosingBattleSpawn||choosingSurvivalSpawn||races.isPicking());
     if (nextOpen) {
       const focus = activeActor();
       showRegion(locations.locate(focus.x, focus.y));
@@ -5448,6 +5947,7 @@
         const controls = !survivalWorld && driverControls();
         const sent = performance.now();
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          survey: surveyQuery(sent),
           engineOff: controls?.engineOff === true, headlightsOff: controls?.headlightsOff === true,
           flashlightOn: playerMode === 'foot' && flashlightOn,
           id: multiplayerId, name: nickname.value, playerScope: sent - lastRosterAt >= 1000 || rosterMode !== exploring ? "map" : "near", sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
@@ -5477,6 +5977,7 @@
         if (exploring && !data.exploration) setExploration(false);
         worldClock.observe(data.worldTime, sent, performance.now());
         weather.accept(data.weather);
+        if (survey && data.survey) acceptSurvey(data.survey,lastPacketAt);
         const previousExcursion=excursion;
         excursion=data.excursion || {};
         const match=streetGame();
@@ -6017,8 +6518,7 @@
     }
   }
 
-  function closestPlace(x, y) {
-    let best = 1350;
+  function closestPlace(x, y, best=1350) {
     let nearest = null;
     for (const place of settlements) {
       const away = distance(x, y, place.x, place.y);
@@ -6053,7 +6553,10 @@
     const speed = Math.hypot(focus.speed || 0, focus.drift || 0);
     const reach = clamp(19 + speed * 0.38, 19, 52);
     const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
-    const mapDetails = mapOpen && overviewImageryView && (overviewArea !== locations.primary || overviewImageryView.metersPerPixel <= 8) ? overviewImageryView.box : null;
+    const scan=survey?.pose;
+    const remoteBox=scan && !survey.trip && !survey.returning && scan.zoom>0.15 ?
+      flightMath.bounds(scan,Math.min(viewportWidth,3200*scan.zoom),Math.min(viewportHeight,3200*scan.zoom)) : null;
+    const mapDetails = remoteBox || (mapOpen && !survey && overviewImageryView && (overviewArea !== locations.primary || overviewImageryView.metersPerPixel <= 8) ? overviewImageryView.box : null);
     if (pendingMapPoint && !pendingDeparture && detailAround(pendingMapPoint.clicked, pendingMapPoint.radius)) {
       const { clicked, radius, kind } = pendingMapPoint;
       pendingMapPoint = null;
@@ -6100,6 +6603,18 @@
     }
     // Retain the last composited scene under modal windows. The world clock,
     // input, network tracks and streaming continue even with the map open.
+    if(survey) {
+      drawSurvey(now,elapsed);
+      if (audio?.context.state==='running' && now-lastCoveredFrame>65) {
+        const height=survey?clamp(Math.log2(6/survey.pose.zoom)/7,0,1):0;
+        audio.update({dt:0.07,volume:muted || document.hidden?0:Number(audioVolume.value)/100,
+          type:null,speed:0,footSpeed:0,windSpeed:height*12,windLevel:Number(windVolume.value)/100,
+          indoor:false,surface:'pavement'});
+        lastCoveredFrame=now;
+      }
+      requestAnimationFrame(frame);
+      return;
+    }
     const covered = mapOpen || settingsOpen || gameMenu.open;
     if (mapOpen && !earthOpen && overviewImageryView?.network && !googleOnly && imageryMode !== 'vector' &&
         fallbackDue(now, overviewFallbackAt)) {
@@ -6204,7 +6719,7 @@
       }
     }
 
-    terrainMesh.render(projectTerrain && !mapOpen, scene, camera, projection.lift);
+    terrainMesh.render(projectTerrain && !mapOpen && Number(heightFactor.value)>0, scene, camera, projection.lift*Number(heightFactor.value));
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
@@ -6231,11 +6746,14 @@
   canvas.addEventListener('wheel', (event) => {
     if (mapOpen || settingsOpen || !inventoryPanel.hidden || !event.deltaY) return;
     event.preventDefault();
-    changeCamera(event.deltaY < 0 ? 1 : -1);
+    const mode=activeActor()===pedestrian?camera.walkingMode:camera.mode;
+    if(event.deltaY>0 && mode===0 && !crossing && !gameMenu.open)openSurvey();
+    else changeCamera(event.deltaY < 0 ? 1 : -1);
   }, { passive: false });
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (surveyInput(event))return;
     if ((event.target === nickname || event.target === destinationFilter) && event.code !== 'Escape') return;
     if (gameMenu.open) {
       if (event.code === 'Escape') {
@@ -6302,7 +6820,10 @@
     if (settingsOpen || races.isDialogOpen()) return;
     if ((event.code === 'KeyM' && event.target !== destinationSelect) || (mapOpen && event.code === 'Escape')) {
       event.preventDefault();
-      if (!event.repeat) setMap(!mapOpen);
+      if (!event.repeat) {
+        if(!mapOpen && !event.shiftKey && !crossing && inventoryPanel.hidden) openSurvey();
+        else setMap(!mapOpen);
+      }
       return;
     }
     if (mapOpen) return;
@@ -6486,7 +7007,18 @@
   closeMapButton.addEventListener('click', () => setMap(false));
   earthToggle.addEventListener('click', () => setEarth(!earthOpen));
   destinationSelect.addEventListener('change', () => {
-    choosePlace(pickedPlace());
+    const place=pickedPlace();
+    choosePlace(place);
+    if(place && mapOpen) {
+      showRegion(locations.locate(place.x,place.y));
+      choosePlace(place);
+      const screen=overview.getBoundingClientRect();
+      const base=mapTransform(screen.width,screen.height,true).scale/overviewView.zoom;
+      overviewView.zoom=clamp(Math.min(screen.width,screen.height)/2200/base,1,128);
+      mapZoomOut.disabled=overviewView.zoom<=1;
+      mapZoomIn.disabled=overviewView.zoom>=128;
+      panMap(place.x,place.y);
+    }
     redrawOverview();
   });
   travelButton.addEventListener('click', travelToPlace);

@@ -74,19 +74,21 @@
       canvas.style.opacity=on?'0':'';
       output.hidden=!on;
     }
-    function render(enabled,box,camera,rise = 1.35) {
+    function render(enabled,box,camera,rise = 1.35,bearing = 0) {
       if (!enabled || failed) return show(false);
       const center=height(camera.x,camera.y);
       if (center==null) return show(false);
       const width=box.right-box.left, depth=box.bottom-box.top;
       // Anchor the focal point. Taper at the viewport edges to avoid untextured borders.
       const scale=rise/(depth*metres);
+      const c=Math.cos(bearing),s=Math.sin(bearing);
       let maximum=0;
       for(let j=1;j<rows;j++) {
         const y=box.top+j*depth/rows;
         const taper=Math.min(1,j/6,(rows-j)/6);
         for(let i=0;i<=columns;i++) {
-          const h=height(box.left+i*width/columns,y);
+          const dx=box.left+i*width/columns-camera.x, dy=y-camera.y;
+          const h=height(camera.x+c*dx+s*dy,camera.y+c*dy-s*dx);
           const dz=h===null?0:(h-center)*scale;
           maximum=Math.max(maximum,Math.abs(dz));
           offsets[j*stride+i]=0.11*taper*Math.tanh(dz/0.11);
