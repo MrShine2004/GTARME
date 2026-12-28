@@ -293,6 +293,12 @@ test('a forward beam extends the visible radius without lighting the sides or pe
   assert(boundary.some(([x, y]) => Math.abs(x) < 1e-8 && Math.abs(y - 4) < 1e-8));
   const wall = sight.walls([sight.rectangle(6, 0, 0.5, 3)]);
   assert.deepEqual(sight.trace(eye, wall)[0], [5.5, 0]);
+  const mask=sight.create();
+  mask.update(eye, 10, 'same', ()=>[]);
+  assert(mask.contains({x:6,y:3}));
+  mask.update({...eye,beamCos:Math.cos(0.35)}, 12, 'same', ()=>[]);
+  assert(!mask.contains({x:6,y:3}));
+  assert(mask.contains({x:6,y:1}));
 });
 
 test('two distant players get independent weather on the same server', async () => {
@@ -420,6 +426,9 @@ test('falling snow differs from snow cover, and rain, snow and fog reach the ren
   });
   assert.equal(conditions(0, { snow_depth: 0.1 }).snowVisual, 0);
   assert(conditions(0, { snow_depth: 0.1 }).snow > 0);
+  assert.match(conditions(0, { snow_depth: 0.1 }).label, /^Ясно/);
+  assert.match(conditions(61, { snow_depth: 0.1 }).label, /^Дождь/);
+  assert.match(conditions(85).label, /^Снег/);
   assert(conditions(85).snowVisual > 0);
   const frame = { width: 1280, height: 720, ratio: 1, dt: 0.2 };
   const sun = { night: 0, twilight: 0 };

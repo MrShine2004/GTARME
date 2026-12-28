@@ -45,14 +45,14 @@ async function main() {
 
       pending.get(packet.id)?.(packet);
     });
-    const command = (method, params = {}) => new Promise((ok, reject) => {
+    const command = (method, params = {}, sessionId) => new Promise((ok, reject) => {
       const id = ++sequence;
       const timer = setTimeout(() => { pending.delete(id); reject(Error(method)); }, 20000);
       pending.set(id, (packet) => { clearTimeout(timer); pending.delete(id); packet.error ? reject(Error(packet.error.message)) : ok(packet.result); });
-      ws.send(JSON.stringify({ id, method, params }));
+      ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
-    const evaluate = async (expression) => {
-      const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    const evaluate = async (expression, sessionId) => {
+      const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
       if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
       return result.result.value;
     };
@@ -66,7 +66,88 @@ async function main() {
     await metrics(390,844);
     await command('Page.navigate',{url});
     await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
+    if (process.env.QUICK_WEATHER) {
+      await until(()=>evaluate("weatherStatus.textContent.includes('°C')"),15000);
+      console.log('Live weather in game',await evaluate("weatherStatus.textContent"));
+    }
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if(process.env.QUICK_SWITCHES) {
+      // Two real clients in separate windows, with independent session storage.
+      const enter = "explorationToggle.click();explorationTime.value='night';explorationCollision.checked=false;explorationButton.click()";
+      await evaluate(enter);
+      await until(()=>evaluate("multiplayerText.textContent.includes('Исследование')"));
+      await evaluate('engineToggle.click();lightToggle.click()');
+      const first=await evaluate("sessionStorage.getItem('hm-drive-player-id')");
+      const {targetId}=await command('Target.createTarget',{url:'about:blank',newWindow:true});
+      const {sessionId}=await command('Target.attachToTarget',{targetId,flatten:true});
+      const read=expr=>evaluate(expr,sessionId);
+      await command('Runtime.enable',{},sessionId);
+      await command('Page.enable',{},sessionId);
+      // Observe the actual light list and the selected sound source without
+      // replacing network state, light calculations or the audio mixer.
+      await command('Page.addScriptToEvaluateOnNewDocument',{source:`
+        window.probe={frames:0,mixes:0};
+        Object.defineProperty(window,'NightScene',{configurable:true,set(api){
+          const create=api.create;
+          api.create=(...args)=>{
+            const scene=create(...args),paint=scene.paint;
+            return {...scene,paint(...args){
+              probe.beams=args[5].map(l=>l.half);
+              probe.frames++;
+              return paint.apply(scene,args);
+            }};
+          };
+          Object.defineProperty(window,'NightScene',{value:api});
+        }});
+        Object.defineProperty(window,'GameAudio',{configurable:true,set(api){
+          const pick=api.nearbyMotor;
+          api.nearbyMotor=(...args)=>{
+            const list=Array.from(args[2]||[]);
+            const chosen=pick(args[0],args[1],list,...args.slice(3));
+            probe.players=list.map(p=>[p.id,p.mode,!!p.engineOff,!!p.headlightsOff,!!p.flashlightOn]);
+            probe.motor=chosen?.id||null;probe.mixes++;
+            return chosen;
+          };
+          Object.defineProperty(window,'GameAudio',{value:api});
+        }});`},sessionId);
+      await command('Page.navigate',{url},sessionId);
+      await until(()=>read("document.querySelector('#multiplayerStatus.is-online')!==null"));
+      assert.notEqual(await read("sessionStorage.getItem('hm-drive-player-id')"),first);
+      await read(enter);
+      await until(()=>read("multiplayerText.textContent.includes('Исследование')"));
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:'l',code:'KeyL'},sessionId);
+      await command('Input.dispatchKeyEvent',{type:'keyUp',key:'l',code:'KeyL'},sessionId);
+      async function expect(mode,motor,lights,torch) {
+        try {
+          await until(async()=>{
+            const state=await read('probe');
+            const player=state.players?.find(p=>p[0]===first);
+            return state.frames && player && player[1]===mode && player[2]===(mode==='car' && !motor) &&
+              player[3]===(mode==='car' && !lights) && player[4]===torch &&
+              (state.motor===first)===motor && state.beams.includes(0.35)===lights && state.beams.includes(0.60)===torch;
+          },6500);
+        } catch(e) {
+          console.error('Switch check',mode,motor,lights,torch,await read('probe'),errors.slice(-1));
+          throw e;
+        }
+      }
+      await expect('car',false,false,false);
+      await evaluate('lightToggle.click()');
+      await expect('car',false,true,false);
+      await evaluate('engineToggle.click()');
+      await expect('car',true,true,false);
+      await evaluate('lightToggle.click()');
+      await expect('car',true,false,false);
+      await evaluate('vehicleToggle.click()');
+      await expect('foot',false,false,false);
+      await evaluate('lightToggle.click()');
+      await expect('foot',false,false,true);
+      await evaluate('lightToggle.click()');
+      await expect('foot',false,false,false);
+      assert.deepEqual(errors,[]);
+      console.log('Late join, independent engine and headlights, exit and flashlight OK across two Chrome clients');
+      return;
+    }
     async function drive(provider){
       if (process.env.QUICK_TIMINGS) {
         // Use the ordinary exploration controls to keep the benchmark in
@@ -303,11 +384,13 @@ async function main() {
           survivalInventory.scrollTop=survivalInventory.scrollHeight;
           const close=inventoryClose.getBoundingClientRect();
           const slots=survivalHotbar.getBoundingClientRect();
-          return {close:document.elementFromPoint(close.x+10,close.y+10)===inventoryClose,
+          const source=document.querySelector('.navigation-footer a:last-child').getBoundingClientRect();
+          return {source:source.width>0 && source.bottom<=survivalInventory.getBoundingClientRect().top,
+            close:document.elementFromPoint(close.x+10,close.y+10)===inventoryClose,
             slots:slots.y>=survivalInventory.getBoundingClientRect().bottom && slots.bottom<=innerHeight,
             fits:survivalInventory.scrollWidth<=survivalInventory.clientWidth+1};
         })()`);
-        assert(layout.close && layout.slots && layout.fits,w+' inventory '+JSON.stringify(layout));
+        assert(layout.close && layout.slots && layout.fits && layout.source,w+' inventory '+JSON.stringify(layout));
         await evaluate("survivalInventory.scrollTop=0");
         await shot('shelter-touch-'+w);
       }

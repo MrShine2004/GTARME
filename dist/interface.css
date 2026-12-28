@@ -430,12 +430,27 @@
   visibility:hidden;
 }
 @media (pointer:coarse) {
+  /* In the pack leave a single slim status line. The covered radar and
+     duplicate inventory button must not receive taps beneath the dialog. */
+  .game.pack-open .navigation {
+    width:auto; left:var(--edge-left); right:var(--edge-right); top:var(--edge-top);
+    padding:0 6px; border:0; box-shadow:none;
+  }
+  .game.pack-open .navigation > :not(.navigation-footer),
+  .game.pack-open .activity-hint { display:none; }
+  .game.pack-open .navigation-footer {
+    display:flex; flex-wrap:nowrap; height:24px; padding:0; gap:6px; justify-content:flex-end;
+  }
+  .game.pack-open .navigation-footer #weatherStatus {
+    flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .game.pack-open .navigation-footer a:last-child { white-space:nowrap; }
   .game #inventoryClose { min-height:44px; margin:0; }
   .game #inventoryButton { min-height:44px; }
   .game #survivalPace { display:none; } /* duplicate of the pace selector */
   .game #survivalInventory {
     bottom:calc(var(--edge-bottom) + var(--credit-clearance) + 58px);
-    max-height:calc(100% - var(--edge-bottom) - var(--edge-top) - var(--credit-clearance) - 58px);
+    max-height:calc(100% - var(--edge-bottom) - var(--edge-top) - var(--credit-clearance) - 88px);
     width:min(32rem, calc(100% - var(--edge-left) - var(--edge-right)));
   }
   .game .inventory-hotbar button { width:clamp(44px,12vw,50px); height:50px; overflow:hidden; }

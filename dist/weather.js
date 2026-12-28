@@ -17,9 +17,12 @@
     const wet = cap(rain * 2 + (code >= 51 && code <= 67 ? 0.25 : 0) + (code >= 80 && code <= 99 && code < 85 ? 0.3 : 0));
     const ice = freezing ? 0.85 : temperature < 0 ? cap(wet * 0.38) : 0;
     const angle = direction * Math.PI / 180;
-    const description = freezing ? 'Гололёд' : code >= 95 ? 'Гроза' : snow > 0.15 || code >= 71 && code <= 77 ? 'Снег' : wet > 0 ? 'Дождь' : code >= 45 && code <= 48 ? 'Туман' : code > 1 ? 'Облачно' : 'Ясно';
     const fallingSnow = (code >= 71 && code <= 77) || code === 85 || code === 86;
     const fallingRain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
+    // Snow on the ground can remain for weeks under clear skies.
+    const description = freezing ? 'Гололёд' : code >= 95 ? 'Гроза' :
+      fallingSnow || data.snowfall > 0 ? 'Снег' : fallingRain || rain > 0 ? 'Дождь' :
+      code === 45 || code === 48 ? 'Туман' : code > 1 ? 'Облачно' : 'Ясно';
     const cloud = Number.isFinite(data.cloud_cover) ? cap(data.cloud_cover / 100) : code <= 3 ? code / 3 : 0.9;
     return { label: `${description}, ${Math.round(temperature)} °C`, temperature, wet, snow, snowDepth, ice, windSpeed: wind,
       rainVisual: cap(rain * 0.9 + (fallingRain ? 0.26 : 0)),
