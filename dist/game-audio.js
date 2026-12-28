@@ -112,7 +112,7 @@
 
   // Follow one audible neighbour, even on crowded streets. A small
   // advantage for the current source avoids alternating engines at ties.
-  function nearbyMotor(listener, unit, players, fleet, previous, occupied, poses) {
+  function nearbyMotor(listener, unit, players, fleet, previous, occupied, poses, vehiclesById) {
     let best, strongest=0;
     function consider(source, type, pose) {
       if (!profiles[type] || source.engineOff || source.broken || source.emptyTank ||
@@ -124,7 +124,10 @@
       const gap=Math.sqrt(dx*dx+dy*dy+dz*dz);
       if (!(gap<36)) return;
       const id=source.id ?? source;
-      const speed=Math.abs(source.speed || source.vehicleSpeed || 0)*unit;
+      // Driver snapshots carry the pose. The matching fleet entry carries velocity.
+      const vehicle = source.vehicleId && vehiclesById?.get(source.vehicleId);
+      const speed = Math.abs((vehicle && vehicle.driver === source.id ? vehicle.speed : undefined)
+        ?? source.speed ?? source.vehicleSpeed ?? 0) * unit;
       const level=(0.12+0.27*Math.min(1,speed/12))*(1-gap/36)**2;
       const score=level*(id===previous ? 1.22 : 1);
       if (score<=strongest || level<0.003) return;

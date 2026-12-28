@@ -172,15 +172,28 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
       assert.equal(ridden.vehicleAck.status, 'boarded');
       assert.equal(ridden.vehicles.find((v) => v.id === shared.id).seats[1], observer.id);
     }
-    const moving = { ...driver, x: mapped.x + 15 * Math.cos(mapped.angle), y: mapped.y + 15 * Math.sin(mapped.angle),
+    // Keep the witness away from the test drive. The server derives velocity
+    // from distance and elapsed time, and resolves impacts with pedestrians.
+    if (!winter) {
+      observer.x = mapped.x - 12 * Math.cos(mapped.angle);
+      observer.y = mapped.y - 12 * Math.sin(mapped.angle);
+      await snapshot(observer);
+    }
+    await delay(180);
+    const moving = { ...driver, x: mapped.x + 1.2 * Math.cos(mapped.angle), y: mapped.y + 1.2 * Math.sin(mapped.angle),
       mode: 'transport', transport: type, vehicleId: shared.id };
     await snapshot(moving);
     const view = await snapshot(observer);
     assert.equal(view.players.find((v) => v.id === driver.id).transport, type);
-    assert.equal(view.vehicles.find((v) => v.id === shared.id).x, moving.x);
+    const seen = view.vehicles.find((v) => v.id === shared.id);
+    assert.equal(seen.x, moving.x, type);
+    assert.equal(seen.y, moving.y, type);
+    assert.equal(seen.driver, driver.id, type);
+    assert(seen.speed > 0 && seen.speed < 10, type);
+    const stopped = await snapshot(moving);
+    assert.equal(stopped.vehicles.find((v) => v.id === shared.id).speed, 0, type);
     if (winter) {
       assert.equal(view.players.find((v) => v.id === observer.id).x, moving.x);
-      await snapshot(moving);
       const { isWater } = require('../world-geography.cjs');
       const { buildingAt } = require('../building-geometry.cjs');
       const exit = exitPositions(moving).find(({ x, y }) => !isWater(x, y) && !buildingAt(x, y));
@@ -188,8 +201,10 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
         vehicleCommand: { ...command('release'), exit } });
       assert.equal(dismounted.vehicleAck.status, 'released');
     }
-    const released = await snapshot({ ...driver, vehicleCommand: command('release') });
-    assert.equal(released.vehicleAck.status, 'released');
+    const released = await snapshot({ ...driver, x: moving.x, y: moving.y, vehicleCommand: command('release') });
+    const onFoot = released.players.find((p) => p.id === driver.id);
+    assert.equal(released.vehicleAck.status, 'released', type + ' release, health=' + onFoot?.health + ', mode=' + onFoot?.mode);
+    assert.equal(onFoot.mode, 'foot', type);
     assert.equal((await snapshot(observer)).vehicles.find((v) => v.id === shared.id).driver, null);
   }
 

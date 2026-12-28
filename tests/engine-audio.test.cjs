@@ -50,6 +50,12 @@ test('nearby motor follows the audible driver, never a passenger, a parked car o
   const npc={id:'a',npcDriver:'agent',type:'van',speed:9,x:-8,y:0};
   const player={id:'b',vehicleId:'p',mode:'car',speed:9,x:25,y:0,drawPose:{x:7,y:0}};
   const pick=(players,fleet,old,seat)=>window.GameAudio.nearbyMotor(listener,1,players,fleet,old,seat);
+  const driver={...player,speed:undefined};
+  const vehicles=new Map([['p',{driver:'b',speed:14}]]);
+  const passing=()=>window.GameAudio.nearbyMotor(listener,1,[driver],[],null,null,null,vehicles);
+  assert.equal(passing().speed,14);
+  vehicles.get('p').driver='another';
+  assert.equal(passing().speed,0);
   assert.equal(pick([player],[npc]).id,'b');
   assert.equal(pick([player],[npc],'a').id,'a');
   assert(pick([player],[npc],null,'p').pan<0);

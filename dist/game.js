@@ -5720,7 +5720,7 @@
     const audible = !muted && !mapOpen && !settingsOpen && !gameMenu.open && !document.hidden;
     const remote = audible && !indoor && window.GameAudio.nearbyMotor(actor, metersPerUnit,
       self ? null : multiplayerPlayers.values(), self ? survivalWorld.vehicles : networkTraffic || traffic.vehicles,
-      lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null);
+      lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null, self ? null : fleetById);
     lastMotor = remote?.id;
     audio.update({ dt, type, speed, model, lateralSpeed:Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
