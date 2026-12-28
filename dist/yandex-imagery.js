@@ -18,6 +18,7 @@
     let detailed = null;
     let lastSurvey = -Infinity;
     let readySince = null;
+    let limited=null, levelSince=0;
     let incompleteSince = null;
     let viewSince = 0;
     let nextCheck = 0;
@@ -51,7 +52,7 @@
       map = instance;
       size = null;
       inset = null;
-      survey = detailed = null;
+      survey = detailed = limited = null;
       lastSurvey = -Infinity;
       reset();
     }
@@ -84,6 +85,12 @@
         return;
       }
       incompleteSince ??= now;
+      // Don't downgrade for an individual slow tile. In a stalled viewport
+      // request one less detailed level from the same SDK for this area only.
+      if(request && total>=4 && ready/total<0.6 && request.zoom>2 && !limited &&
+          now-Math.max(levelSince,incompleteSince)>5200) {
+        limited={x:previous.x,y:previous.y,zoom:request.zoom-1,until:now+45000};
+      }
       if (active && now - incompleteSince < 2800) return;
       setActive(false);
       const unavailable = now - viewSince > 6500;
@@ -91,30 +98,44 @@
         unavailable ? 'Часть снимков Яндекса недоступна.' : 'Загружаем снимки Яндекса…');
     }
 
-    function update({ x, y, scale, width, height, verticalScale = 1, pixelRatio }, now = performance.now()) {
+    function update({ x, y, scale, width, height, verticalScale = 1, pixelRatio, compact=false, transitioning=false }, now = performance.now()) {
       if (!map || width < 2 || height < 2 || scale <= 0) return;
       const projection = map.options.get('projection') || window.ymaps.projection.wgs84Mercator;
       const view = window.DriveGeography.providerView(grid, projection, x, y, scale, scale, height / (scale * verticalScale));
       const jump = previous && Math.hypot(x - previous.x, y - previous.y) * Math.min(scale, previous.scale) >
         Math.min(width, height) * 0.5;
       if (jump) reset(now);
-      if (map.zoomRange?.get && (!survey || Math.hypot(x - survey.x, y - survey.y) > 1500) && now - lastSurvey > 1800) {
-        const location = { x, y };
+      // During SDK boot the generic 0..23 range may be returned before the
+      // satellite layer has its coverage. Ask again once tiles are ready.
+      const needsRange=!survey || Math.hypot(x-survey.x,y-survey.y)>1500 ||
+        (detailed?.location!==survey && now-lastSurvey>4500) ||
+        (active && !survey.ready && detailed?.location===survey && detailed.range[1]>19);
+      if (map.zoomRange?.get && needsRange && now - lastSurvey > 1800) {
+        const location = { x, y, ready:active };
         survey = location;
         lastSurvey = now;
         map.zoomRange.get(view.center).then((range) => {
           if (survey === location && Array.isArray(range) && range.length === 2 && range.every(Number.isFinite)) {
-            detailed = { ...location, range };
+            detailed = { location, range };
           }
         }, () => {});
       }
-      const localRange = detailed && Math.hypot(x - detailed.x, y - detailed.y) <= 1600 ? detailed.range : null;
-      const [min, max] = localRange || map.zoomRange?.getCurrent() || [1, 21];
+      const localRange = detailed && Math.hypot(x - detailed.location.x, y - detailed.location.y) <= 1600 ? detailed.range : null;
+      const [min, limit] = localRange || map.zoomRange?.getCurrent() || [1, 21];
+      const max=map.zoomRange?.get && (!localRange || (limit>19 && !detailed?.location.ready)) ?
+        Math.min(18,limit) : limit;
       const ratio = Math.max(1, pixelRatio || 1);
-      const exactZoom = view.zoom + Math.log2(ratio);
+      // Do not reallocate several native resolution levels on every frame
+      // of the animated trip. Resolve the final level as the camera settles.
+      const exactZoom = view.zoom + (transitioning ? -0.7 : Math.log2(ratio));
       let desiredZoom = Math.ceil(exactZoom);
       if (request && desiredZoom === request.zoom - 1 && exactZoom > desiredZoom - 0.15) desiredZoom = request.zoom;
-      const zoom = Math.max(min, Math.min(max, desiredZoom));
+      if(limited && (now>=limited.until || Math.hypot(x-limited.x,y-limited.y)>900))limited=null;
+      let zoom = Math.max(min, Math.min(max, desiredZoom, limited?.zoom ?? Infinity));
+      if(compact) {
+        const area=(width+guard*4)*(height+guard*4)/(view.scaleX*view.scaleY*verticalScale);
+        while(zoom>min && area*4**zoom>3800000)zoom--;
+      }
       previous = { x, y, scale };
       const nativeX = view.scaleX / 2 ** zoom;
       const nativeY = view.scaleY * verticalScale / 2 ** zoom;
@@ -131,6 +152,11 @@
       if (!request || request.zoom !== zoom || Math.hypot((center[0] - request.center[0]) * nativeX,
         (center[1] - request.center[1]) * nativeY) > guard) {
         const changedZoom = !request || request.zoom !== zoom;
+        if(changedZoom) {
+          levelSince=now;
+          readySince=incompleteSince=null;
+          viewSince=now;
+        }
         const next = { zoom, center: center.map(Math.round) };
         request = next;
         if (!active && changedZoom) nextCheck = Math.max(nextCheck, now + 60);

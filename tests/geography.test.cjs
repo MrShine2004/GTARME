@@ -697,3 +697,49 @@ test('edge settlements load connected map layers and solid OSM footprints', () =
     assert.ok(houses.some(({bounds:b,key})=>buildingAt((b.left+b.right)/2,(b.top+b.bottom)/2)?.key===key),name);
   }
 });
+
+test('Yandex rechecks the generic startup range and reduces detail only for a stalled area',async()=>{
+  const window={DriveGeography:geo};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../dist/yandex-imagery.js'),'utf8'),{window,performance});
+  const layer=window.YandexImagery.create({style:{},classList:{toggle(){}}},grid,()=>{});
+  const zooms=[];
+  let requests=0, ready=20;
+  const projection={toGlobalPixels:([lat,lon],z)=>[lon*2**z,-lat*2**z]};
+  layer.setMap({
+    options:{get:()=>projection},container:{fitToViewport(){}},
+    zoomRange:{get:async()=>{
+      if(++requests===3)throw new Error('coverage not ready after travel');
+      return [0,requests===1?23:19];
+    },getCurrent:()=>[0,23]},
+    layers:{each:fn=>fn({getTileStatus:()=>({totalTileNumber:20,readyTileNumber:ready})})},
+    setGlobalPixelCenter(_,z){zooms.push(z);return Promise.resolve();}
+  });
+  layer.reset(0);
+  const pose={...grid.toWorld(47.8869,56.6316),scale:50,width:390,height:844,compact:true,pixelRatio:2};
+  layer.update(pose,0);
+  await Promise.resolve();
+  for(const t of [100,500,2000])layer.update(pose,t);
+  await Promise.resolve();
+  layer.update(pose,2200);
+  assert.deepEqual(zooms,[18,19]);
+  ready=19;
+  layer.update(pose,3000);layer.update(pose,10100);
+  assert.equal(layer.active,true);
+  assert.equal(zooms.length,2);
+  ready=1;
+  for(const t of [10300,15900,16100])layer.update(pose,t);
+  assert.deepEqual(zooms,[18,19,18]);
+  ready=20;
+  for(const t of [16500,17100])layer.update(pose,t);
+  assert.equal(layer.active,true);
+  layer.update(pose,62000);
+  assert.equal(zooms.at(-1),19,'returns to best detail after cooldown');
+  const next={...pose,x:pose.x+5000};
+  layer.update(next,63000);
+  await Promise.resolve();
+  assert.equal(zooms.at(-1),18,'old coverage does not apply after travel');
+  layer.update(next,68000);
+  await Promise.resolve();
+  layer.update(next,68500);
+  assert.equal(zooms.at(-1),19,'retries a failed range query after travel');
+});
