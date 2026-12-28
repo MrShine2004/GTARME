@@ -138,7 +138,7 @@ class Fleet {
         player.vehicleCorrection = { vehicleId: vehicle.id, ...pose(result), speed, drift: car ? result.drift : 0 };
       }
     }
-    if (vehicle.type === 'car') {
+    if (vehicle.type === 'car' || vehicle.type === 'van') {
       vehicle.engineOff = player.engineOff === true;
       vehicle.headlightsOff = player.headlightsOff === true;
     }
@@ -158,8 +158,8 @@ class Fleet {
     return { ...player, ...pose(vehicle), mode: vehicle.type === 'car' ? 'car' : 'transport',
       model: vehicle.model || player.model, color: vehicle.color || player.color, vehicleId: vehicle.id,
       transport: vehicle.type === 'car' ? null : vehicle.type, transportId: vehicle.type === 'car' ? '' : vehicle.id,
-      altitude: vehicle.altitude, seat: 0, headlightsOff: vehicle.headlightsOff === true,
-      nitroActive: vehicle.type === 'car' && player.nitroActive };
+      altitude: vehicle.altitude, seat: 0, engineOff: vehicle.engineOff === true, headlightsOff: vehicle.headlightsOff === true,
+      nitroActive: vehicle.type === 'car' && !vehicle.engineOff && player.nitroActive };
   }
 
   command(id, player, data, previous, now, lockReturn) {

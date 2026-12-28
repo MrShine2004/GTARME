@@ -180,7 +180,7 @@
       for (const side of [-1, 1]) {
         line(ctx, 1.48, 0.94 * side, 1.35, 1.19 * side, 0.16, '#263942');
         line(ctx, -2.68, 0.69 * side, -2.68, 0.87 * side, 0.15, '#bb4e43');
-        line(ctx, 2.52, 0.53 * side, 2.4, 0.74 * side, 0.16, '#fff0bf');
+        line(ctx, 2.52, 0.53 * side, 2.4, 0.74 * side, 0.16, state.headlightsOff || !ridden ? '#9a9e97' : '#fff0bf');
       }
     } else if (type === 'tractor') {
       for (const side of [-1, 1]) {
@@ -252,7 +252,7 @@
   }
 
   function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, gradeAt, weather, canInteract = () => true,
-    onClaim, drawSharedCar, driveAssist = () => 'balanced', manualGear = () => null, snowDepthAt = () => 0 }) {
+    onClaim, drawSharedCar, vanLights, driveAssist = () => 'balanced', manualGear = () => null, snowDepthAt = () => 0 }) {
     const spawn = district.spawn;
     const fallback = {
       id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
@@ -585,9 +585,10 @@
     function update(dt) {
       if (!active) return;
       const vehicle = active;
-      const up = action('up');
-      const down = action('down');
-      const brake = action('brake');
+      const coasting = vehicle.type === 'van' && vehicle.engineOff;
+      const up = !coasting && action('up');
+      const down = !coasting && action('down');
+      const brake = action('brake') || Boolean(coasting && action('down'));
       const shift = action('nitro');
       const turn = Number(action('right')) - Number(action('left'));
       const arcade = driveAssist() === 'arcade';
@@ -800,10 +801,16 @@
         if ((isNpc(site.type) || site.npcDriver) && !inSight(item)) continue;
         if (isNpc(site.type)) { if (!site.shared) drawNpc(ctx, item); }
         else if (site.type === 'car') drawSharedCar?.(item);
-        else drawTransport(ctx, item, Boolean(site.npcDriver), atHeight, gradeAt);
+        else {
+          if (site.npcDriver && site.type === 'van') vanLights?.(item);
+          drawTransport(ctx, item, Boolean(site.npcDriver), atHeight, gradeAt);
+        }
         if (nearby?.id===site.id || !site.traffic && !site.npcDriver) drawSiteLabel(ctx, item);
       }
-      if (active && within(active, view, 18)) drawTransport(ctx, active, true, atHeight, gradeAt);
+      if (active && within(active, view, 18)) {
+        if (active.type === 'van') vanLights?.(active);
+        drawTransport(ctx, active, true, atHeight, gradeAt);
+      }
     }
 
     function drawMap(ctx, transform, size, full) {

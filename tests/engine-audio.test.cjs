@@ -54,6 +54,10 @@ test('nearby motor follows the audible driver, never a passenger, a parked car o
   const vehicles=new Map([['p',{driver:'b',speed:14}]]);
   const passing=()=>window.GameAudio.nearbyMotor(listener,1,[driver],[],null,null,null,vehicles);
   assert.equal(passing().speed,14);
+  vehicles.get('p').engineOff=true;
+  assert.equal(passing().engineOff,true);
+  vehicles.get('p').speed=0;
+  assert.equal(passing(),undefined);
   vehicles.get('p').driver='another';
   assert.equal(passing().speed,0);
   assert.equal(pick([player],[npc]).id,'b');
@@ -61,7 +65,7 @@ test('nearby motor follows the audible driver, never a passenger, a parked car o
   assert(pick([player],[npc],null,'p').pan<0);
   assert(pick([player],[npc],null,'a').pan>0);
   assert.equal(pick([{...player,mode:'passenger'}],[{...npc,npcDriver:null}]),undefined);
-  assert.equal(pick([],[{...npc,engineOff:true},{...npc,altitude:60},{...npc,type:'bicycle'}]),undefined);
+  assert.equal(pick([],[{...npc,engineOff:true,speed:0},{...npc,altitude:60},{...npc,type:'bicycle'}]),undefined);
   const local={segment:{},speed:11,x:6,y:0};
   assert.equal(pick([],[local]).id,local);
 });

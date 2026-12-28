@@ -190,6 +190,14 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     assert.equal(seen.y, moving.y, type);
     assert.equal(seen.driver, driver.id, type);
     assert(seen.speed > 0 && seen.speed < 10, type);
+    if (type === 'van') {
+      await snapshot({...moving,engineOff:true,headlightsOff:true});
+      const parked=await snapshot(observer);
+      for (const actor of [parked.players.find(p=>p.id===driver.id),parked.vehicles.find(v=>v.id===shared.id)]) {
+        assert.equal(actor.engineOff,true);
+        assert.equal(actor.headlightsOff,true);
+      }
+    }
     const stopped = await snapshot(moving);
     assert.equal(stopped.vehicles.find((v) => v.id === shared.id).speed, 0, type);
     if (winter) {

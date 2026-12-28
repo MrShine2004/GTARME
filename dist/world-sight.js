@@ -2,7 +2,6 @@
   'use strict';
 
   const turn = Math.PI * 2;
-  const beamAngle = Math.acos(0.82);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const wrap = (angle) => (angle % turn + turn) % turn;
 
@@ -61,7 +60,7 @@
     return first;
   }
 
-  function trace({ x, y, angle = 0, range, beamRange = range, cone = Math.PI, close = 0 }, edges, hits) {
+  function trace({ x, y, angle = 0, range, beamRange = range, beamCos = 0.82, cone = Math.PI, close = 0 }, edges, hits) {
     const maxRange = Math.max(range, beamRange);
     const angles = Array.from({ length: 144 }, (_, index) => index * turn / 144);
     const corners = new Map();
@@ -77,7 +76,7 @@
       const corner = Math.atan2(py - y, px - x);
       angles.push(wrap(corner - 0.00015), wrap(corner + 0.00015));
     }
-    for (const boundary of [cone, beamRange > range ? beamAngle : Math.PI]) {
+    for (const boundary of [cone, beamRange > range ? Math.acos(beamCos) : Math.PI]) {
       if (boundary === Math.PI) continue;
       for (const sign of [-1, 1]) {
         angles.push(wrap(angle + boundary * sign - 0.0002), wrap(angle + boundary * sign + 0.0002));
@@ -89,7 +88,7 @@
     const sines = angles.map((heading) => Math.sin(heading));
     const reaches = angles.map((heading) => {
       const facing = Math.cos(heading - angle) + 1e-9;
-      return facing < minCos ? close : facing >= 0.82 ? maxRange : range;
+      return facing < minCos ? close : facing >= beamCos ? maxRange : range;
     });
     const blockers = hits ? new Array(angles.length) : null;
 
@@ -168,7 +167,7 @@
       if (!last || revision !== last.revision ||
           Math.hypot(sight.x - last.x, sight.y - last.y) > 0.13 && time - last.time >= 24 ||
           Math.cos((sight.angle || 0) - (last.angle || 0)) < 0.999 && time - last.time >= 24 ||
-          sight.range !== last.range || sight.beamRange !== last.beamRange || sight.cone !== last.cone) {
+          sight.range !== last.range || sight.beamRange !== last.beamRange || sight.beamCos !== last.beamCos || sight.cone !== last.cone) {
         last = { ...sight, time, revision };
         const hits = [];
         polygon = trace(sight, getWalls(), hits);

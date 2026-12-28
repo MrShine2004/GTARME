@@ -218,14 +218,14 @@ function visible(area, actor, target) {
   return true;
 }
 
-function sees(room, a, b) {
+function sees(room, a, b, beam, beamCos) {
   const { area } = room;
   if (a.inside === b.inside) {
     const light = b.visibility ?? a.visibility ?? room.visibility;
     const ambient = ambientSight(a, light);
-    const beam = viewBeam(a);
-    const reach = beam > ambient && Math.cos(Math.atan2(b.y - a.y, b.x - a.x) - a.angle) >= 0.82 ? beam : ambient;
-    return distance(a, b) <= (a.inside ? (room.shelter===a.inside && room.powerUntil>room.last ? 32 : 18) : reach) && visible(area, a, b);
+    const ambientRange = a.inside ? (room.shelter===a.inside && room.powerUntil>room.last ? 32 : 18) : ambient;
+    const reach = beam > ambientRange && Math.cos(Math.atan2(b.y - a.y, b.x - a.x) - a.angle) >= beamCos ? beam : ambientRange;
+    return distance(a, b) <= reach && visible(area, a, b);
   }
   if (a.inside && b.inside) return false;
   const building = area.byBuilding.get(a.inside || b.inside);
@@ -638,8 +638,10 @@ class Survival {
     }
     if (member.vehicle && ['headlights', 'engine'].includes(command.action)) {
       const vehicle = transport.riding(room.fleet, member.id);
-      if (vehicle?.driver !== member.id || vehicle.type !== 'car') return 'Управление доступно водителю машины.';
+      if (vehicle?.driver !== member.id || !transport.vehicleCabin(room, member)) return 'Управление доступно водителю машины.';
       const key = command.action === 'engine' ? 'engineOff' : 'headlightsOff';
+      if (key === 'engineOff' && vehicle.engineOff && (vehicle.fuel <= 0 || vehicle.condition <= 0))
+        return vehicle.condition <= 0 ? 'Сначала отремонтируйте машину.' : 'Бак пуст. Нужна канистра.';
       vehicle[key] = !vehicle[key];
       return command.action === 'engine' ? (vehicle[key] ? 'Двигатель заглушён.' : 'Двигатель запущен.') :
         (vehicle[key] ? 'Фары выключены.' : 'Фары включены.');
@@ -1101,7 +1103,11 @@ class Survival {
         });
       if (room.battle && !room.battle.practiceUntil) continue;
       for (const vehicle of room.fleet.vehicles.values()) {
-        if (vehicle.speed > 0.9) noises.push({ x: vehicle.x, y: vehicle.y, inside: null, range: Math.min(32, 8 + vehicle.speed * 2) });
+        if (vehicle.speed > 0.9) {
+          const powered = vehicle.driver && !vehicle.engineOff && vehicle.fuel > 0 && vehicle.condition > 0;
+          noises.push({ x: vehicle.x, y: vehicle.y, inside: null,
+            range: powered ? Math.min(32, 8 + vehicle.speed * 2) : Math.min(16, 2 + vehicle.speed) });
+        }
       }
       const positions = living.map((member) => coordinates(area, member));
       if (!room.battle && !(room.nextPopulation > now)) {
@@ -1216,7 +1222,11 @@ class Survival {
     const at = coordinates(area, viewer);
     const shelterLight=viewer.inside===room.shelter && room.shelter && room.powerUntil>room.last;
     const sight = viewer.inside ? (shelterLight?32:18) : ambientSight(viewer, viewer.visibility ?? room.visibility);
-    const beamSight = viewBeam(viewer);
+    const ride = viewer.vehicle && room.fleet.vehicles.get(viewer.vehicle);
+    // Use the useful part of the headlamp cone. Its faint tip is decorative.
+    const headlights = ride && viewer.health > 0 && !ride.headlightsOff && (ride.driver || ride.speed > 0.35);
+    const beamSight = headlights ? 55 : viewBeam(viewer);
+    const beamCos = headlights ? Math.cos(0.35) : 0.82;
     const entity = (actor) => {
       const { id, x, y, angle, inside, health, gait, vehicle, seat, weapon, optics, coat, baseLayer, using } = actor;
       const handItem = optics || weapon || null;
@@ -1225,7 +1235,7 @@ class Survival {
         held: using?.until > room.last ? using.item : handItem || (viewBeam(actor) ? 'flashlight' : null), coat, baseLayer,
         outerwear: outerwear(actor), pack: Boolean(actor.pack) };
     };
-    const observable = (actor) => actor === viewer || inView(area, viewer, actor) && sees(room, viewer, actor);
+    const observable = (actor) => actor === viewer || inView(area, viewer, actor) && sees(room, viewer, actor, beamSight, beamCos);
     const team = [...room.members.values()].filter((actor) => (!room.battle || actor.health > 0) &&
       (actor === viewer || (actor.drop && viewer.drop ? distance(actor, viewer) <= 180 :
         !actor.drop && !viewer.drop && observable(actor))));
@@ -1287,7 +1297,7 @@ class Survival {
         ...(self.work ? {work:{label:work.jobs[self.work.kind].label,left:Math.max(0,self.work.until-room.last),
           duration:work.jobs[self.work.kind].duration}} : self.noteUntil>room.last ? {workNote:self.workNote} : {}),
         ammo: self.ammo, kits: self.kits, boards: self.boards, ack: self.ack,
-        sight, beamSight, ...(self.drop ? { dropHeight: self.drop.height } : {}),
+        sight, beamSight, ...(headlights && { beamCos }), ...(self.drop ? { dropHeight: self.drop.height } : {}),
         ...(self.downedUntil ? { bleedTime: Math.max(0, self.downedUntil - room.last) } : {}),
         ...(self.reviving ? { reviveTime: Math.max(0, self.reviving.until - room.last) } : {}),
         optics: Boolean(viewMode(self)) || viewOptics(self) > 1, visionMode: viewer === self ? viewMode(self) : undefined,
@@ -1315,9 +1325,10 @@ class Survival {
         .map(({ key, x, y, inside, store }) => ({ key, x, y, inside, label: store.label })) } : {}),
       vehicles: room.fleet.snapshot(viewer.id, at, Math.max(sight, beamSight) + 1).vehicles
         .filter((vehicle) => vehicle.id === viewer.vehicle || !viewer.inside && observable({ ...vehicle, inside: null }))
-        .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage, alarmAt, alarmUntil }) =>
+        .map(({ id, x, y, angle, speed, motion, type, model, color, driver, seats, locked, condition, fuel, ramp, cage, alarmAt, alarmUntil, engineOff, headlightsOff }) =>
           ({ id, x, y, angle, speed, reverse: motion.speed < -0.1, gear: motion.gear ?? null, type, model, color, driver, seats, locked,
             ...(alarmUntil>room.last && {alarm:room.last<alarmAt?'armed':'ringing'}),
+            engineOff: Boolean(engineOff || fuel <= 0 || condition <= 0), headlightsOff: Boolean(headlightsOff),
             condition: Math.round(condition), fuel: Math.round(fuel), ramp, cage })),
       ...(includeBuildings ? { buildings } : {}), layout,
       searched: [...stateBuildings].filter(Boolean).flatMap((id) =>

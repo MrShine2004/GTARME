@@ -480,12 +480,13 @@ const server = http.createServer((request, response) => {
           data.name = name;
           const far = data.playerScope === 'map' ? [] : undefined;
           const scoped = far || data.playerScope === 'near';
+          const motorControls = mode === 'car' || mode === 'transport' && transport === 'van';
           const player = { name,
             sessionToken: data.sessionToken,
             x: data.x, y: data.y, angle: data.angle, color, model,
             carX, carY, carAngle,
-            engineOff: mode === 'car' && data.engineOff === true,
-            headlightsOff: mode === 'car' && data.headlightsOff === true,
+            engineOff: motorControls && data.engineOff === true,
+            headlightsOff: motorControls && data.headlightsOff === true,
             flashlightOn: mode === 'foot' && health > 0 && data.flashlightOn === true,
             nitroActive: !data.engineOff && mode === 'car' && health > 0 && data.nitroActive === true,
             mode, transport: mode === 'transport' ? transport : null, transportId: mode === 'transport' ? transportId : '', altitude: mode === 'transport' ? altitude : 0,

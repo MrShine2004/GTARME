@@ -1960,6 +1960,7 @@
       else if (site.service?.kind === 'shuttle') toggleSeatMenu();
       else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
     },
+    vanLights,
     drawSharedCar: (site) => {
       paintVehicle(site, { model: site.model, color: site.color });
       if(site.broken || site.emptyTank) streetMarker(view,{label:'!',enemy:true},site.x,site.y-3,1.5);
@@ -2153,8 +2154,9 @@
   function driverControls() {
     if (survivalWorld) {
       const { self, vehicles } = survivalWorld;
-      return self.seat === 0 && vehicles.find(vehicle => vehicle.id === self.vehicle && vehicle.type === 'car');
+      return self.seat === 0 && vehicles.find(vehicle => vehicle.id === self.vehicle && (vehicle.type === 'car' || vehicle.type === 'van'));
     }
+    if (playerMode === 'transport' && worldActors.active?.type === 'van') return worldActors.active;
     return playerMode === 'car' && !crossing ? car : null;
   }
 
@@ -2162,8 +2164,8 @@
     const vehicle = driverControls();
     if (vehicle) {
       if (survivalWorld) requestSurvival(control);
-      else if (control === 'headlights') car.headlightsOff = !car.headlightsOff;
-      else car.engineOff = !car.engineOff;
+      else if (control === 'headlights') vehicle.headlightsOff = !vehicle.headlightsOff;
+      else vehicle.engineOff = !vehicle.engineOff;
     } else if (control === 'headlights' && playerMode === 'foot' && !survivalWorld?.self.airborne && !survivalWorld?.self.vehicle) {
       if (survivalWorld) requestSurvival('flashlight');
       else if (playerHealth > 0) {
@@ -3061,7 +3063,7 @@
     const angle = self?.vehicle ? focus.angle : self ? pedestrian.angle : 0;
     const cone = self ? Math.acos(self.optics ? 0.78 : -0.28) : Math.PI;
     const revision = `${geometryRevision}|${playerMode}|${self?.inside || ''}|${survivalWorld?.revealed?.join(',') || ''}|${survivalWorld?.closed?.join(',') || ''}|${survivalWorld?.openWindows?.join(',') || ''}`;
-    worldSight.update({ x: focus.x, y: focus.y, angle, range, beamRange, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
+    worldSight.update({ x: focus.x, y: focus.y, angle, range, beamRange, beamCos: self?.beamCos, cone, close: 3 }, lastFrame || performance.now(), revision, () => {
       const { rectangle, walls } = window.WorldSight;
       const ownRoom = self?.inside && survivalWorld.buildings.find(({ id }) => id === self.inside);
       const ringsWithOpenings = ownRoom ? [ownRoom] : (survivalWorld?.buildings || [])
@@ -3548,7 +3550,10 @@
         else paintPedestrian(person, color);
       }, (vehicle) => {
         const pose = { ...vehicle, ...survivalPoses.get(vehicle.id) };
-        if (vehicle.type === 'van') window.WorldActors.drawRemote(view, { ...pose, transport: 'van' }, atHeight, groundGrade);
+        if (vehicle.type === 'van') {
+          if (pose.driver || pose.speed > 0.35) vanLights(pose);
+          window.WorldActors.drawRemote(view, { ...pose, transport: 'van' }, atHeight, groundGrade);
+        }
         else paintVehicle(pose, { model: vehicle.model, color: vehicle.color });
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor, inSight);
@@ -3634,7 +3639,9 @@
           pose.y < top - 18 || pose.y > endY + 18 || !inSight(pose)) continue;
       if (player.name) visibleNames.push({name:player.name,pose});
       if (player.mode === 'transport') {
-        worldActors.drawRemote(view, { ...player, ...pose }, atHeight, groundGrade);
+        const transport = { ...player, ...pose };
+        if (player.transport === 'van') vanLights(transport);
+        worldActors.drawRemote(view, transport, atHeight, groundGrade);
       } else if (player.mode === 'foot') {
         paintPedestrian({ ...player, ...pose }, player.color);
       }
@@ -3663,19 +3670,28 @@
     return bounds;
   }
 
-  function paintVehicle(vehicle, options) {
-    const model = carModels[options.model] || carModels.vaz;
-    view.save();
-    view.translate(vehicle.x, vehicle.y);
-    const lightsOn = !vehicle.headlightsOff && (options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35));
-    if (lightsOn && headlightStrength > 0.08) {
+  const vanBody = { lengthM: 5.4, widthM: 2, bodyStyle: 'suv' };
+  function vanLights(vehicle) {
+    vehicleLights(vehicle, vanBody, false);
+  }
+
+  function vehicleLights(vehicle, model, braking) {
+    if (!vehicle.headlightsOff && headlightStrength > 0.08) {
       const length = model.lengthM * 0.47 / metersPerUnit;
       headlamps.push({ x: vehicle.x + Math.cos(vehicle.angle) * length, y: vehicle.y + Math.sin(vehicle.angle) * length,
         angle: vehicle.angle, power: headlightStrength, range: 85 / metersPerUnit, half: 0.35,
         lenses: camera.zoom >= 5 ? {length, spacing: model.widthM*0.33/metersPerUnit,
           lift:projection.lift*(/suv/i.test(model.bodyStyle)?0.98:0.83)/metersPerUnit,
-          braking:options.braking, reverse:vehicle.speed < -0.4 || vehicle.reverse} : null });
+          braking, reverse:vehicle.speed < -0.4 || vehicle.reverse} : null });
     }
+  }
+
+  function paintVehicle(vehicle, options) {
+    const model = carModels[options.model] || carModels.vaz;
+    view.save();
+    view.translate(vehicle.x, vehicle.y);
+    const lightsOn = !vehicle.headlightsOff && (options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35));
+    if (lightsOn) vehicleLights(vehicle, model, options.braking);
     // Keep headlamps outside the frame, but skip their off-screen body geometry.
     if (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
         Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/(camera.zoom*projection.scaleY)+9) {
@@ -5429,9 +5445,10 @@
       const pace = survivalPace(moveInSurvival);
       try {
         const parked = personalCar?.pose || car;
+        const controls = !survivalWorld && driverControls();
         const sent = performance.now();
         const sendResponse = await fetch(endpoint, { method: 'POST', signal: AbortSignal.timeout(4000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          engineOff: playerMode === 'car' && car.engineOff, headlightsOff: playerMode === 'car' && car.headlightsOff,
+          engineOff: controls?.engineOff === true, headlightsOff: controls?.headlightsOff === true,
           flashlightOn: playerMode === 'foot' && flashlightOn,
           id: multiplayerId, name: nickname.value, playerScope: sent - lastRosterAt >= 1000 || rosterMode !== exploring ? "map" : "near", sessionToken, x: actor.x, y: actor.y, angle: actor.angle, mode: playerMode,
           carX: parked.x, carY: parked.y, carAngle: parked.angle, color: carColor, model: selectedCar, combatCommand: sentCombat,

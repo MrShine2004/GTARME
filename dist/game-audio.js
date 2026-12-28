@@ -115,7 +115,7 @@
   function nearbyMotor(listener, unit, players, fleet, previous, occupied, poses, vehiclesById) {
     let best, strongest=0;
     function consider(source, type, pose) {
-      if (!profiles[type] || source.engineOff || source.broken || source.emptyTank ||
+      if (!profiles[type] ||
           source.marker || source.health===0 || source.mode==='passenger' ||
           (occupied && (occupied===source.id || occupied===source.vehicleId))) return;
       const dx=(pose.x-listener.x)*unit, dy=(pose.y-listener.y)*unit;
@@ -125,14 +125,16 @@
       if (!(gap<36)) return;
       const id=source.id ?? source;
       // Driver snapshots carry the pose. The matching fleet entry carries velocity.
-      const vehicle = source.vehicleId && vehiclesById?.get(source.vehicleId);
-      const speed = Math.abs((vehicle && vehicle.driver === source.id ? vehicle.speed : undefined)
-        ?? source.speed ?? source.vehicleSpeed ?? 0) * unit;
-      const level=(0.12+0.27*Math.min(1,speed/12))*(1-gap/36)**2;
+      const entry = source.vehicleId && vehiclesById?.get(source.vehicleId);
+      const vehicle = entry && entry.driver === source.id ? entry : null;
+      const speed = Math.abs(vehicle?.speed ?? source.speed ?? source.vehicleSpeed ?? 0) * unit;
+      const engineOff = Boolean(source.engineOff || vehicle?.engineOff || source.broken || source.emptyTank);
+      if (engineOff && (speed < 0.12 || !['car','van','motorcycle','scooter'].includes(type))) return;
+      const level=((engineOff ? 0 : 0.12)+0.27*Math.min(1,speed/12))*(1-gap/36)**2;
       const score=level*(id===previous ? 1.22 : 1);
       if (score<=strongest || level<0.003) return;
       strongest=score;
-      best={id,type,model:source.model,speed,distanceM:gap,level,pan:0.91*dx/Math.max(3,gap)};
+      best={id,type,model:source.model,engineOff,speed,distanceM:gap,level,pan:0.91*dx/Math.max(3,gap)};
     }
     if(players) for(const player of players) {
       if (player.mode==='car' || player.mode==='transport') consider(player,
@@ -363,7 +365,7 @@
       const cabin = type === 'car' || type === 'van' || type === 'tractor';
       // Slot names keep another car of the same model from retuning
       // the driver's engine or tyre loops. No new audio nodes per frame.
-      const exterior=neighbour && type && engines[remote.type];
+      const exterior=neighbour && !remote.engineOff && type && engines[remote.type];
       const otherCar=exterior && remote.type==='car' && cars[remote.model];
       const nextPass=exterior ? otherCar?.[0] || exterior[0] : null;
       if (passingMotor && passingMotor!==nextPass) bed(passingMotor,0,1,0,'outside');
@@ -389,7 +391,7 @@
         aim(harmonic.pan.pan,bearing,0.07);
       }
       const vehicle = distant ? remote.type : type;
-      const profile = engineOff && !distant ? null : profiles[vehicle];
+      const profile = (distant ? remote.engineOff : engineOff) ? null : profiles[vehicle];
       const spec = profile && engines[vehicle];
       const modelId = distant ? remote.model : model;
       const car = vehicle === 'car' && profile && Object.hasOwn(cars,modelId) && cars[modelId];

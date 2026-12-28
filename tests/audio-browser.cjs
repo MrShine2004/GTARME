@@ -169,9 +169,9 @@ async function main() {
           .reduce((a,v)=>a+v*v,0)/48000));
         return {rms,peak:data.reduce((a,v)=>Math.max(a,Math.abs(v)),0)};
       }
-      async function pass(cabin) {
+      async function pass(cabin,engineOff=false) {
         const c=new OfflineAudioContext(2,48000*3,48000), m=GameAudio.create(c);
-        const car={id:'npc',npcDriver:'driver',model:'vaz2107',type:'car',speed:14,y:3};
+        const car={engineOff,id:'npc',npcDriver:'driver',model:'vaz2107',type:'car',speed:14,y:3};
         const update=i=>{
           car.x=(i-15)*1.4;
           const remote=GameAudio.nearbyMotor({x:0,y:0},1,null,[car],car.id);
@@ -201,15 +201,16 @@ async function main() {
       const urls=new Set(loaded.map(x=>x[0]));
       const missing=Array.from(document.querySelectorAll('option'),o=>'sfx-'+o.value+'.mp3').filter(url=>!urls.has(url));
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
-      return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true)};
+      return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true),coast:await pass(false,true)};
     })()`);
     console.log('Drive through gears',result.drive);
     assert(result.drive.peak<1 && result.drive.rms.every(x=>x>0));
-    console.log('Passing NPC, RMS before/after/total and peak',result.street,result.cabin);
-    for(const [left,right] of [result.street,result.cabin]){
+    console.log('Passing NPC, RMS before/after/total and peak',result.street,result.cabin,result.coast);
+    for(const [left,right] of [result.street,result.cabin,result.coast]){
       assert(left[0]>2*right[0] && right[1]>2*left[1], 'pan travels across the listener');
       assert(left[3]<1 && right[3]<1 && left[2]>0 && right[2]>0, 'audible without clipping');
     }
+    assert(result.coast[0][2]<result.street[0][2],'a coasting vehicle retains road hiss without its engine');
     assert(result.cabin[0][2]<result.street[0][2],'closed cabin attenuates passing traffic');
     assert.deepEqual(result.missing,[]);
     assert.deepEqual(errors,[]);

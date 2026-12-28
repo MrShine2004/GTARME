@@ -47,6 +47,20 @@ function ride(type, surface, conditions) {
   return speed;
 }
 
+test('a van coasts without power, can brake and needs a restart to reverse', () => {
+  const { actors, drive } = mount('van','asphalt');
+  drive(4,'up');
+  const speed = actors.active.speed;
+  actors.active.engineOff = true;
+  drive(1,'up');
+  assert(actors.active.speed > 0 && actors.active.speed < speed);
+  drive(3,'down');
+  assert.equal(actors.active.speed,0);
+  actors.active.engineOff = false;
+  drive(1,'down');
+  assert(actors.active.speed < 0);
+});
+
 test('motorcycles steer, brake, and dismount, with distinct road and dirt speeds', () => {
   const scooter = ride('scooter', 'asphalt');
   const enduro = ride('motorcycle', 'asphalt');

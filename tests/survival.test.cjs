@@ -914,10 +914,28 @@ test('survival drivers and passengers share only their own room fleet and server
     Object.assign(room.members.get(id), { x: car.x, y: car.y, inside: null });
   }
   const sendRide = (id, item, seat) => run(id, 'ride', { item, seat, vehicleId: car.id });
+  run('driver','flashlight');
+  const lamp=()=>service.sync('passenger',{},now,true).team.find(actor=>actor.id==='driver').flashlightOn;
+  assert.equal(lamp(),true);
+  run('driver','flashlight');
+  assert.equal(lamp(),false);
   assert.equal(sendRide('driver', 'claim', 0).self.seat, 0);
   assert.equal(sendRide('passenger', 'board', 1).self.seat, 1);
   assert.equal(sendRide('contender', 'board', 1).self.seat, undefined);
   assert.equal(sendRide('contender', 'claim', 0).self.vehicle, undefined);
+  const switches = (id) => {
+    const vehicle=service.sync(id,{},now,true).vehicles.find(v=>v.id===car.id);
+    return [vehicle.engineOff,vehicle.headlightsOff];
+  };
+  run('driver','engine');
+  assert.deepEqual(switches('passenger'),[true,false]);
+  run('driver','headlights');
+  run('passenger','engine');
+  run('passenger','headlights');
+  assert.deepEqual(switches('passenger'),[true,true]);
+  assert.deepEqual(switches('contender'),[true,true]);
+  run('driver','engine');
+  assert.deepEqual(switches('passenger'),[false,true]);
   const start = { x: car.x, y: car.y };
   const fuel = car.fuel;
   for (let tick = 0; tick < 28; tick++) {
@@ -935,8 +953,42 @@ test('survival drivers and passengers share only their own room fleet and server
   service.leave('driver');
   assert.equal(car.driver, null);
   assert.equal(sendRide('passenger', 'take-wheel', 0).self.seat, 0);
+  assert.deepEqual(switches('passenger'),[false,true]);
+  run('passenger','headlights');
+  assert.deepEqual(switches('passenger'),[false,false]);
   service.leave('passenger');
   assert(!car.driver && !Object.keys(car.passengers).length);
+});
+
+test('van lamps extend both occupants’ night vision within the beam, never through walls', () => {
+  const service = new Survival();
+  let serial = 0;
+  const run = (id, action, options) => service.sync(id, {
+    survivalCommand: { id: String(++serial), action, ...options },
+  }, 30000, true);
+  const initial = run('driver','create');
+  run('guest','join',{code:initial.code});
+  const room = service.membership.get('driver');
+  const van = [...room.fleet.vehicles.values()].find(v=>v.type==='van');
+  assert(van);
+  van.angle=0;
+  for (const id of ['driver','guest']) Object.assign(room.members.get(id),
+    {x:van.x,y:van.y,angle:0,inside:null,visibility:0.45});
+  run('driver','ride',{item:'claim',vehicleId:van.id});
+  run('guest','ride',{item:'board',seat:1,vehicleId:van.id});
+  let blocked=false;
+  room.area={...room.area,wall:()=>blocked?12:null};
+  room.zombies=[0,24].map((dy,id)=>({id:id+100,x:van.x+42,y:van.y+dy,health:2,inside:null,angle:0}));
+  const seen=id=>service.snapshot(room,room.members.get(id)).zombies.map(z=>z.id);
+  run('driver','engine');
+  assert.equal(van.engineOff,true);
+  assert.deepEqual(seen('driver'),[100]);
+  assert.deepEqual(seen('guest'),[100]);
+  run('driver','headlights');
+  assert.deepEqual(seen('guest'),[]);
+  run('driver','headlights');
+  blocked=true;
+  assert.deepEqual(seen('driver'),[]);
 });
 
 test('opening a shutter reveals the correct actor to both players without opening the door', () => {
