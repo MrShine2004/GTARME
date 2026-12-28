@@ -4483,7 +4483,16 @@
     if (!full || !google && !googleOnly) {
       if (!online || satelliteOverlays.roads) paintMapRoads(ctx, box, scale, districtView, full && metersPerPixel > 8);
       paintFerryRoutes(ctx, scale);
-      if (full) paintBoundary(ctx, scale);
+      if (full && scale<1) paintBoundary(ctx, scale);
+      if (full && scale>=0.65 && (!online && !photo.length || satelliteOverlays.buildings || satelliteOverlays.outlines)) {
+        const textured=online || photo.length>0;
+        ctx.save();
+        for(const b of localBuildings(box)) {
+          if(textured)paintBuildingFootprint(ctx,b,satelliteOverlays.buildings);
+          else paintBuilding(ctx,b);
+        }
+        ctx.restore();
+      }
     }
     window.BattleUI.paintZones(ctx, survivalWorld?.battle, box, scale);
     const flight = survivalWorld?.battle?.flight;
@@ -4735,11 +4744,17 @@
     fitDistrict();
   }
 
+  // A fixed multiple of a fitted region made small cities zoom much
+  // closer than the Volga. Match the survey's street scale everywhere.
+  function mapZoomLimit(box=overview.getBoundingClientRect()) {
+    const fit=mapTransform(box.width,box.height,true).scale/overviewView.zoom;
+    return fit>0 ? Math.max(1,48/fit) : 1;
+  }
   function zoomDistrict(factor, point) {
     const box = overview.getBoundingClientRect();
     const oldScale = mapTransform(box.width, box.height, true).scale;
     if (oldScale <= 0) return;
-    const maxZoom = survivalWorld ? 512 : 128;
+    const maxZoom = mapZoomLimit(box);
     const zoom = clamp(overviewView.zoom * factor, 1, maxZoom);
     if (zoom === overviewView.zoom) return;
     if (zoom === 1) {
@@ -4748,11 +4763,11 @@
     }
     const offsetX = point ? point.x - box.width / 2 : 0;
     const offsetY = point ? point.y - box.height / 2 : 0;
-    const fromFit = !survivalWorld && !googleOnly && overviewView.zoom === 1 && !point;
+    const fromFit = !survivalWorld && !googleOnly && overviewView.zoom === 1 && !point && overviewArea===locations.primary;
     const focus = fromFit ? pickedPlace() || car : overviewView;
     const nextScale = oldScale * zoom / overviewView.zoom;
     overviewView.zoom = zoom;
-    mapZoomOut.disabled = false;
+    mapZoomOut.disabled = zoom<=1;
     mapZoomIn.disabled = zoom >= maxZoom;
     panMap(focus.x + offsetX * (1 / oldScale - 1 / nextScale),
       focus.y + offsetY * (1 / oldScale - 1 / nextScale));
@@ -5113,7 +5128,7 @@
     showRegion(locations.locate(site.x, site.y));
     overviewView.zoom = Math.max(32, overviewView.zoom);
     mapZoomOut.disabled = false;
-    mapZoomIn.disabled = overviewView.zoom >= 128;
+    mapZoomIn.disabled = overviewView.zoom >= mapZoomLimit();
     panMap(site.x, site.y);
     const approach = Number.isFinite(site.shoreX) && Number.isFinite(site.shoreY) ? { x: site.shoreX, y: site.shoreY } : site;
     if (!teleportLocked()) {
@@ -5314,9 +5329,9 @@
     finishSurvey();setMap(true);showRegion(area);
     const box=overview.getBoundingClientRect();
     const base=mapTransform(box.width,box.height,true).scale/overviewView.zoom;
-    overviewView.zoom=clamp(pose.zoom/base,1,survivalWorld?512:128);
+    overviewView.zoom=clamp(pose.zoom/base,1,mapZoomLimit(box));
     mapZoomOut.disabled=overviewView.zoom<=1;
-    mapZoomIn.disabled=overviewView.zoom>=(survivalWorld?512:128);
+    mapZoomIn.disabled=overviewView.zoom>=mapZoomLimit(box);
     panMap(pose.x,pose.y);
   }
   byId('surveyMap').addEventListener('click',planningMap);
@@ -5662,9 +5677,9 @@
       const screen = overview.getBoundingClientRect();
       const base = mapTransform(screen.width, screen.height, true).scale / overviewView.zoom;
       const fitted = Math.min(screen.width, screen.height) / 1100;
-      overviewView.zoom = base > 0 ? clamp(fitted * 0.80 / base, 1, 512) : 1;
+      overviewView.zoom = base > 0 ? clamp(fitted * 0.80 / base, 1, mapZoomLimit(screen)) : 1;
       mapZoomOut.disabled = overviewView.zoom === 1;
-      mapZoomIn.disabled = overviewView.zoom === 512;
+      mapZoomIn.disabled = overviewView.zoom >= mapZoomLimit(screen);
       panMap(focus.x, focus.y);
     } else if (nextOpen) redrawOverview();
     else {
@@ -6762,9 +6777,8 @@
   canvas.addEventListener('wheel', (event) => {
     if (mapOpen || settingsOpen || !inventoryPanel.hidden || !event.deltaY) return;
     event.preventDefault();
-    const mode=activeActor()===pedestrian?camera.walkingMode:camera.mode;
-    if(event.deltaY>0 && mode===0 && !crossing && !gameMenu.open)openSurvey();
-    else changeCamera(event.deltaY < 0 ? 1 : -1);
+    // Wheel inertia must never switch screens or interrupt driving.
+    changeCamera(event.deltaY < 0 ? 1 : -1);
   }, { passive: false });
 
   document.addEventListener('keydown', (event) => {
@@ -7054,9 +7068,9 @@
       choosePlace(place);
       const screen=overview.getBoundingClientRect();
       const base=mapTransform(screen.width,screen.height,true).scale/overviewView.zoom;
-      overviewView.zoom=clamp(Math.min(screen.width,screen.height)/2200/base,1,128);
+      overviewView.zoom=clamp(Math.min(screen.width,screen.height)/2200/base,1,mapZoomLimit(screen));
       mapZoomOut.disabled=overviewView.zoom<=1;
-      mapZoomIn.disabled=overviewView.zoom>=128;
+      mapZoomIn.disabled=overviewView.zoom>=mapZoomLimit(screen);
       panMap(place.x,place.y);
     }
     redrawOverview();

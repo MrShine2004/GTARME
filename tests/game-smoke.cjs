@@ -35,7 +35,7 @@ class Element {
     this.children=[];
     this.textContent='';
     this.value=id==='carColor'?'#25282b':id==='trafficDensity'?'35':'';
-    this.hidden=['mapPanel','settingsPanel','ferryPrompt'].includes(id);
+    this.hidden=['surveyPanel','mapPanel','settingsPanel','ferryPrompt'].includes(id);
   }
   addEventListener(type,handler) { if (!this.events.has(type)) this.events.set(type,[]);this.events.get(type).push(handler); }
   dispatch(type,event={}) { for(const handler of this.events.get(type)||[]) handler({ preventDefault(){}, target:this, ...event }); }
@@ -422,6 +422,9 @@ assert.equal(game.traffic.vehicles.length,0);
 assert.equal(elements.trafficDensityValue.textContent,'0 %');
 elements.closeSettingsButton.dispatch('click');
 assert(!elements.settingsPanel.open);
+for(let i=0;i<22;i++)elements.gameCanvas.dispatch('wheel',{deltaY:155});
+assert.equal(game.camera.mode,0);
+assert(elements.surveyPanel.hidden && !elements.mapPanel.open,'scrolling past the limit stays in gameplay');
 down('KeyM');run(3);
 assert(!elements.surveyPanel.hidden);
 down('KeyM');run(2);
@@ -447,6 +450,13 @@ assert(game.roadClearance(car.x,car.y)<0&&game.dry(car.x,car.y));
 elements.mapButton.dispatch('click');run(2);
 elements.mapZoomIn.dispatch('click');run(2);
 assert(game.overviewView.zoom>1,'zoom in');
+const oldZoom=game.overviewView.zoom;
+for(let i=0;i<18;i++)elements.mapZoomIn.dispatch('click');
+assert.equal(game.mapTransform(800,620,true).scale,48,'street scale in a large region');
+assert(elements.mapZoomIn.disabled && elements.mapPanel.open);
+elements.mapZoomOut.dispatch('click');
+assert(!elements.mapZoomIn.disabled && elements.mapPanel.open);
+game.overviewView.zoom=oldZoom;
 const p=game.travelPosition(target);
 const transform=game.mapTransform(800,620,true);
 const click={x:p.x*transform.scale+transform.left, y:p.y*transform.scale+transform.top};
