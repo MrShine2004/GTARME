@@ -899,8 +899,6 @@
           graphics.treeDetail, opacity*0.94, camera.zoom*ratio);
       }
       art.drawTree(view, tree.x, tree.y-rise, conifer ? tree.size*0.66 : tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
-      if (festival && opacity===1 && camera.zoom*ratio>2 && Math.abs(Math.round(tree.x+tree.y))%7===0)
-        window.Festivals.emblem(view,festival.shape,tree.x,tree.y-rise,Math.min(1.05,tree.size*0.55),festival.colors[1]);
     }
     while (next < airborne.length) airborne[next++].paint();
   }

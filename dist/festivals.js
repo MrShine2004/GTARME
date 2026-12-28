@@ -71,6 +71,7 @@
   }
 
   function emblem(ctx, shape, x, y, size, color) {
+    if(shape==='tree')return; // New Year uses the facade string and lit event ring.
     ctx.save();
     ctx.translate(x,y);
     ctx.scale(size,size);
@@ -78,18 +79,7 @@
     ctx.lineWidth = 0.13;
     ctx.fillStyle = color;
     ctx.beginPath();
-    if (shape === 'tree') {
-      ctx.fillStyle = '#18765a';
-      for (let i=0; i<3; i++) {
-        const w = 1-i*0.19, h = 0.94-i*0.61;
-        ctx.moveTo(-w,h); ctx.lineTo(0,h-1.28); ctx.lineTo(w,h); ctx.closePath();
-      }
-      ctx.fill(); ctx.stroke();
-      for (const [px,py,tint] of [[0,-1.46,'#ffe466'],[-0.36,0,'#ff6161'],[0.43,0.65,'#82edff'],[-0.3,0.7,'#fff4be']]) {
-        ctx.fillStyle=tint;ctx.beginPath();ctx.arc(px,py,0.17,0,Math.PI*2);ctx.fill();
-      }
-      ctx.restore(); return;
-    } else if (shape === 'lantern' || shape === 'pumpkin') {
+    if (shape === 'lantern' || shape === 'pumpkin') {
       ctx.fillRect(-0.3,-1.1,0.6,2.2);
       ctx.ellipse(0,0,shape==='lantern'?0.73:1,0.86,0,0,Math.PI*2);
     } else if (shape === 'flag') {
