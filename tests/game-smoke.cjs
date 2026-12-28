@@ -454,6 +454,8 @@ const oldZoom=game.overviewView.zoom;
 for(let i=0;i<18;i++)elements.mapZoomIn.dispatch('click');
 assert.equal(game.mapTransform(800,620,true).scale,48,'street scale in a large region');
 assert(elements.mapZoomIn.disabled && elements.mapPanel.open);
+run(3);
+assert.match(elements.overviewMapScale.textContent,/ [12] м$/);
 elements.mapZoomOut.dispatch('click');
 assert(!elements.mapZoomIn.disabled && elements.mapPanel.open);
 game.overviewView.zoom=oldZoom;

@@ -63,6 +63,18 @@ async function main() {
     const metrics=(width,height)=>command('Emulation.setDeviceMetricsOverride',{width,height,mobile:width<1000,deviceScaleFactor:1});
     await command('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('hm-drive-imagery','vector')"});
     await command('Emulation.setTouchEmulationEnabled',{enabled:true});
+    if(process.env.QUICK_RELIEF && !process.env.QUICK_GOOGLE)
+      await command('Page.addScriptToEvaluateOnNewDocument',{source:`
+        Object.defineProperty(window,'YandexImagery',{configurable:true,set(api){
+          const create=api.create;
+          api.create=(host,...args)=>{
+            const layer=create(host,...args);
+            const set=layer.setMap;
+            layer.setMap=map=>{if(host.id==='satelliteWorld')window.testYandex=map;set(map);};
+            return layer;
+          };
+          Object.defineProperty(window,'YandexImagery',{value:api});
+        }});`});
     await metrics(390,844);
     await command('Page.navigate',{url});
     await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
@@ -82,10 +94,15 @@ async function main() {
       }
       const player=async()=> (await (await fetch(url+'multiplayer')).json()).players[0];
       const origin=await player();
-      await evaluate("worldDepth.value='terrain';worldDepth.dispatchEvent(new Event('change'))");
+      await evaluate("worldDepth.value='auto';worldDepth.dispatchEvent(new Event('change'))");
       await key('KeyM');
       await sleep(1800);
-      assert(await evaluate("!surveyPanel.hidden"));
+      assert(await evaluate("!surveyPanel.hidden && !surveyTilt.hidden"));
+      if(await evaluate("surveyTilt.textContent==='0°'")){
+        await evaluate("surveyTilt.click()");
+        await until(()=>evaluate("surveyTilt.textContent==='15°'"));
+        assert.equal(await evaluate("cameraTilt.value"),'0','map tilt is separate from driving');
+      }
       const settleGoogle=async()=>{
         if(!process.env.QUICK_GOOGLE)return;
         await sleep(6000);
@@ -269,13 +286,18 @@ async function main() {
         await shot(provider==='Google'?'google-drive':'drive');
         if(process.env.QUICK_TIMINGS){
           try{
-            for(const rate of [1,4]){
+            const profiles=process.env.QUICK_RELIEF?[[1,0],[1,3],[4,3],[4,0]]:[[1,null],[4,null]];
+            for(const [rate,relief] of profiles){
+              if(relief!==null) {
+                await evaluate("heightFactor.value='"+relief+"';heightFactor.dispatchEvent(new Event('change'))");
+                await sleep(300);
+              }
               await command('Emulation.setCPUThrottlingRate',{rate});
               const timing=await evaluate(`new Promise(resolve=>{
                 const gaps=[]; let first,last,missing=0,fastest=0,moving=0;
                 function frame(t){
                   first??=t;
-                  if(!googleWorld.classList.contains('is-active')) missing++;
+                  if(!googleWorld.classList.contains('is-active') && !satelliteWorld.classList.contains('is-active')) missing++;
                   const speed=Number(speedValue.textContent);
                   fastest=Math.max(fastest,speed);
                   if(speed>2) moving++;
@@ -287,9 +309,9 @@ async function main() {
                 }
                 requestAnimationFrame(frame);
               })`);
-              if(provider==='Google') assert.equal(timing.missing,0,'online map stays active throughout the drive');
+              if(provider==='Google' || provider==='Yandex') assert.equal(timing.missing,0,'online map stays active throughout the drive');
               else delete timing.missing;
-              console.log(provider,'gas held, CPU slowdown x'+rate,timing);
+              console.log(provider,'gas held, CPU slowdown x'+rate,'terrain',relief,timing);
               assert(timing.moving>timing.frames*0.8,'drive must be moving during the benchmark');
             }
           }finally{await command('Emulation.setCPUThrottlingRate',{rate:1});}
@@ -298,6 +320,85 @@ async function main() {
         await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
         if(process.env.QUICK_TIMINGS) await evaluate('explorationToggle.click()');
       }
+    }
+    if(process.env.QUICK_RELIEF) {
+      const google=!!process.env.QUICK_GOOGLE;
+      const provider=google?'google':'yandex';
+      const host=google?'googleWorld':'satelliteWorld';
+      const active=host+".classList.contains('is-active')";
+      await evaluate("worldDepth.value='terrain';worldDepth.dispatchEvent(new Event('change'));heightFactor.value='3';imageryMode.value='"+(google?'google':'auto')+"';imageryMode.dispatchEvent(new Event('change'))");
+      try {await until(()=>evaluate(active),55000);}
+      catch(e){console.log('Layer',await evaluate("worldSatelliteStatus.textContent"));throw e;}
+      const setTilt=value=>evaluate("cameraTilt.value='"+value+"';cameraTilt.dispatchEvent(new Event('change'))");
+      await setTilt(35);
+      await sleep(2200);
+      const settle=async()=>{
+        await until(()=>evaluate(active+" && worldSurface.style.filter.includes('reliefProjection')"),30000);
+        if(!google)await until(()=>evaluate(`(()=>{
+          let ready=0,total=0;
+          function count(layer){
+            if(!layer.getTileStatus)return layer.each?.(count);
+            const s=layer.getTileStatus();
+            ready+=s.readyTileNumber;total+=s.totalTileNumber;
+          }
+          testYandex.layers.each(count);
+          return total>0 && ready>=total*0.95 && satelliteWorld.classList.contains('is-active');
+        })()`),30000);
+      };
+      await settle();
+      console.log('Mobile field',await evaluate("[worldSurface.style.filter,reliefShift.getAttribute('scale'),worldSatelliteStatus.textContent]"));
+      if(!google) console.log('Yandex coverage',await evaluate(`(async()=>{
+        const m=window.testYandex;
+        const reports=[];
+        function layer(l){if(l.getTileStatus)reports.push([l.getTileStatus(),l.getZoomRange?.(m.getCenter())]);else l.each?.(layer);}
+        m.layers.each(layer);
+        return JSON.stringify([m.getZoom(),m.zoomRange.getCurrent(),await m.zoomRange.get(m.getCenter()),await Promise.all(reports.map(async([s,r])=>[s,r&&await r]))]);
+      })()`));
+      await shot('relief-'+provider+'-mobile');
+      if(process.env.QUICK_TIMINGS){
+        await drive(google?'Google':'Yandex');
+        await evaluate("heightFactor.value='3';heightFactor.dispatchEvent(new Event('change'))");
+      }
+      await metrics(1180,720);
+      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await setTilt(0);
+      await sleep(1100);
+      assert.equal(await evaluate('worldSurface.style.filter'),'');
+      await command('Input.dispatchMouseEvent',{type:'mousePressed',x:440,y:410,button:'right',buttons:2,clickCount:1});
+      await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:440,y:225,button:'right',buttons:2});
+      await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:440,y:225,button:'right',clickCount:1});
+      await sleep(1200);
+      assert.equal(await evaluate("cameraTilt.value"),'35');
+      assert.equal(await evaluate("localStorage.getItem('hm-camera-tilt')"),'35');
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:'m',code:'KeyM'});
+      await command('Input.dispatchKeyEvent',{type:'keyUp',key:'m',code:'KeyM'});
+      await sleep(5000);
+      try {await settle();}
+      catch(err) {
+        console.log('Overview load failure',await evaluate("worldSatelliteStatus.textContent"));
+        await shot('relief-'+provider+'-delayed');
+        throw err;
+      }
+      console.log('Overview field',await evaluate("[surveyInfo.textContent,worldSurface.style.filter,reliefShift.getAttribute('scale'),worldSatelliteStatus.textContent]"));
+      await shot('relief-'+provider);
+      await evaluate("heightFactor.value='0';heightFactor.dispatchEvent(new Event('change'))");
+      await until(()=>evaluate("!worldSurface.style.filter"),2400);
+      await shot('relief-'+provider+'-flat');
+      await evaluate("surveyMap.click()");
+      await until(()=>evaluate("mapPanel.open"));
+      await evaluate("for(let i=0;i<20;i++)mapZoomIn.click()");
+      await until(()=>evaluate("mapZoomIn.disabled && mapPanel.open && /[12] м$/.test(overviewMapScale.textContent)"),5000);
+      await until(()=>evaluate((google?'googleOverview':'satelliteOverview')+".classList.contains('is-active')"),40000);
+      await sleep(1200);
+      await shot('relief-'+provider+'-street');
+      await evaluate("closeMapButton.click()");
+      await until(()=>evaluate("!mapPanel.open && surveyPanel.hidden"));
+      for(let i=0;i<18;i++)await command('Input.dispatchMouseEvent',{type:'mouseWheel',x:502,y:340,deltaX:0,deltaY:125});
+      await sleep(350);
+      assert(await evaluate("!mapPanel.open && surveyPanel.hidden"),'wheel at the driving limit never opens a map');
+      assert.deepEqual(errors,[]);
+      console.log('Satellite view and RMB tilt passed',provider);
+      return;
     }
     if (process.env.QUICK_GOOGLE) {
       // Opt in explicitly. A local fallback is not evidence that the SDK worked.
@@ -309,7 +410,7 @@ async function main() {
         await evaluate(`for(let i=0;i<${step};i++)zoomInButton.click()`);
         await sleep(1800);
         const info=await evaluate(`(()=>{
-          const screen=googleWorld.parentElement;
+          const screen=googleWorld.closest('main');
           const credits=Array.from(googleWorld.querySelectorAll('a[href],.gm-style-cc'),a=>a.getBoundingClientRect())
             .filter(r=>r.width>0 && r.height>0 && r.bottom>innerHeight-30);
           return {width:credits.find(r=>r.left<80)?.width, on:googleWorld.classList.contains('is-active'),
