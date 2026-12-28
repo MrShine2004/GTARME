@@ -69,8 +69,17 @@
   heightFactor.addEventListener('change',()=>storePreference('hm-height-factor',heightFactor.value));
   const tiltInput = byId('cameraTilt');
   const storedTilt = readPreference('hm-camera-tilt');
-  tiltInput.value = ['15','25','35'].includes(storedTilt) ? storedTilt : '0';
-  tiltInput.addEventListener('change', () => storePreference('hm-camera-tilt', tiltInput.value));
+  const tiltValue = byId('tiltValue');
+  function setTilt(value) {
+    tiltInput.value=String(Math.max(0,Math.min(35,Math.round(Number(value)||0))));
+    tiltValue.textContent=tiltInput.value+'°';
+  }
+  setTilt(storedTilt);
+  tiltInput.addEventListener('input',()=>setTilt(tiltInput.value));
+  tiltInput.addEventListener('change', () => {
+    setTilt(tiltInput.value);
+    storePreference('hm-camera-tilt', tiltInput.value);
+  });
   tiltInput.disabled = depthSelect.value === 'flat';
   depthSelect.addEventListener('change', () => {
     tiltInput.disabled = depthSelect.value === 'flat';
@@ -1021,7 +1030,14 @@
     }
     return null;
   }
-  const terrainMesh = window.TerrainMesh.create(canvas, groundHeight, metersPerUnit);
+  const terrainMesh = window.TerrainMesh.create(canvas, groundHeight, metersPerUnit, {
+    stage:byId('worldSurface'),field:byId('reliefField'),shift:byId('reliefShift')
+  });
+  function projectGround(enabled,box,pose,bearing,online,now) {
+    const rise=projection.lift*Number(heightFactor.value);
+    terrainMesh.render(enabled && rise>0 && (!online || terrainMesh.satellite),box,pose,rise,bearing,
+      online ? {now,width:viewportWidth,height:viewportHeight,economy:compactTouch || graphics===graphicsProfiles.performance} : null);
+  }
   const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
   const measuredRadiance = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
   // Outside VIIRS coverage estimate urban glow only from loaded features.
@@ -3435,13 +3451,13 @@
     const centerX = canvas.width / 2;
     const centerY = canvas.height * (viewportWidth < 580 ? 0.49 : 0.53);
     const left = camera.x - centerX / zoomRatio;
-    // A provider map is an independent DOM renderer. Its local tangent plane
-    // and all ground-anchored overlays must use the exact same scale.
+    // Apply height once. Only fall back to an average grade when the
+    // browser cannot project a composited scene.
     const degrees = depthSelect.value === 'flat' ? 0 : Number(tiltInput.value);
     const reliefMode = !altitude && (depthSelect.value === 'terrain' ||
-      depthSelect.value === 'auto' && volumeEnabled());
+      depthSelect.value === 'auto' && degrees>0);
     const netMap = drivingSatellite.active || googleDriving.active;
-    const gradeY = reliefMode && netMap && degrees ? groundGrade(camera.x,camera.y)?.y || 0 : 0;
+    const gradeY = reliefMode && netMap && !terrainMesh.satellite && degrees ? groundGrade(camera.x,camera.y)?.y || 0 : 0;
     terrainSlope += (gradeY-terrainSlope) * (jump ? 1 : 1-Math.exp(-cameraElapsed*5));
     projection = window.WorldVolume.cameraProjection(degrees, reliefMode && netMap ? terrainSlope * Number(heightFactor.value) : 0);
     const zoomY = zoomRatio * projection.scaleY;
@@ -3458,7 +3474,7 @@
       else googleDriving.update(googleType(), imageryCamera);
     }
     const online = drivingSatellite.active || googleDriving.active;
-    projectTerrain = reliefMode && degrees > 0 && !online && !googleOnly && depthSelect.value === 'terrain';
+    projectTerrain = reliefMode && degrees>0 && (online || !googleOnly);
     if (!online && !googleOnly && imageryMode !== 'vector' && fallbackDue(performance.now(), worldFallbackAt)) {
       const margin = 384;
       localImagery.update([{ box: { left: left - margin, top: top - margin, right: endX + margin, bottom: endY + margin },
@@ -5479,7 +5495,7 @@
     const lighting=window.WeatherView.lighting(conditions,sun);
     const direct=lighting.direct;
     const factor=Number(heightFactor.value);
-    const slope=(!canOrbit() && factor && p.tilt && span<1800)?groundGrade(p.x,p.y)?.y||0:0;
+    const slope=(!canOrbit() && !terrainMesh.satellite && factor && p.tilt && span<1800)?groundGrade(p.x,p.y)?.y||0:0;
     projection=window.WorldVolume.cameraProjection(p.tilt,slope*factor);
     camera.x=p.x;camera.y=p.y;camera.zoom=p.zoom;
     const z=p.zoom*ratio,sy=projection.scaleY;
@@ -5598,8 +5614,8 @@
       if(!compactTouch)view.drawImage(bank,-W*0.7*(1-drift),-H*0.45*drift,1.9*W,2*H);
       view.globalAlpha=1;
     }
-    terrainMesh.render(Boolean(factor && volumeEnabled() && !online && !googleOnly && p.tilt>0.1 && span<28000),
-      plane,p,projection.lift*factor,p.yaw);
+    projectGround(volumeEnabled() && depthSelect.value!=='models' && (online || !googleOnly) &&
+      p.tilt>0.1 && span<28000,plane,p,p.yaw,online,now);
     if(now-s.lastStatus>100||!s.lastStatus) {
       s.lastStatus=now;
       const elevation=groundHeight(p.x,p.y);
@@ -6719,7 +6735,7 @@
       }
     }
 
-    terrainMesh.render(projectTerrain && !mapOpen && Number(heightFactor.value)>0, scene, camera, projection.lift*Number(heightFactor.value));
+    projectGround(projectTerrain && !mapOpen,scene,camera,0,drivingSatellite.active || googleDriving.active,now);
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
@@ -6980,14 +6996,38 @@
     }
   }
 
+  let tiltDrag=null;
+  function finishTilt(event) {
+    if(!tiltDrag || (event.pointerId!=null && event.pointerId!==tiltDrag.id))return;
+    const id=tiltDrag.id;
+    tiltDrag=null;
+    if(canvas.hasPointerCapture?.(id))canvas.releasePointerCapture(id);
+    storePreference('hm-camera-tilt',tiltInput.value);
+    canvas.classList.remove('tilting');
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,finishTilt);
+  window.addEventListener('blur',finishTilt);
+  canvas.addEventListener('contextmenu',event=>event.preventDefault());
   document.addEventListener('pointermove', (event) => {
+    if(tiltDrag && tiltDrag.id===event.pointerId) {
+      if(!(event.buttons&2) || tiltInput.disabled || mapOpen || settingsOpen)return finishTilt(event);
+      setTilt(tiltDrag.angle+(tiltDrag.y-event.clientY)*0.22);
+      return;
+    }
     if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
     aimPointer = { x: event.clientX, y: event.clientY };
     if (playerMode === 'foot') aimPedestrianAt(event.clientX, event.clientY);
   });
   canvas.addEventListener('pointerdown', (event) => {
     canvas.focus();
-    if (playerMode !== 'foot' || event.button !== 0) return;
+    if(event.button===2 && !tiltInput.disabled && !mapOpen && !settingsOpen && !gameMenu.open) {
+      event.preventDefault();
+      tiltDrag={id:event.pointerId,y:event.clientY,angle:Number(tiltInput.value)};
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add('tilting');
+      return;
+    }
+    if (tiltDrag || playerMode !== 'foot' || event.button !== 0) return;
     aimPointer = { x: event.clientX, y: event.clientY };
     aimPedestrianAt(event.clientX, event.clientY);
     fireWeapon();

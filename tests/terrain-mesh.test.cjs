@@ -80,3 +80,42 @@ test('wheel heights drive pitch and bank symmetrically, DEM seams fall back to t
     assert.equal(roll,0);
   }
 });
+
+test('online terrain projects independent elevations with matching inverse input and a bounded mobile field',()=>{
+  const window={CSS:{supports:()=>true}};
+  const stage={style:{}};
+  let fields=0, samples=0, errors;
+  const field={addEventListener(type,fn){errors=fn;},setAttribute(){fields++;}};
+  const shift={setAttribute(key,value){this[key]=Number(value);}};
+  const texture={getContext:()=>({
+    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}
+  }),toDataURL:()=>''};
+  vm.runInNewContext(fs.readFileSync('dist/terrain-mesh.js','utf8'),
+    {window,document:{createElement:()=>texture}});
+  const height=(x,y)=>{samples++;return 20+Math.sin((x-160)/40)*14;};
+  const mesh=window.TerrainMesh.create({style:{}},height,1,{stage,field,shift});
+  const box={left:0,right:320,top:0,bottom:240},camera={x:160,y:120};
+  const frame={now:0,width:1024,height:768,economy:false};
+  mesh.render(true,box,camera,0.7,0,frame);
+  assert.equal(stage.style.filter,'url(#reliefProjection)');
+  assert(shift.scale>1);
+  const left=mesh.unproject(0.3,0.5),right=mesh.unproject(0.7,0.5);
+  assert(left<0.47 && right>0.53,'valley and ridge project in opposite directions');
+  assert(Math.abs(mesh.unproject(0.5,0.5)-0.5)*768<0.5);
+  assert(Math.abs(mesh.unproject(0.7,0.99)-0.99)*768<0.5,'keep credits in place');
+  const before=samples;
+  for(let i=1;i<=100;i++)mesh.render(true,box,camera,0.7,0,{...frame,now:i*16});
+  assert.equal(samples,before,'no per-frame DEM pass when stationary');
+  assert.equal(fields,1);
+  mesh.render(true,box,camera,0.7,0,{...frame,economy:true});
+  assert.equal(texture.width,33);
+  assert.equal(texture.height,25);
+  assert(Math.abs(right-mesh.unproject(0.7,0.5))*768<1);
+  mesh.render(false);
+  assert.equal(stage.style.filter,'');
+  assert.equal(mesh.unproject(0.3,0.5),0.5);
+  mesh.render(true,box,camera,0.7,0,frame);
+  errors();
+  assert.equal(stage.style.filter,'');
+  assert.equal(mesh.satellite,false);
+});

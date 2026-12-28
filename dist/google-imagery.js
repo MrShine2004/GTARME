@@ -53,6 +53,7 @@
 
   function create(host, grid, onStatus) {
     let map, activeSlot, maxZoomService, previous, loadedView, surveyed, detailedAt;
+    const frame = () => host.parentElement?.id === 'worldSurface' ? host.parentElement.parentElement : host.parentElement;
     const renderers = new Map();
     let size, creditInset;
     let active = false, mode = null, loading = false, failed = false;
@@ -93,7 +94,7 @@
     function measureCredits() {
       creditFrame = 0;
       if (!activeSlot || !active) return;
-      const parent = host.parentElement;
+      const parent = frame();
       const area = parent.getBoundingClientRect();
       let left = 0, right = area.width, leftHeight = 0, rightHeight = 0;
       for (const element of activeSlot.element.querySelectorAll('a[href], .gm-style-cc')) {
@@ -127,7 +128,7 @@
     function setActive(value, stage, message) {
       active = value;
       host.classList.toggle('is-active', value);
-      host.parentElement?.classList.toggle('google-visible', value);
+      frame()?.classList.toggle('google-visible', value);
       if (value) queueCredits();
       if (stage) onStatus(stage, message);
     }
@@ -293,7 +294,7 @@
       const inset = Math.max(28, Math.ceil(25 * fitY));
       if (creditInset !== inset) {
         creditInset = inset;
-        host.parentElement?.style?.setProperty('--google-attribution-inset', `${inset}px`);
+        frame()?.style?.setProperty('--google-attribution-inset', `${inset}px`);
         queueCredits();
       }
       mode = type;

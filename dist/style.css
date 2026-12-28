@@ -91,6 +91,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   user-select: none;
 }
 
+#worldSurface { position:absolute; inset:0; overflow:hidden; }
 .game-canvas, .vignette {
   position: absolute;
   display: block;
@@ -103,6 +104,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .terrain-output { pointer-events: none; }
 .terrain-output[hidden] { display: none; }
 .game-canvas.is-foot-mode { cursor: crosshair; }
+.game-canvas.tilting { cursor: ns-resize; }
 
 .satellite-world {
   position: absolute;
@@ -120,7 +122,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 /* Keep the Google renderer visible to the browser while it prepares its first tiles. */
 .google-satellite:not(.is-active) { visibility: visible; opacity: 0; }
 .google-satellite.is-active { pointer-events: auto; }
-.game:has(#mapPanel[open]) > #googleWorld { opacity: 0; pointer-events: none; }
+.game:has(#mapPanel[open]) #googleWorld { opacity: 0; pointer-events: none; }
 .game.google-visible .mini-map-wrap { display: none; }
 #googleWorld .terrain-projection::after {
   content: "";
@@ -133,12 +135,14 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   background: linear-gradient(transparent, #0c1826 64%);
   opacity: var(--edge-darkness, 0);
 }
-.google-visible > :is(.game-canvas, .vignette, #overviewCanvas) {
+.google-visible > #worldSurface > .game-canvas,
+.google-visible > :is(.vignette, #overviewCanvas) {
   clip-path: inset(0 0 var(--credit-safe));
   --credit-safe: var(--google-attribution-inset, 28px);
   mask-image: linear-gradient(to top, transparent var(--credit-safe), #000 calc(var(--credit-safe) + 16px));
 }
-.google-visible.google-credit-gap > :is(.game-canvas, .vignette, #overviewCanvas) {
+.google-visible.google-credit-gap > #worldSurface > .game-canvas,
+.google-visible.google-credit-gap > :is(.vignette, #overviewCanvas) {
   /* The two controls differ in height. Dissolve the game's edge around
      each one without cutting a bright stripe across the road. */
   --l: var(--google-credit-left);

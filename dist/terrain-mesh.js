@@ -1,4 +1,4 @@
-// Project a textured elevation mesh only when the whole scene belongs to the game.
+// Orthographic terrain mesh shared by the WebGL and browser-composited scenes.
 (() => {
   'use strict';
   const columns = 32, rows = 24;
@@ -65,7 +65,95 @@
     };
   }
 
-  function create(canvas,height,metres) {
+  // Rasterise the inverse of the same orthographic DEM triangles used in WebGL.
+  // Only elevation offsets enter this texture. SDK imagery stays in its own
+  // renderer. One compositor pass projects the map and the transparent game.
+  function satelliteProjection(stage, field, shift) {
+    if(!stage || !field || !shift || !window.CSS?.supports?.('filter','url(#reliefProjection)'))return null;
+    let map, ctx, pixels, factor=0, previous, enabled=false;
+    let until=-Infinity, last, failed=false;
+    const texture=document.createElement('canvas');
+    function clear(){
+      if(enabled)stage.style.filter='';
+      enabled=false;last=null;
+    }
+    function disable(){clear();failed=true;}
+    field.addEventListener('error',disable);
+    function due(box, camera, rise, frame) {
+      if(failed)return false;
+      const {now,width,height,economy}=frame;
+      const depth=box.bottom-box.top, span=box.right-box.left;
+      if(last && height===last.h && width===last.w && economy===last.economy && rise===last.rise &&
+         Math.abs(depth/last.depth-1)<0.0001 && Math.abs(span/last.span-1)<0.0001) {
+        const change=Math.hypot(camera.x-last.x,camera.y-last.y);
+        if(change<Math.min(1,depth*0.001) || (now<until && change<depth*0.08))return false;
+      }
+      until=now+(economy?65:30);
+      last={x:camera.x,y:camera.y,depth,span,h:height,w:width,rise,economy};
+      return true;
+    }
+    function apply(inverse,frame) {
+      const {height,economy}=frame;
+      const w=economy?33:65, h=economy?25:49;
+      if(texture.width!==w || texture.height!==h){
+        texture.width=w;texture.height=h;
+        ctx=texture.getContext('2d');
+        pixels=ctx.createImageData(w,h);
+        map=new Float32Array(w*h);
+        previous=new Float32Array(w*h);
+        factor=0;
+      }
+      // Sample at texture pixel centres. Fade to an identity transform around
+      // provider credits and controls so their positions stay in screen space.
+      let peak=0,change=0;
+      const guard=Math.ceil(42*h/height)+1;
+      for(let j=0;j<h;j++) {
+        const v=(j+0.5)/h;
+        const fade=Math.max(0,Math.min(1,j/2,(h-j-guard)/3));
+        for(let i=0;i<w;i++){
+          const index=j*w+i;
+          const delta=fade*(inverse((i+0.5)/w,v)-v);
+          map[index]=delta;
+          peak=Math.max(peak,Math.abs(delta));
+          change=Math.max(change,Math.abs(delta-previous[index]));
+        }
+      }
+      if(peak*height<0.45) {
+        if(enabled)stage.style.filter='';
+        enabled=false;
+        return;
+      }
+      if(enabled && factor && change*height<(economy?0.48:0.23) && lastHeight===height)return;
+      // Keep a stable quantisation step even when a ridge enters the frame.
+      if(peak>factor*0.49 || peak<factor*0.19)factor=2**Math.ceil(Math.log2(peak*2.05));
+      const data=pixels.data;
+      for(let i=0;i<map.length;i++){
+        data[i*4]=128;data[i*4+1]=Math.round(127.5+map[i]*255/factor);
+        data[i*4+2]=0;data[i*4+3]=255;
+      }
+      previous.set(map);
+      lastHeight=height;
+      ctx.putImageData(pixels,0,0);
+      field.setAttribute('href',texture.toDataURL());
+      shift.setAttribute('scale',String(factor*height));
+      if(!enabled)stage.style.filter='url(#reliefProjection)';
+      enabled=true;
+    }
+    let lastHeight;
+    // Use the same centre samples, quantisation and interpolation for picking.
+    function unproject(x,y) {
+      if(!enabled||x<0||x>1||y<0||y>1)return y;
+      const w=texture.width,h=texture.height;
+      const u=Math.min(w-1,Math.max(0,x*w-0.5)),v=Math.min(h-1,Math.max(0,y*h-0.5));
+      const i=Math.min(w-2,Math.floor(u)),j=Math.min(h-2,Math.floor(v));
+      const row=k=>pixels.data[4*(k*w+i)+1]*(1-u+i)+pixels.data[4*(k*w+i+1)+1]*(u-i);
+      return y+factor*((row(j)*(1-v+j)+row(j+1)*(v-j))/255-0.5);
+    }
+    return {due,apply,clear,disable,unproject,get supported(){return !failed;}};
+  }
+
+  function create(canvas,height,metres,dom) {
+    const satellite=dom && satelliteProjection(dom.stage,dom.field,dom.shift);
     let output, draw, active=false, failed=false;
     const offsets = new Float32Array(stride*(rows+1));
     function show(on) {
@@ -74,10 +162,15 @@
       canvas.style.opacity=on?'0':'';
       output.hidden=!on;
     }
-    function render(enabled,box,camera,rise = 1.35,bearing = 0) {
-      if (!enabled || failed) return show(false);
+    function render(enabled,box,camera,rise = 1.35,bearing = 0,frame = null) {
+      if(!enabled || !frame)satellite?.clear();
+      if(!enabled || (!frame && failed))return show(false);
+      if(frame) {
+        show(false);
+        if(!satellite?.due(box,camera,rise,frame))return;
+      }
       const center=height(camera.x,camera.y);
-      if (center==null) return show(false);
+      if (center==null) { satellite?.clear();return show(false); }
       const width=box.right-box.left, depth=box.bottom-box.top;
       // Anchor the focal point. Taper at the viewport edges to avoid untextured borders.
       const scale=rise/(depth*metres);
@@ -94,7 +187,7 @@
           offsets[j*stride+i]=0.11*taper*Math.tanh(dz/0.11);
         }
       }
-      if(maximum*canvas.height<0.25) return show(false);
+      if(!frame && maximum*canvas.height<0.25) return show(false);
       // Enforce a positive Jacobian even on cliffs or a DEM boundary.
       for(let i=0;i<=columns;i++) {
         for(let j=1;j<rows;j++) {
@@ -105,6 +198,11 @@
           const k=j*stride+i;
           offsets[k]=Math.max(offsets[k],offsets[k+stride]-0.55/rows);
         }
+      }
+      if(frame) {
+        try { satellite.apply(invertMesh,frame); }
+        catch(error){ satellite.disable();console.warn('Рельеф спутника недоступен',error); }
+        return;
       }
       try {
         if(!output) {
@@ -127,8 +225,7 @@
     }
 
     // Same diagonal as the index buffer. Invert the projected row for pointer aiming.
-    function unproject(x,y) {
-      if(!active || x<0 || x>1 || y<0 || y>1) return y;
+    function invertMesh(x,y) {
       const col=Math.min(columns-1,Math.floor(x*columns)), t=x*columns-col;
       for(let j=0;j<rows;j++) {
         const k=j*stride+col;
@@ -141,7 +238,11 @@
       }
       return y;
     }
-    return {render,unproject};
+    function unproject(x,y) {
+      if(!active)return satellite?.unproject(x,y) ?? y;
+      return (x<0 || x>1 || y<0 || y>1) ? y : invertMesh(x,y);
+    }
+    return {render,unproject,get satellite(){return !!satellite?.supported;}};
   }
   window.TerrainMesh={create};
 })();

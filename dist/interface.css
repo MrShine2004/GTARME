@@ -520,7 +520,7 @@
 }
 
 /* The survey uses the actual game canvas. Leave provider links outside its gesture area. */
-.game.surveying > :not(.game-canvas,.satellite-world,#surveyPanel,.vignette) {visibility:hidden;}
+.game.surveying > :not(#worldSurface,#surveyPanel,.vignette) {visibility:hidden;}
 #surveyPanel:not([hidden]) {display:block; position:absolute; inset:0; z-index:12; pointer-events:none; color:#f9eddb;
   --bottom:calc(var(--edge-bottom) + var(--credit-clearance) + 10px); font:500 13px/1.35 system-ui;}
 #surveySurface {position:absolute; inset:0 0 32px; pointer-events:auto; touch-action:none; cursor:grab; outline:none;}
