@@ -68,6 +68,7 @@ document.hidden = true;
 document.queries = new Map(['main', '.game', '.navigation', '.nitro-readout', '.car-name'].map((name) => [name, new Element(name)]));
 elements.mapPanel.queries = new Map([['.map-actions', new Element('.map-actions')]]);
 document.createElement = (tag) => new Element(tag);
+document.createElementNS = (_,tag) => new Element(tag);
 document.getElementById = (id) => elements[id] || null;
 document.querySelectorAll = selector => selector==='[data-action]' ? [...controls,elements.touchFire] : controls;
 elements.touchFire.dataset.action='fire';
@@ -642,6 +643,9 @@ assert(turningPatrol.angle > 0 && turningPatrol.x === 20 && turningPatrol.y === 
 const reversingPatrol = game.anomalyMotion({ x: 20, y: 30, angle: 0, speed: 10 }, -1, 0, false, 0.1);
 assert(reversingPatrol.speed < 0 && reversingPatrol.x < 20);
 
+for(const id of Object.keys(window.SurvivalItems)) {
+  assert(markup.includes('<symbol id="item-'+id+'"'),'missing item icon '+id);
+}
 const inventoryElements = new Map();
 const getInventory = (id) => {
   if (!inventoryElements.has(id)) inventoryElements.set(id, new Element(id));

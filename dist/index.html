@@ -67,6 +67,185 @@
   <script src="game.js" defer></script>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="item-pistol" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M4 10H35V17H22L18 21H8L5 17Z"/>
+      <path fill="#ad7149" d="M9 18H18L14 33H5Z"/>
+      <path fill="#435764" d="M16 20H23V24H15M8 13H11M14 13H16"/>
+    </symbol>
+    <symbol id="item-revolver" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M3 12H34V16H20L18 21H6Z"/>
+      <path fill="#ad7149" d="M8 18L15 20L11 32H4L5 24Z"/>
+      <path fill="#435764" d="M10 11H20V20H10Z"/>
+      <path fill="#bad4d9" d="M13 14H17M13 17H17"/>
+    </symbol>
+    <symbol id="item-shotgun" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M3 27L13 19L18 22L5 34Z"/>
+      <path fill="#bad4d9" d="M13 19L34 5L37 9L17 23Z"/>
+      <path fill="#ad7149" d="M18 22L28 15L26 13L16 20Z"/>
+    </symbol>
+    <symbol id="item-pumpShotgun" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M11 20L34 5L37 9L14 25Z"/>
+      <path fill="#435764" d="M14 24L33 12"/>
+      <path fill="#ad7149" d="M3 27L13 20L15 24L6 34L3 33Z"/>
+      <path fill="#ffc576" d="M20 21L29 15L27 12L18 18Z"/>
+    </symbol>
+    <symbol id="item-carbine" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M3 27L13 19L17 22L5 34Z"/>
+      <path fill="#bad4d9" d="M12 19L26 10L29 14L15 24Z M26 11L35 5L37 7L28 13Z"/>
+      <path fill="#435764" d="M19 21L24 18L29 25L24 28Z"/>
+      <path fill="#ffc576" d="M19 15L25 11"/>
+    </symbol>
+    <symbol id="item-sniper" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M11 20L25 11L27 14L14 23Z M24 12L36 4L38 6L26 14Z"/>
+      <path fill="#ad7149" d="M3 26L12 20L16 24L6 34Z"/>
+      <path fill="#435764" d="M10 15L23 6L25 9L12 18Z M17 15L19 18 M17 22L20 26L24 23L21 19Z"/>
+      <path fill="#68b9df" d="M22 6L24 9"/>
+    </symbol>
+    <symbol id="item-crossbow" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M5 30L29 7L33 11L9 35Z"/>
+      <path fill="#bad4d9" d="M6 6Q30 2 34 32L9 31Z"/>
+      <path fill="#435764" d="M5 6L10 4Q29 5 35 32"/>
+      <path fill="#ffc576" d="M10 30L34 6M28 6H34V12"/>
+    </symbol>
+    <symbol id="item-knife" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M13 22L35 4Q36 16 21 27Z"/>
+      <path fill="#ad7149" d="M4 31L14 21L19 26L9 36Z"/>
+      <path fill="#ffc576" d="M13 20L20 27"/>
+    </symbol>
+    <symbol id="item-crowbar" viewBox="0 0 40 40">
+      <path fill="#f46c55" d="M6 31L28 6Q35 3 36 11L33 15L30 13Q34 7 30 9L9 35Z"/>
+      <path fill="#bad4d9" d="M6 30L10 34L7 37L3 34Z"/>
+    </symbol>
+    <symbol id="item-hammer" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M5 32L25 10L29 15L10 36Z"/>
+      <path fill="#bad4d9" d="M15 8Q25 1 32 12L36 16L30 23L24 17L25 14Z"/>
+      <path fill="#435764" d="M29 19L33 14"/>
+    </symbol>
+    <symbol id="item-hatchet" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M7 32L26 5L31 8L12 36Z"/>
+      <path fill="#bad4d9" d="M20 5L29 10L36 13L28 25Q19 22 17 15Z"/>
+      <path fill="#ffc576" d="M17 15Q19 22 28 25"/>
+    </symbol>
+    <symbol id="item-bat" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M5 33L17 19L28 5Q35 1 36 9L23 23L9 36Z"/>
+      <path fill="#ffc576" d="M17 19L22 23M21 15L26 19"/>
+      <path fill="#435764" d="M4 31L10 37"/>
+    </symbol>
+    <symbol id="item-spear" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M4 33L27 11L30 14L7 36Z"/>
+      <path fill="#bad4d9" d="M23 10L37 3L31 17L25 15Z"/>
+      <path fill="#ffc576" d="M20 14L26 20M18 16L24 22"/>
+    </symbol>
+    <symbol id="item-bolts" viewBox="0 0 40 40">
+      <path fill="none" stroke="#bad4d9" stroke-width="2.5" d="M4 30L28 6M11 36L35 12"/>
+      <path fill="#ffc576" d="M22 6L30 4L28 12Z M29 12L37 10L35 18Z"/>
+      <path fill="#f46c55" d="M4 25L10 31M10 31L16 37"/>
+    </symbol>
+    <symbol id="item-ammo" viewBox="0 0 40 40">
+      <path fill="#ffc576" d="M6 29V16Q10 7 14 16V29Z M17 29V13Q21 4 25 13V29Z M28 29V16Q32 7 36 16V29Z"/>
+      <path fill="#ad7149" d="M6 18H14M17 15H25M28 18H36"/>
+      <path fill="#bad4d9" d="M6 32H14M17 32H25M28 32H36"/>
+    </symbol>
+    <symbol id="item-rifleRounds" viewBox="0 0 40 40">
+      <path fill="#ffc576" d="M9 34V17L11 13V8L13 3L15 8V13L17 17V34Z M23 34V17L25 13V8L27 3L29 8V13L31 17V34Z"/>
+      <path fill="#ad7149" d="M11 12L13 3L15 12Z M25 12L27 3L29 12Z"/>
+      <path fill="#435764" d="M10 31H16M24 31H30"/>
+    </symbol>
+    <symbol id="item-shells" viewBox="0 0 40 40">
+      <path fill="#f46c55" d="M7 11H18V31H7Z M22 7H33V31H22Z"/>
+      <path fill="#ffc576" d="M7 25H18V32H7Z M22 25H33V32H22Z"/>
+      <path fill="#bad4d9" d="M10 15V22M25 11V19"/>
+    </symbol>
+    <symbol id="item-kits" viewBox="0 0 40 40">
+      <path fill="#435764" d="M13 12V6H27V12"/>
+      <path fill="#f46c55" d="M5 10H35V34H5Z"/>
+      <path fill="#fff0cf" d="M17 14H23V19H28V25H23V30H17V25H12V19H17Z"/>
+    </symbol>
+    <symbol id="item-bandage" viewBox="0 0 40 40">
+      <path fill="#fff0cf" d="M5 26L26 5Q36 3 35 14L14 35Q3 36 5 26Z"/>
+      <path fill="#ad7149" d="M12 20L20 12L28 20L20 28Z"/>
+      <path fill="#435764" d="M11 26L14 29M26 11L29 14"/>
+    </symbol>
+    <symbol id="item-food" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M9 9H31V33Q20 38 9 33Z"/>
+      <path fill="#f46c55" d="M9 13Q20 17 31 13V28Q20 32 9 28Z"/>
+      <path fill="#fff0cf" d="M9 9Q20 3 31 9Q20 15 9 9Z M17 18H23V25H17Z"/>
+    </symbol>
+    <symbol id="item-snacks" viewBox="0 0 40 40">
+      <path fill="#ffc576" d="M10 4L30 6L28 33L9 35L11 27Z"/>
+      <path fill="#ad7149" d="M10 13L29 10L28 24L10 27Z"/>
+      <path fill="#fff0cf" d="M15 18L24 15L24 20L15 23Z"/>
+    </symbol>
+    <symbol id="item-water" viewBox="0 0 40 40">
+      <path fill="#68b9df" d="M15 10L11 16V32Q11 36 15 36H25Q29 36 29 32V16L25 10Z"/>
+      <path fill="#fff0cf" d="M11 19H29V27H11Z M16 4H24V9H16Z"/>
+      <path fill="#bad4d9" d="M15 30V32"/>
+    </symbol>
+    <symbol id="item-thermos" viewBox="0 0 40 40">
+      <path fill="#8cb99c" d="M11 11H28V35H11Z"/>
+      <path fill="#bad4d9" d="M10 5H29V12H10Z M28 15H33V26H28 M12 30H27"/>
+      <path fill="#fff0cf" d="M15 16V24"/>
+    </symbol>
+    <symbol id="item-fuel" viewBox="0 0 40 40">
+      <path fill="#f46c55" d="M6 14L14 6H30L35 13V35H6Z"/>
+      <path fill="#435764" d="M17 10H27V13H17Z M5 10L11 4"/>
+      <path fill="none" stroke="#ffc576" stroke-width="2.2" d="M12 17L29 30M29 17L12 30"/>
+    </symbol>
+    <symbol id="item-boards" viewBox="0 0 40 40">
+      <path fill="#ad7149" d="M4 22L30 4L35 11L9 30Z"/>
+      <path fill="#ffc576" d="M6 29L32 11L37 18L11 36Z"/>
+      <path fill="#ad7149" d="M15 27L25 20M30 16L31 17"/>
+    </symbol>
+    <symbol id="item-scrap" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M3 17L14 8L21 15L34 9L28 23L35 29L22 34L14 29L6 33Z"/>
+      <path fill="#435764" d="M12 20L18 26L23 19M23 28H28"/>
+    </symbol>
+    <symbol id="item-genset" viewBox="0 0 40 40">
+      <path fill="#435764" d="M4 9H36V33H4Z"/>
+      <path fill="#f46c55" d="M7 12H33V18H7Z"/>
+      <path fill="#bad4d9" d="M9 20H20V29H9Z"/>
+      <path fill="#ffc576" d="M29 18L24 25H28L26 31L33 23H29Z"/>
+    </symbol>
+    <symbol id="item-binoculars" viewBox="0 0 40 40">
+      <path fill="#8cb99c" d="M7 11H16V28H3Z M24 11H33L37 28H24Z"/>
+      <path fill="#435764" d="M14 14H26V20H14Z"/>
+      <path fill="#68b9df" d="M3 25H17V31H3Z M23 25H37V31H23Z"/>
+    </symbol>
+    <symbol id="item-nightVision" viewBox="0 0 40 40">
+      <path fill="#435764" d="M9 6H31L36 18V29H4V18Z"/>
+      <path fill="#8cb99c" d="M4 15H17V30H4Z M23 15H36V30H23Z"/>
+      <path fill="#b4fc7c" d="M7 19H14V26H7Z M26 19H33V26H26Z"/>
+    </symbol>
+    <symbol id="item-thermalVision" viewBox="0 0 40 40">
+      <path fill="#435764" d="M7 12H28L36 17V28H7Z"/>
+      <path fill="#8cb99c" d="M3 14H11V26H3Z M22 9H33V31H22Z"/>
+      <path fill="#f46c55" d="M27 14H32V27H27Z"/>
+      <path fill="#ffc576" d="M28 18H32V24H28Z"/>
+    </symbol>
+    <symbol id="item-backpack" viewBox="0 0 40 40">
+      <path fill="#435764" d="M13 11V5H27V11 M4 20H36V32H4Z"/>
+      <path fill="#8cb99c" d="M8 14Q20 1 32 14V35H8Z"/>
+      <path fill="#ffc576" d="M12 23H28V32H12Z"/>
+      <path fill="#435764" d="M12 17H28M15 22V26M25 22V26"/>
+    </symbol>
+    <symbol id="item-jacket" viewBox="0 0 40 40">
+      <path fill="#68b9df" d="M14 7H26L34 12L37 29L30 31L28 22V35H12V22L10 31L3 29L6 12Z"/>
+      <path fill="#fff0cf" d="M13 7L17 4H23L27 7L20 14Z"/>
+      <path fill="#435764" d="M20 14V34M14 24H17M23 24H26"/>
+    </symbol>
+    <symbol id="item-raincoat" viewBox="0 0 40 40">
+      <path fill="#ffc576" d="M13 10Q20 -1 27 10L34 15L37 28L31 30L28 21L30 35H10L12 21L9 30L3 28L6 15Z"/>
+      <path fill="#ad7149" d="M14 10L20 17L26 10Z M20 17V34M13 24H17M23 24H27"/>
+    </symbol>
+    <symbol id="item-hands" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M7 19L13 23V10Q15 6 18 10V17V6Q21 3 23 7V17V9Q26 6 28 11V19V13Q32 10 33 16V26L27 35H15L5 23Z"/>
+    </symbol>
+    <symbol id="item-shirt" viewBox="0 0 40 40">
+      <path fill="#bad4d9" d="M14 6L20 10L26 6L36 13L31 21L28 18V34H12V18L9 21L4 13Z"/>
+      <path fill="#435764" d="M15 7Q20 17 25 7"/>
+    </symbol>
+  </svg>
   <main class="game" aria-label="Поволжье — свободная поездка">
     <div id="satelliteWorld" class="satellite-world" aria-hidden="true"></div>
     <div id="googleWorld" class="satellite-world google-satellite"></div>

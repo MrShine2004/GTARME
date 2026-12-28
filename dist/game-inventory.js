@@ -6,6 +6,17 @@
   const maximumSlots = 10;
   const quickSlots = 5;
 
+  function itemIcon(id, empty=false) {
+    const svg='http://www.w3.org/2000/svg';
+    const icon=document.createElementNS(svg,'svg');
+    icon.setAttribute('class',empty?'item-icon empty-slot':'item-icon');
+    icon.setAttribute('aria-hidden','true');
+    const use=document.createElementNS(svg,'use');
+    use.setAttribute('href','#item-'+id);
+    icon.append(use);
+    return icon;
+  }
+
   function equipmentSlot(item) {
     const definition = itemData[item];
     if (definition?.weapon || definition?.optics) return 'hands';
@@ -182,6 +193,7 @@
         drag.active = true;
         closeContext();
         preview.textContent = itemData[drag.origin.item].label;
+        preview.prepend(itemIcon(drag.origin.item));
         preview.hidden = false;
       }
       preview.style.left = event.clientX + 12 + 'px';
@@ -247,6 +259,7 @@
       if (!definition) return;
       const title = document.createElement('strong');
       title.textContent = definition.label;
+      title.prepend(itemIcon(item));
       const description = document.createElement('p');
       const gear = place !== 'source' && definition.copies ? state?.self.equipment?.[item] : null;
       const spares = gear?.spares || [];
@@ -326,7 +339,7 @@
           name.textContent = itemData[item].label;
           const quantity = document.createElement('strong');
           quantity.textContent = `×${count}`;
-          node.append(name, quantity);
+          node.append(itemIcon(item), name, quantity);
         }
         node.setAttribute('aria-label', item ? `${itemData[item].label}, ${count}` : node.title);
         node.addEventListener('click', (event) => {
@@ -374,6 +387,13 @@
       if (panel.hidden) return;
       for (const [place, node] of equipment) {
         const item = equippedIn(place);
+        const symbol=item || {clothes:'shirt',hands:'hands',pack:'backpack'}[place];
+        if (node.dataset.icon!==symbol || node.dataset.empty!==String(!item)) {
+          node.querySelector('.item-icon')?.remove();
+          node.prepend(itemIcon(symbol,!item));
+          node.dataset.icon=symbol;
+          node.dataset.empty=String(!item);
+        }
         dragItem(node, { item, place });
         node.onclick = () => item && openContext({ item, place }, node);
       }
