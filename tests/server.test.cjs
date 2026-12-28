@@ -11,6 +11,10 @@ const { WinterTransport } = require('../dist/winter-transport.js');
 const { exitPositions } = require('../dist/vehicle-seats.js');
 
 test('Node routes, shared vehicles, and cooperative survival for multiple clients', { timeout: 100000 }, async (t) => {
+  // Index the test client's map before connecting. On a cold disk this can
+  // block the event loop longer than a vehicle seat's five-second lease.
+  const { district, isWater } = require('../world-geography.cjs');
+  const { buildingAt, shotBlocked } = require('../building-geometry.cjs');
   const env = { ...process.env };
   env.PORT = '0';
   env.HOST = '127.0.0.1';
@@ -39,7 +43,13 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     t.signal.addEventListener('abort', () => reject(t.signal.reason), { once: true });
   });
 
-  const request = (route, options) => fetch(new URL(route, base), { ...options, signal: AbortSignal.timeout(3500) });
+  const request = async (route, options) => {
+    try {
+      return await fetch(new URL(route, base), { ...options, signal: AbortSignal.timeout(3500) });
+    } catch (cause) {
+      throw new Error(`${options?.method || 'GET'} ${route} failed (server exit ${server.exitCode})`, {cause});
+    }
+  };
   // Cold startup may include indexing freshly installed geographic regions.
   const startup = AbortSignal.any([t.signal, AbortSignal.timeout(30000)]);
   const health = await fetch(new URL('/healthz', base), { signal: startup });
@@ -203,8 +213,6 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
     assert.equal(stopped.vehicles.find((v) => v.id === shared.id).speed, 0, type);
     if (winter) {
       assert.equal(view.players.find((v) => v.id === observer.id).x, moving.x);
-      const { isWater } = require('../world-geography.cjs');
-      const { buildingAt } = require('../building-geometry.cjs');
       const exit = exitPositions(moving).find(({ x, y }) => !isWater(x, y) && !buildingAt(x, y));
       const dismounted = await snapshot({ ...observer, mode: 'passenger', vehicleId: shared.id,
         vehicleCommand: { ...command('release'), exit } });
@@ -299,7 +307,6 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert.equal(owned.seats[1], pilot.id);
   assert.equal((await send(stillRiding, 'take-wheel')).vehicleAck.status, 'claimed');
 
-  const { district } = require('../world-geography.cjs');
   const walker = { ...player(district.spawn.x), y: district.spawn.y, mode: 'foot' };
   let movingNpc;
   const trafficDeadline = Date.now() + 12000;
@@ -363,7 +370,6 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   assert(views.every(({ self }) => !self.weapon && Object.keys(self.inventory).length === 0));
   assert.equal(views[1].team.length, 2);
   assert(!(await snapshot(player(500))).players.some((actor) => survivors.some((guest) => guest.id === actor.id)));
-  const { shotBlocked } = require('../building-geometry.cjs');
   const origin = views[0].origin;
   const shelter = views[0].buildings.find(({ door, stores, width }) => {
     const dx = door.x - origin.x, dy = door.y - origin.y, gap = Math.hypot(dx, dy);
