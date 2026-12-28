@@ -71,7 +71,7 @@
   function satelliteProjection(stage, field, shift) {
     if(!stage || !field || !shift || !window.CSS?.supports?.('filter','url(#reliefProjection)'))return null;
     let map, ctx, pixels, factor=0, previous, enabled=false;
-    let until=-Infinity, last, failed=false;
+    let until=-Infinity, last, failed=false, lastHeight;
     const texture=document.createElement('canvas');
     function clear(){
       if(enabled)stage.style.filter='';
@@ -86,13 +86,13 @@
       if(last && height===last.h && width===last.w && economy===last.economy && rise===last.rise &&
          Math.abs(depth/last.depth-1)<0.0001 && Math.abs(span/last.span-1)<0.0001) {
         const change=Math.hypot(camera.x-last.x,camera.y-last.y);
-        if(change<Math.min(1,depth*0.001) || (now<until && change<depth*0.08))return false;
+        if(change<Math.min(1.2,depth*(economy?0.004:0.001)) || (now<until && change<depth*0.08))return false;
       }
-      until=now+(economy?65:30);
+      until=now+(economy?80:30);
       last={x:camera.x,y:camera.y,depth,span,h:height,w:width,rise,economy};
       return true;
     }
-    function apply(inverse,frame) {
+    function apply(offsets,frame) {
       const {height,economy}=frame;
       const w=economy?33:65, h=economy?25:49;
       if(texture.width!==w || texture.height!==h){
@@ -107,15 +107,27 @@
       // provider credits and controls so their positions stay in screen space.
       let peak=0,change=0;
       const guard=Math.ceil(42*h/height)+1;
-      for(let j=0;j<h;j++) {
-        const v=(j+0.5)/h;
-        const fade=Math.max(0,Math.min(1,j/2,(h-j-guard)/3));
-        for(let i=0;i<w;i++){
-          const index=j*w+i;
-          const delta=fade*(inverse((i+0.5)/w,v)-v);
-          map[index]=delta;
-          peak=Math.max(peak,Math.abs(delta));
-          change=Math.max(change,Math.abs(delta-previous[index]));
+      // Walk each column once, instead of searching all 24 rows for
+      // every texel. Split each cell along the same diagonal as WebGL.
+      for(let i=0;i<w;i++) {
+        const x=(i+0.5)/w*columns,col=Math.floor(x),t=x-col;
+        let j=0;
+        for(let row=0;row<rows && j<h;row++) {
+          const k=row*stride+col;
+          const a=row/rows-offsets[k], b=row/rows-offsets[k+1];
+          const c=(row+1)/rows-offsets[k+stride],d=(row+1)/rows-offsets[k+stride+1];
+          const bottom=c+(d-c)*t, split=c+(b-c)*t, top=a+(b-a)*t;
+          while(j<h && (j+0.5)/h<=bottom){
+            const v=(j+0.5)/h;
+            const f=v<=split?(v-top)/(c-a):1+(v-bottom)/(d-b);
+            const fade=Math.max(0,Math.min(1,j/2,(h-j-guard)/3));
+            const index=j*w+i;
+            const delta=fade*((row+f)/rows-v);
+            j++;
+            map[index]=delta;
+            peak=Math.max(peak,Math.abs(delta));
+            change=Math.max(change,Math.abs(delta-previous[index]));
+          }
         }
       }
       if(peak*height<0.45) {
@@ -139,7 +151,6 @@
       if(!enabled)stage.style.filter='url(#reliefProjection)';
       enabled=true;
     }
-    let lastHeight;
     // Use the same centre samples, quantisation and interpolation for picking.
     function unproject(x,y) {
       if(!enabled||x<0||x>1||y<0||y>1)return y;
@@ -176,15 +187,28 @@
       const scale=rise/(depth*metres);
       const c=Math.cos(bearing),s=Math.sin(bearing);
       let maximum=0;
-      for(let j=1;j<rows;j++) {
+      // At street scale the DEM spacing exceeds several screen cells.
+      // Sample alternate vertices on phones, preserving all grid triangles.
+      const step=frame?.economy && Math.max(width,depth)*metres<650 ? 2 : 1;
+      for(let j=step;j<rows;j+=step) {
         const y=box.top+j*depth/rows;
         const taper=Math.min(1,j/6,(rows-j)/6);
-        for(let i=0;i<=columns;i++) {
+        for(let i=0;i<=columns;i+=step) {
           const dx=box.left+i*width/columns-camera.x, dy=y-camera.y;
           const h=height(camera.x+c*dx+s*dy,camera.y+c*dy-s*dx);
           const dz=h===null?0:(h-center)*scale;
           maximum=Math.max(maximum,Math.abs(dz));
           offsets[j*stride+i]=0.11*taper*Math.tanh(dz/0.11);
+        }
+      }
+      if(step===2) {
+        for(let j=2;j<rows;j+=2)for(let i=1;i<columns;i+=2) {
+          const k=j*stride+i;
+          offsets[k]=(offsets[k-1]+offsets[k+1])*0.5;
+        }
+        for(let j=1;j<rows;j+=2)for(let i=0;i<=columns;i++) {
+          const k=j*stride+i;
+          offsets[k]=(offsets[k-stride]+offsets[k+stride])*0.5;
         }
       }
       if(!frame && maximum*canvas.height<0.25) return show(false);
@@ -200,7 +224,7 @@
         }
       }
       if(frame) {
-        try { satellite.apply(invertMesh,frame); }
+        try { satellite.apply(offsets,frame); }
         catch(error){ satellite.disable();console.warn('Рельеф спутника недоступен',error); }
         return;
       }

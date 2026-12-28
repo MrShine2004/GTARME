@@ -108,6 +108,7 @@ test('online terrain projects independent elevations with matching inverse input
   assert.equal(samples,before,'no per-frame DEM pass when stationary');
   assert.equal(fields,1);
   mesh.render(true,box,camera,0.7,0,{...frame,economy:true});
+  assert(samples-before<=190,'mobile street view limits DEM samples');
   assert.equal(texture.width,33);
   assert.equal(texture.height,25);
   assert(Math.abs(right-mesh.unproject(0.7,0.5))*768<1);
