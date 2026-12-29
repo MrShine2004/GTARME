@@ -900,12 +900,16 @@
 
   const crownHeight = (tree) => 1.7 + tree.size * metersPerUnit * 2.6;
 
+  function treeSeason(focus,now){
+    if(matchClimate && matchClimate.season!=='live')return matchClimate.season;
+    if(exploring && explorationSeason.value!=='live')return explorationSeason.value;
+    return window.WeatherView.seasonAt(viewTime(now,focus),geoGrid.toGeo(focus.x,focus.y).lat);
+  }
   const firLights=[];
   function paintOverhead(trees, airborne, focus, focusAltitude) {
     firLights.length=0;
     if (!trees.length && !airborne.length) return;
-    const season = matchClimate && matchClimate.season!=='live' ? matchClimate.season : exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
-      window.WeatherView.seasonAt(viewTime(lastFrame || performance.now(), focus), geoGrid.toGeo(focus.x, focus.y).lat);
+    const season=treeSeason(focus,lastFrame||performance.now());
     const snow = activeWeather().snow || 0;
     const clearance = playerMode === 'foot' && !survivalWorld?.self.vehicle ? 0.65 : 2.1;
     airborne.sort((a, b) => a.height - b.height);
@@ -3671,15 +3675,17 @@
     camera.y += (focus.y + Math.sin(focus.angle) * forward - camera.y) * motion;
     const zoomRatio = camera.zoom * ratio;
     const inVehicle=playerMode!=='foot' || survivalWorld?.self.vehicle;
-    const tracking=canOrbit() && followCamera.checked && inVehicle && Number.isFinite(focus.angle);
+    const spatial=gpuAllowed() && sun;
+    const pose=spatial ? streetMotion.sample(focus,physicsRemainder) : focus;
+    const tracking=canOrbit() && followCamera.checked && inVehicle && Number.isFinite(pose.angle);
     if(tracking && !tiltDrag && performance.now()>=manualUntil) {
-      camera.yaw=flightMath.followYaw(camera.yaw,focus.angle,cameraElapsed,calm);
+      camera.yaw=flightMath.followYaw(camera.yaw,pose.angle,cameraElapsed,calm);
     }
     updateNorthButton();
-    if(gpuAllowed() && sun) {
-      const p=homePose();
+    if(spatial) {
+      const p={...homePose(),x:pose.x,y:pose.y};
       const conditions=activeWeather();
-      const cam=gpuScene(p,cameraElapsed,lastFrame||performance.now(),sun,conditions,window.WeatherView.lighting(conditions,sun));
+      const cam=gpuScene(p,cameraElapsed,lastFrame||performance.now(),sun,conditions,window.WeatherView.lighting(conditions,sun),pose);
       if(cam){
         driveView=cam;
         projection={scaleY:1,lift:0,rise:0};
@@ -6899,6 +6905,7 @@
   // GPU mode reads the same indexed geography as physics. It never requests a
   // second simulation or expands the server's field of interest.
   const perspective=window.Perspective;
+  const streetMotion=perspective.poseTrack();
   let renderScale=perspective.resolutionControl();
   const gpuToggle=byId('gpuCamera'), viewButton=byId('viewButton'), viewNotice=byId('viewNotice');
   const viewKey='hm-view-3d';
@@ -6963,6 +6970,7 @@
     }
     finishTilt({});
     gpuWanted=enable;
+    streetMotion.reset();
     if(enable){
       previousYaw=camera.yaw;
       previousFollow=followCamera.checked;
@@ -6998,7 +7006,7 @@
     canvas.focus();
   });
   gpuToggle.addEventListener('change',()=>setGpu(gpuToggle.checked));
-  function gpuTile(mesh,{x,y,size},frame,preview,coarse) {
+  function* gpuTile(mesh,{x,y,size},frame,preview,coarse) {
     const box={left:x,top:y,right:x+size,bottom:y+size};
     const near=size===256;
     const pixels=preview?96:near&&!coarse?(frame.fast?512:1024):frame.fast?256:512;
@@ -7015,8 +7023,10 @@
     }
     const oldSeed=seed;
     seed=170581+Math.abs(tileKey(columnAt(x),rowAt(y)))*12227;
-    paintLand(pen,x,y,size);
-    seed=oldSeed;
+    try { paintLand(pen,x,y,size); } finally { seed=oldSeed; }
+    // Only yield with the shared random sequence restored. All partially
+    // drawn pixels belong to this tile until the upload is complete.
+    yield;
     for(const layer of frame.photos)paintRaster(pen,layer,x,y,x+size,y+size);
     let mask=null;
     if(near){
@@ -7037,14 +7047,18 @@
       paintRoadTile(pen,{segments},mask);
       if(near && !mesh.surfaceOnly)mesh.roadMarkings(segments);
     }
+    yield;
+    let batch=0;
     const owns=b=>b.x>=x && b.x<x+size && b.y>=y && b.y<y+size;
     if(!mesh.surfaceOnly && (!frame.photos.length || satelliteOverlays.buildings))for(const b of localBuildings(box)){
       if(!owns(b))continue;
       const variant=Math.abs(Math.round(b.x*13+b.y*29)+(b.variant||0));
       const shade=b.color||roofs[variant%roofs.length];
       mesh.building(lightRings(b),buildingSides(b),buildingMetres(b)/metersPerUnit,gpuTerrain,shade,variant,near,b.kind);
+      if(++batch%32===0)yield;
     }
     if(near){
+      yield;
       // Store a smooth lamp footprint in the terrain texture's otherwise
       // unused alpha channel. Extend the query across tile boundaries.
       const pad=40/metersPerUnit;
@@ -7065,6 +7079,7 @@
       }
       pen.restore();
       if(mesh.surfaceOnly)return image;
+      yield;
       const props=new Set();
       useTiles(x,y,x+size,y+size,t=>{for(const p of t.props)if(owns(p))props.add(p);},false);
       for(const p of props)mesh.actor(p,gpuTerrain,true);
@@ -7073,6 +7088,7 @@
           for(const tree of treesForTile(i,j)){
             if(!owns(tree))continue;
             mesh.tree(tree.x,tree.y,gpuTerrain(tree.x,tree.y),tree.size,tree.variant);
+            if(++batch%40===0)yield;
           }
         }
       }
@@ -7093,19 +7109,32 @@
       top:Math.min(y,target.y)-6,bottom:Math.max(y,target.y)+6},photoKey!=='');
     return perspective.limitEye(target,dir,length,gpuTerrain,houses,window.DriveGeography.rayBuilding,trees);
   }
+  const seasons={green:0,spring:1,autumn:2,winter:3};
+  const canopyWind=new Float32Array(4);
+  function updateCanopy(conditions,dt,now,still){
+    const x=conditions.windX||0,y=conditions.windY||0;
+    const gain=still?0:Math.min(.027,.218/Math.max(1,Math.hypot(x,y)));
+    const t=still?1:1-Math.exp(-clamp(dt,0,.1)*3);
+    canopyWind[0]+=(x*gain-canopyWind[0])*t;
+    canopyWind[1]+=(y*gain-canopyWind[1])*t;
+    const phase=now*.0026+.45*Math.sin(now*.0018);
+    canopyWind[2]=Math.cos(phase);
+    canopyWind[3]=Math.sin(phase);
+    return canopyWind;
+  }
   let wheelRoll=0;
   const suspension={pitch:0,roll:0};
-  function gpuActors(cam,dt,now) {
+  function gpuActors(cam,dt,now,pose) {
     if(!survey && playerMode==='car'){
       wheelRoll=(wheelRoll+car.speed*dt/.34)%tau;
       window.GpuGeometry.suspension(suspension,car,dt,metersPerUnit,calmCamera.checked);
     }else suspension.pitch=suspension.roll=0;
     const list=[];
-    function add(p,color,model,foot=false,lights=false,brake=false) {
+    function add(p,color,model,foot=false,lights=false,brake=false,position=p) {
       if(!p||!Number.isFinite(p.x+p.y)||!cam.sees(p.x-cam.x,p.y-cam.y,7))return;
       const spec=carModels[model]||carModels.vaz;
       const type=foot?'foot':p.transport||p.type||'car';
-      list.push({x:p.x,y:p.y,angle:p.angle||0,type,altitude:p.altitude,
+      list.push({x:position.x,y:position.y,angle:position.angle||0,type,altitude:p.altitude,
         color:color||p.color||window.WorldActors.types[type]?.color,
         bodyStyle:spec.bodyStyle,wheelbase:spec.wheelbaseM/metersPerUnit,
         length:spec.lengthM/metersPerUnit,width:spec.widthM/metersPerUnit,tall:/suv/i.test(spec.bodyStyle),
@@ -7147,10 +7176,10 @@
     // When pinned against a wall, keep the near plane out of the player's
     // model. The exterior returns as soon as the camera has backed away.
     const clearance=playerMode==='foot' ? .63 : 2.55;
-    if(playerHealth>0 && cam.length>clearance)add(focus,carColor,selectedCar,playerMode==='foot',!focus.headlightsOff,playerMode==='car' && brakeLights());
+    if(playerHealth>0 && cam.length>clearance)add(focus,carColor,selectedCar,playerMode==='foot',!focus.headlightsOff,playerMode==='car' && brakeLights(),pose);
     return list;
   }
-  function gpuScene(p,dt,now,sun,conditions,lighting) {
+  function gpuScene(p,dt,now,sun,conditions,lighting,pose) {
     gpuHeightFactor=Number(heightFactor.value);
     const calm=calmCamera.checked;
     if(!survey){
@@ -7178,14 +7207,22 @@
     const style=[fast,gpuHeightFactor,imageryMode,satelliteOverlays.buildings,satelliteOverlays.roads,satelliteOverlays.trees].join('/');
     const focus=activeActor();
     const scale=graphics===graphicsProfiles.detail?1:Math.min(fast ? .8 : 1,renderScale(dt,!survey && !document.hidden));
+    const lamp=!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?pose:null;
+    let grade=0;
+    if(lamp && sun.night>0 && playerMode==='car'){
+      const u=2*Math.cos(lamp.angle),v=2*Math.sin(lamp.angle);
+      grade=clamp((gpuTerrain(p.x+u,p.y+v)-gpuTerrain(p.x-u,p.y-v))*.25,-.35,.35);
+    }
     const frame={camera:cam,height:Math.max(1,Math.round(canvas.height*scale)),width:Math.max(1,Math.round(canvas.width*scale)),
       daylight:sun,lighting,scale,clouds:conditions.cloudVisual||0,
       weather:conditions,cover:clamp(Number(weatherCover.value)/100,0,1),
       firColors:(survey ? localFestival(p,now) : festival)?.firColors,
-      contact:!survey && playerHealth>0 && !(focus.altitude>1) ? {angle:focus.angle,foot:playerMode==='foot'} : null,
-      lamp:!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?focus:null,
+      contact:!survey && playerHealth>0 && !(focus.altitude>1) ? {angle:pose.angle,foot:playerMode==='foot'} : null,
+      wind:updateCanopy(conditions,dt,now,calm||cam.span>=520),
+      season:seasons[treeSeason(p,now)],lamp,grade,
+      braking:!survey && playerMode==='car' && playerHealth>0 && brakeLights(),
       fast,style,photos,span:cam.span};
-    if(!gpu.render(frame,gpuActors(cam,dt,now)))return null;
+    if(!gpu.render(frame,gpuActors(cam,dt,now,pose)))return null;
     gpuVisible=true;
     terrainMesh.render(false);
     view.setTransform(1,0,0,1,0,0);
@@ -7314,8 +7351,11 @@
     if (!canDrive()) nitroActive = false;
     const ticks = window.DrivePhysics.simulationSteps(paused ? 0 : elapsed, paused ? 0 : physicsRemainder);
     physicsRemainder = ticks.remainder;
+    const track=!paused && !survey && gpuAllowed() && (focus===car || focus===pedestrian);
+    if(!track)streetMotion.reset();
     for (let i=0; i<ticks.steps; i++) {
       const dt = 1 / 120;
+      if(track && i===ticks.steps-1)streetMotion.begin(focus);
       if (crossing) updateCrossing(dt);
       else {
         if (!networkTraffic) traffic.update(dt, focus.altitude ? car : focus, conditions, playerMode === 'car' ? carModels[selectedCar] : null);
@@ -7327,6 +7367,7 @@
         }
       }
     }
+    if(track && ticks.steps)streetMotion.finish(activeActor());
     // Retain the last composited scene under modal windows. The world clock,
     // input, network tracks and streaming continue even with the map open.
     if(survey) {

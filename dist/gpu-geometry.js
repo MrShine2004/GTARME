@@ -208,6 +208,13 @@
         const scale=radius*(1+(conifer ? .095:.21)*Math.sin(a*7+up));
         return [x+Math.cos(a)*scale,y+Math.sin(a)*scale,z+up+.09*radius*Math.cos(a*2+up)];
       });
+      // Close the crown with alternating tips and shoulders. The same six
+      // quads now meet at a shared apex instead of leaving a hole overhead.
+      const peak=(height,width)=>{
+        const tips=ring(width,height-width*.8);
+        for(let i=0;i<count;i+=2)tips[i]=[x,y,z+height];
+        return tips;
+      };
       const band=(a,b,color,tier=-1)=>{
         for(let i=0;i<count;i++){
           const j=(i+1)%count;
@@ -217,8 +224,16 @@
           if(leaves){
             // Shade inner branches without increasing the number of faces.
             for(let u=first;u<this.data.length;u+=stride){
-              const value=.62+.38*Math.min(1,Math.max(0,(this.data[u+2]-z)/h))+.055*Math.sin(i+seed);
-              for(let k=6;k<=8;k++)this.data[u+k]*=value;
+              const level=Math.min(1,Math.max(0,(this.data[u+2]-z)/h));
+              const value=.56+.47*level+.062*Math.sin(i+seed);
+              this.data[u+6]*=value*(.78+.28*level);
+              this.data[u+7]*=value;
+              this.data[u+8]*=value*(1.24-.31*level);
+              if(!conifer){
+                // Local coordinates stay attached to the swaying canopy.
+                this.data[u+10]=(this.data[u]+this.data[u+1]*.45)/28;
+                this.data[u+11]=(this.data[u+2]+this.data[u+1]*.65)/28;
+              }
             }
           }
           if(tier>=0){
@@ -231,16 +246,19 @@
         }
       };
       band(ring(r*0.09,-0.25),ring(r*0.052,h*0.73),'#634e39');
+      const first=this.data.length/stride;
       if(conifer){
-        for(let i=0;i<3;i++)band(ring(r*(1-i*0.19),h*(0.25+0.21*i)),ring(0.04,h*(0.72+0.2*i)),crown,i);
+        for(let i=0;i<3;i++)band(ring(r*(1-i*.19),h*(.25+.21*i)),peak(h*(.72+.2*i),r*.17),crown,i);
       }else{
-        const a=ring(.24*r,h-1.66*r),b=ring(r,h-r*.91),c=ring(r*.88,h+.05*r);
-        const top=ring(.14*r,h+r*.68);
+        const spread=r*(1+.14*Math.sin(seed*3.1+x*.041));
+        const a=ring(.24*r,h-1.66*r),b=ring(spread,h-r*.91),c=ring(spread*.88,h+.05*r);
+        const top=peak(h+r*.68,r*.42);
         for(const p of [...c,...top]){
           p[0]+=.16*r*Math.cos(seed);p[1]+=.15*r*Math.sin(seed);
         }
         band(a,b,crown);band(b,c,crown);band(c,top,crown);
       }
+      (this.crowns??=[]).push({first,end:this.data.length/stride,z,h,phase:x*.135+y*.213+seed*.97});
     }
     // Build the rigid shell in local coordinates. Lights are small separate
     // faces on the body, while steering and wheel spin remain independent.
@@ -454,15 +472,30 @@
   // Sort triangles once during tile construction. A long wall crossing a
   // block edge stays whole: bounds include the three vertices, not only
   // their centroid. Ground and casters stay in separate contiguous ranges.
-  function packTile(mesh,groundEnd,opaque,size) {
+  function packTile(mesh,groundEnd,opaque,size,grid=4) {
     const data=mesh.data,count=data.length/stride;
     const buffer=new ArrayBuffer(count*32);
     const floats=new Float32Array(buffer),normal=new Int8Array(buffer),rgb=new Uint8ClampedArray(buffer);
+    // Store two phase components in the unused bytes of the packed
+    // normal and colour. Identical heights bend together across seams.
+    const sway=mesh.crowns && new Int8Array(count*2);
+    if(sway)for(const {first,end,z,h,phase} of mesh.crowns){
+      const c=Math.cos(phase),s=Math.sin(phase);
+      for(let i=first;i<end;i++){
+        const w=127*Math.min(1,Math.max(0,(data[i*stride+2]-z)/h))**2;
+        sway[2*i]=Math.round(w*c);
+        sway[2*i+1]=Math.round(w*s);
+      }
+    }
     const blocks=[];
     let write=0;
     function pack(from) {
       for(let k=0;k<3;k++,from+=stride,write++){
         const f=write*8,b=write*32;
+        if(sway){
+          const k=2*from/stride;
+          normal[b+15]=sway[k];rgb[b+19]=128+sway[k+1];
+        }
         for(let j=0;j<3;j++){
           floats[f+j]=data[from+j];
           normal[b+12+j]=Math.round(data[from+3+j]*127);
@@ -472,7 +505,7 @@
       }
     }
     function partition(first,end) {
-      const n=end-first>600 ? 4 : 1;
+      const n=end-first>600 ? grid : 1;
       const bins=new Array(n*n);
       const cell=sum=>Math.max(0,Math.min(n-1,Math.floor(sum*n/(size*3))));
       for(let i=first*stride;i<end*stride;i+=stride*3){
@@ -493,7 +526,7 @@
           pack(i);
         }
         blocks.push({start,end:write,x:mesh.x+(x0+x1)/2,y:mesh.y+(y0+y1)/2,z:(z0+z1)/2,
-          rx:(x1-x0)/2+.05,ry:(y1-y0)/2+.05,rz:(z1-z0)/2+.05});
+          rx:(x1-x0)/2+.32,ry:(y1-y0)/2+.32,rz:(z1-z0)/2+.05});
       }
     }
     partition(0,groundEnd);

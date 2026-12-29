@@ -64,6 +64,11 @@ test('camera culling keeps every projected corner and does not determine shadow 
       }
     }
   }
+  const hazy=frame({x,y,tilt:85,yaw:0,zoom:55},1080,640,flat,{fog:1});
+  const far={x,y:y-hazy.fogEnd-20,z:0,rx:5,ry:8,rz:6};
+  assert(hazy.seesBlock(far));
+  assert(!hazy.seesBlock(far,true));
+  assert(hazy.seesBlock({...far,ry:42},true)); // nearest edge protrudes through the haze
   const behind={x,y:y+30,z:4,rx:4,ry:4,rz:6};
   assert(!frame({x,y,tilt:78,yaw:0,zoom:55},1080,640,flat).seesBlock(behind));
   const light=[.02,0,0,0,.02,0,0,0,.02];
@@ -139,7 +144,7 @@ test('visual suspension settles independently of refresh rate and keeps wheels o
 test('street texture upgrades reuse geometry, account for memory once and clean up GL resources',()=>{
   const fs=require('node:fs'),vm=require('node:vm');
   const allocations=new Set(),draws=[];
-  let uploads=0,painted=0;
+  let uploads=0,painted=0,clock=1,slow=false,extraTile=false;
   const gl=new Proxy({
     FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1,
     getProgramParameter:()=>true,getShaderParameter:()=>true,getExtension:()=>null,
@@ -157,12 +162,16 @@ test('street texture upgrades reuse geometry, account for memory once and clean 
   });
   const canvas={before(){}},window={GpuGeometry:require('../dist/gpu-geometry.js')};
   const document={createElement:()=>({addEventListener(){},setAttribute(){},getContext:()=>gl})};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../dist/gpu-world.js'),'utf8'),{window,document,performance:{now:()=>1}});
+  vm.runInNewContext(fs.readFileSync(require.resolve('../dist/gpu-world.js'),'utf8'),{window,document,performance:{now:()=>clock}});
   const renderer=window.GpuWorld.create(canvas,{mobile:true,height:flat,failure(){assert.fail('GL failure');},
-    tile(mesh,cell,frame,preview,coarse){
-      assert(!preview);
+    *tile(mesh,cell,frame,preview,coarse){
+      if(preview){
+        assert(extraTile);
+        return {width:96,height:96};
+      }
       if(mesh.surfaceOnly)painted++;
       else mesh.tree(cell.x+64,cell.y+64,0,3,1);
+      if(slow){clock+=6;yield;}
       mesh.surfaceMask={width:128,height:128};
       return {width:coarse?256:512,height:coarse?256:512};
     }
@@ -171,7 +180,7 @@ test('street texture upgrades reuse geometry, account for memory once and clean 
     const camera=frame({x,y:128,yaw:0,tilt:78,zoom:30},500,300,flat);
     camera.radius=200;
     // Keep only tile [256,512) x [0,256) and the moving vehicle.
-    camera.sees=(dx,dy,r)=>r<10 || (x+dx===384 && dy===0);
+    camera.sees=(dx,dy,r)=>r<10 || ((x+dx===384 || (extraTile && x+dx===128)) && dy===0);
     const f={camera,height:300,width:500,daylight:{altitude:0,east:0,north:1,night:0,twilight:0},
       span:20,lighting:{direct:0,fixtures:0},scale:1,fast:true};
     draws.length=0;
@@ -180,14 +189,64 @@ test('street texture upgrades reuse geometry, account for memory once and clean 
     return renderer.stats.mb;
   };
   const coarse=draw(128),initial=uploads;
+  const resources=allocations.size;
+  slow=true;
+  assert.equal(draw(180),coarse); // promotion exceeded its time slice
+  assert.equal(renderer.stats.waiting,1);
+  assert.equal(allocations.size,resources);
+  assert.equal(uploads,initial);
   const sharp=draw(180);
+  assert.equal(renderer.stats.waiting,0);
   assert(sharp>coarse);
   for(const x of [128,180,159,161])assert.equal(draw(x),sharp);
   assert.equal(uploads,initial);
   assert.equal(painted,1);
   renderer.invalidate();
+  assert.equal(draw(180),sharp);
+  assert.equal(renderer.stats.waiting,1);
+  assert.equal(uploads,initial);
+  // A chunk changed mid-build. Do not upload the now stale mesh.
+  renderer.invalidate({left:256,top:0,right:257,bottom:1});
+  assert.equal(draw(180),sharp);
+  assert.equal(renderer.stats.waiting,1);
+  assert.equal(uploads,initial);
+  assert.equal(allocations.size,resources);
   draw(180);
+  assert.equal(renderer.stats.waiting,0);
   assert.equal(uploads,initial+1);
+  extraTile=true;
+  draw(275); // second tile is 19 units away, first slice only
+  assert.equal(renderer.stats.nearPreview,true);
+  assert.equal(renderer.stats.waiting,1);
+  const preview=draw(275);
+  assert.equal(renderer.stats.nearPreview,false);
+  assert.equal(renderer.stats.waiting,0);
+  assert.equal(draw(275),preview);
   renderer.release();
   assert.equal(allocations.size,0);
+});
+
+test('wind weights survive dense spatial sorting and match at shared crown vertices',()=>{
+  const mesh=new Mesh(86000,90000);
+  for(let i=0;i<64;i++)mesh.tree(mesh.x+16+(i%8)*32,mesh.y+16+(i>>3)*32,12,3,i);
+  const count=mesh.data.length/stride;
+  const {buffer,blocks}=packTile(mesh,0,count,256,8);
+  assert.equal(blocks.length,64);
+  assert.equal(buffer.byteLength,count*32);
+  const normal=new Int8Array(buffer),color=new Uint8Array(buffer),point=new Float32Array(buffer);
+  const joined=new Map();
+  let duplicates=0;
+  for(const b of blocks)for(let i=b.start;i<b.end;i++){
+    const u=normal[32*i+15],v=color[32*i+19]-128;
+    const k=8*i,kind=point[k+5];
+    if(kind!==9 && kind!==10){assert.equal(Math.abs(u)+Math.abs(v),0);continue;}
+    const w=Math.min(1,(point[k+2]-12)/(1.7+3*2.6))**2;
+    close(Math.hypot(u,v)/127,w,.006);
+    const key=point.slice(k,k+3).join();
+    if(joined.has(key)){assert.deepEqual(joined.get(key),[u,v]);duplicates++;}
+    joined.set(key,[u,v]);
+    assert(Math.abs(point[k]+mesh.x-b.x)+.22<=b.rx);
+    assert(Math.abs(point[k+1]+mesh.y-b.y)+.22<=b.ry);
+  }
+  assert(duplicates>1000);
 });

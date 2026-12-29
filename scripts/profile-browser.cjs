@@ -333,14 +333,31 @@ const gpuProbe = `
   const drawStreet = paintScene;
   let sample = null;
   paintScene = (...args) => {
+    // Replay the same camera path independent of frame rate. Once the
+    // drive starts, count streaming and upload frames as well as clean ones.
+    const moving=sample?.route && sample.warm>=32 && sample.cpu.length<50;
+    if(moving){
+      const step=sample.cpu.length+1;
+      driveDebug.restart(step*2,0);
+      camera.yaw=-Math.PI/2-car.angle+.86*Math.sin(step*Math.PI/25);
+    }
     const start = performance.now();
     const scene = drawStreet(...args);
     if (sample && sample.cpu.length<50) {
-      if (detailsLoading || (gpuVisible && gpu.stats?.waiting)) sample.warm = 0;
-      else if (++sample.warm>=32) {
+      if (!moving && (detailsLoading || (gpuVisible && gpu.stats?.waiting))) {
+        sample.warm=0;
+        sample.last=0;
+      }else if (++sample.warm>=32) {
         if (sample.last) {
           sample.times.push(lastFrame-sample.last);
           sample.cpu.push(performance.now()-start);
+          if(moving){
+            sample.triangles+=gpu.stats.triangles;
+            sample.uploads+=gpu.stats.prepared;
+            if(gpu.stats.waiting)sample.waiting++;
+            if(gpu.stats.nearPreview)sample.nearPreview++;
+            sample.peakMB=Math.max(sample.peakMB,gpu.stats.mb);
+          }
         }
         sample.last = lastFrame;
       }
@@ -348,7 +365,7 @@ const gpuProbe = `
     return scene;
   };
   window.gpuProbe = {
-    start(enable,tilt,street) {
+    start(enable,tilt,street,route) {
       if(street)driveDebug.restart(0,0);
       setGpu(enable);
       if (enable!==gpuWanted) throw Error('WebGL 2 unavailable');
@@ -358,7 +375,7 @@ const gpuProbe = `
       camera.yaw = -Math.PI/2-car.angle;
       setTilt(tilt);
       camera.initialized = false;
-      sample = {warm:0,times:[],cpu:[]};
+      sample = {warm:0,times:[],cpu:[],route,triangles:0,uploads:0,waiting:0,nearPreview:0,peakMB:0};
     },
     read() {
       if (sample.cpu.length<50) return null;
@@ -368,19 +385,23 @@ const gpuProbe = `
       };
       return {drawMs:stats(sample.cpu),intervalsMs:stats(sample.times),
         fps:+(50000/sample.times.reduce((a,b)=>a+b,0)).toFixed(2),
+        route:sample.route?{meanTriangles:Math.round(sample.triangles/sample.cpu.length),
+          uploads:sample.uploads,waitingFrames:sample.waiting,
+          nearPreviewFrames:'nearPreview' in gpu.stats?sample.nearPreview:undefined,peakMB:sample.peakMB}:undefined,
         gpu:gpuVisible?gpu.stats:null};
     }
   };
 `;
 
 async function measureGpu(page) {
-  const street=process.env.GTA_PROFILE_GPU==='street';
+  const route=process.env.GTA_PROFILE_GPU==='route';
+  const street=route || process.env.GTA_PROFILE_GPU==='street';
   if(!process.env.GTA_PROFILE_TOUCH)
     await page.command('Emulation.setDeviceMetricsOverride',{width:1080,height:640,deviceScaleFactor:1,mobile:false});
   await page.evaluate(configure('worldDepth','models'));
   await page.evaluate(configure('graphicsQuality','balanced'));
   for(const [webgl,tilt] of street?[[true,78]]:[[false,35],[true,35],[true,78]]){
-    await page.evaluate(`gpuProbe.start(${webgl},${tilt},${street})`);
+    await page.evaluate(`gpuProbe.start(${webgl},${tilt},${street},${route})`);
     const result = await until(()=>page.evaluate('gpuProbe.read()'),street?300000:120000);
     assert.equal(Boolean(result.gpu),webgl);
     console.log(JSON.stringify({webgl,tilt,...result}));

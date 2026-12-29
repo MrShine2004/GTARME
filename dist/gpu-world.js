@@ -3,18 +3,32 @@
 (() => {
   'use strict';
   const {Mesh,stride,packTile,casts}=window.GpuGeometry;
-  const vertex=`#version 300 es
-    precision highp float;
+  // Both passes must move the same branches, including their shadows.
+  const geometry=`
     layout(location=0) in vec3 point;
-    layout(location=1) in vec3 normal;
-    layout(location=2) in vec3 color;
+    layout(location=1) in vec4 normal;
+    layout(location=2) in vec4 color;
     layout(location=3) in vec3 material;
     uniform vec3 origin;
+    uniform vec4 wind;
+    uniform vec2 shadowOffset;
+    vec3 displaced(){
+      vec3 p=point+origin;
+      if(material.x>8.5 && material.x<10.5){
+        vec2 phase=vec2(normal.w,(color.w*255.-128.)/127.);
+        p.xy+=wind.xy*dot(phase,wind.zw);
+      }
+      return p;
+    }`;
+  const vertex=`#version 300 es
+    precision highp float;
+    ${geometry}
+    uniform float season;
     uniform vec4 basis, lens, clipPlane;
     uniform mat3 lightSpace;
     out vec3 position, N, albedo, mat, shadow;
     void main(){
-      position=point+origin;
+      position=displaced();
       vec2 xy=vec2(dot(position.xy,basis.xy),dot(position.xy,vec2(-basis.y,basis.x)));
       float z=-xy.y*basis.z-position.z*basis.w;
       float up=-xy.y*basis.w+position.z*basis.z;
@@ -22,14 +36,19 @@
       float depth=clipPlane.x+z*clipPlane.y;
       gl_Position=vec4(xy.x*lens.x,up*lens.y+lens.w*w,depth,w);
       if(material.x>5.5 && material.x<6.5)gl_Position.xy+=material.yz*lens.xy*1.74;
-      N=normal;albedo=color;mat=material;
-      shadow=0.5+0.5*(lightSpace*position);
+      N=normal.xyz;albedo=color.rgb;mat=material;
+      if(material.x==10. && season>0.){
+        float tint=clamp((color.r/color.g-.53)*2.9,0.,1.);
+        if(season<1.5)albedo*=vec3(1.13,1.22,.96);
+        else if(season<2.5)albedo=color.g*mix(vec3(1.54,.56,.25),vec3(1.51,1.18,.32),tint);
+        else albedo=color.g*mix(vec3(.81,.8,.76),vec3(1.1,1.02,.92),tint);
+      }
+      shadow=0.5+0.5*(lightSpace*position+vec3(shadowOffset,0.));
     }`;
   const depthVertex=`#version 300 es
-    layout(location=0) in vec3 point;
-    uniform vec3 origin;
+    ${geometry}
     uniform mat3 lightSpace;
-    void main(){gl_Position=vec4(lightSpace*(point+origin),1.0);}`;
+    void main(){gl_Position=vec4(lightSpace*displaced()+vec3(shadowOffset,0.),1.);}`;
   const lighting=`
     uniform vec3 sun;
     uniform vec4 climate;
@@ -83,6 +102,7 @@
     uniform sampler2D base;
     uniform sampler2DShadow occlusion;
     uniform vec4 haze, lamp, contact, weather;
+    uniform vec2 vehicleLight;
     uniform sampler2D surfaceMap, skyNoise;
     uniform vec3 fir[4];
     uniform vec3 eye;
@@ -93,7 +113,7 @@
       float dist=length(position-eye);
       float mist=smoothstep(haze.x,haze.y,dist);
       vec3 surface=albedo;
-      float glow=0.,pavement=0.,occluded=0.,sheen=0.,water=0.;
+      float glow=0.,pavement=0.,occluded=0.,sheen=0.,water=0.,rear=0.;
       vec2 uv=mat.yz;
       vec3 normal=N;
       if((mat.x>.5 && mat.x<1.5) || mat.x>10.5){
@@ -116,9 +136,16 @@
           surface=mix(surface,vec3(.56,.71,.79),weather.w*water);
         }
         pavement=(1.-terrain.a)*climate.w;
-        if(contact.z>0. && dot(position.xy,position.xy)<12.){
+        if(contact.z>0. && dot(position.xy,position.xy)<36.){
           vec2 local=vec2(dot(position.xy,contact.xy),dot(position.xy,vec2(-contact.y,contact.x)));
           occluded=1.-smoothstep(.26,1.24,length(local/contact.zw));
+          if(vehicleLight.y>0. && local.x< -1.6){
+            float trail=max(0.,-local.x-2.04);
+            float across=(abs(local.y)-.655)/(1.+.27*trail);
+            float falloff=1.+trail*(1.9-.94*sheen)+across*across*9.;
+            rear=vehicleLight.y*smoothstep(1.6,2.1,-local.x)*(1.-smoothstep(1.28,3.8,trail))/falloff;
+            rear*=1.+sheen*(texture(skyNoise,uv*vec2(12.,16.)).r-.5)*.8;
+          }
         }
         normal=normalize(cross(dFdx(position),dFdy(position)));
         if(normal.z<0.)normal=-normal;
@@ -135,11 +162,13 @@
         wall*=.97+.06*seed;
         // Filter fine masonry and the belt course before they can flicker.
         float closeUp=1.-smoothstep(.018,.075,fwidth(cell.y));
+        #ifndef MOBILE
         if(albedo.r-albedo.b>.32 && closeUp>0.){
           float course=cell.y*27.;
           vec2 joint=fract(vec2(cell.x*12.+.5*mod(floor(course),2.),course));
           wall+=vec3(.11,.134,.125)*closeUp*(1.-smoothstep(.02,.15,min(joint.x,joint.y)));
         }
+        #endif
         if(uv.y<.305)wall*=.61+.16*smoothstep(.15,.295,uv.y);
         if(uv.y>.3 && uv.y<.345)wall*=1.14;
         if(pane.y>.844)wall*=1.-.16*smoothstep(.84,.988,pane.y);
@@ -185,16 +214,25 @@
         result=vec4(surface,alpha);return;
       }
       if(mat.x>8.5 && mat.x<10.5){
+        #ifndef MOBILE
+        if(mat.x>9.5 && dist<95.){
+          float leaf=texture(skyNoise,uv).r;
+          surface*=1.+.36*(leaf-.5)*(1.-smoothstep(32.,95.,dist));
+        }
+        #endif
         float top=smoothstep(.04,.74,normal.z);
         surface=mix(surface,vec3(.82,.86,.92),min(1.,weather.y*1.9)*top);
       }
       float visible=1.;
-      if(haze.z>0. && max(max(abs(shadow.x-.5),abs(shadow.y-.5)),abs(shadow.z-.5))<.499){
+      float edge=max(max(abs(shadow.x-.5),abs(shadow.y-.5)),abs(shadow.z-.5));
+      if(haze.z>0. && edge<.499){
         float bias=.00045+.0011*(1.-max(0.,dot(normal,sun)));
-        visible=texture(occlusion,vec3(shadow.xy*haze.z,shadow.z-bias));
+        float lit=texture(occlusion,vec3(shadow.xy*haze.z,shadow.z-bias));
+        visible=mix(lit,1.,smoothstep(.39,.498,edge));
       }
       vec3 ambient=mix(vec3(.69,.734,.795),vec3(.218,.284,.407),climate.x)*(.86+.14*normal.z);
-      vec3 direct=vec3(.605,.529,.411)*max(dot(normal,sun),0.)*climate.y*visible;
+      vec3 sunlight=mix(vec3(.605,.529,.411),vec3(.85,.455,.213),climate.z);
+      vec3 direct=sunlight*max(dot(normal,sun),0.)*climate.y*visible;
       vec2 d=position.xy-lamp.xy;
       float reach=dot(d,lamp.zw);
       float beam=0.;
@@ -206,7 +244,7 @@
         float offset=contact.z>1. ? .64 : 0.;
         float cone=1.-smoothstep(.055,.285,abs(across-offset)/(reach+1.6));
         beam=smoothstep(start,start+1.2,reach)*cone*(1.-smoothstep(10.,59.,reach))
-          *(1.-smoothstep(1.,4.,position.z))*haze.w;
+          *(1.-smoothstep(.25,2.5,position.z-reach*vehicleLight.x))*haze.w;
       }
       // The falloff of stationary street lights is baked per tile. Only
       // their intensity varies during twilight, so daytime needs no rebuild.
@@ -217,6 +255,7 @@
         shaded=mix(shaded,horizon(),(.045+.39*grazing*grazing)*max(sheen,water));
         shaded+=sheen*(pools*.165+vec3(.11,.105,.085)*beam);
       }
+      shaded+=vec3(.47,.032,.014)*rear*(.4+sheen);
       shaded*=1.-.53*occluded;
       if(mat.x>8.5 && mat.x<9.5 && fir[0].r>0.){
         // A hanging wire follows each crown tier. Filter subpixel bulbs
@@ -261,7 +300,7 @@
     gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const locations={};
-    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap'])
+    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap','wind','season','vehicleLight','shadowOffset'])
       locations[name]=gl.getUniformLocation(p,name);
     return {p,...locations};
   }
@@ -269,8 +308,11 @@
     const shader=src=>source.mobile ? src.replace('#version 300 es','#version 300 es\n#define MOBILE') : src;
     const main=program(gl,vertex,shader(fragment));
     const multi=gl.getExtension('WEBGL_multi_draw');
-    // At most two sets of 4 by 4 spatial blocks per tile.
-    const offsets=new Int32Array(32),counts=new Int32Array(32);
+    // Subdivide dense street tiles more finely when visible ranges can
+    // still be submitted together. Ground and casters have separate grids.
+    const grid=multi?8:4,capacity=grid*grid*2;
+    const offsets=new Int32Array(capacity),counts=new Int32Array(capacity);
+    const still=[0,0,0,0];
     let lastFir;
     const firPalette=new Float32Array(12);
     const sky=program(gl,skyVertex,shader(skyFragment));
@@ -324,8 +366,8 @@
         for(let k=0;k<4;k++)gl.enableVertexAttribArray(k);
         if(packed){
           gl.vertexAttribPointer(0,3,gl.FLOAT,false,32,0);
-          gl.vertexAttribPointer(1,3,gl.BYTE,true,32,12);
-          gl.vertexAttribPointer(2,3,gl.UNSIGNED_BYTE,true,32,16);
+          gl.vertexAttribPointer(1,4,gl.BYTE,true,32,12);
+          gl.vertexAttribPointer(2,4,gl.UNSIGNED_BYTE,true,32,16);
           gl.vertexAttribPointer(3,3,gl.FLOAT,false,32,20);
         }else for(let k=0;k<4;k++)gl.vertexAttribPointer(k,3,gl.FLOAT,false,stride*4,k*12);
       }
@@ -342,25 +384,47 @@
     function discard(key,tile) {
       cache.delete(key);bytes-=tile.bytes;destroy(tile);
     }
-    function build(cell,frame,preview=false) {
+    function* paint(mesh,cell,frame,preview){
+      const image=source.tile(mesh,cell,frame,preview,cell.coarse);
+      return image?.next ? yield* image : image;
+    }
+    function* build(cell,frame,preview=false,reuse=null) {
+      if(reuse){
+        const surface={surfaceOnly:true};
+        const image=yield* paint(surface,cell,frame,false);
+        yield;
+        updateSurface(reuse,image,surface.surfaceMask);
+        reuse.coarse=false;
+        return reuse;
+      }
       const {x,y,size}=cell;
       const mesh=new Mesh(x,y);
       mesh.ground(size,preview?8:size>256?16:24,source.height);
       const start=mesh.data.length/stride;
-      const image=source.tile(mesh,cell,frame,preview,cell.coarse);
+      const image=yield* paint(mesh,cell,frame,preview);
       const opaque=mesh.data.length/stride;
       mesh.appendHalos();
-      const tile=upload(mesh,null,packTile(mesh,mesh.shadowStart??start,opaque,size));
+      if(!preview)yield;
+      const packed=packTile(mesh,mesh.shadowStart??start,opaque,size,size===256?grid:4);
+      // Do not allocate any GL objects until the last step. Abandoning a
+      // job on a teleport, style change or invalidation needs no GL cleanup.
+      if(!preview)yield;
+      const tile=upload(mesh,null,packed);
       tile.coarse=cell.coarse;
       tile.halos=tile.count-opaque;
       tile.count=opaque;
       tile.start=mesh.shadowStart??start;
-      tile.dirty=preview;
+      tile.preview=tile.dirty=preview;
       tile.size=size;
       tile.texture=gl.createTexture();
       tile.geometryBytes=tile.bytes;
       updateSurface(tile,image,mesh.surfaceMask);
       return tile;
+    }
+    function advance(job,deadline) {
+      let result;
+      do { result=job.next(); } while(!result.done && performance.now()<deadline);
+      return result.done?result.value:null;
     }
     function updateSurface(tile,image,mask) {
       tile.bytes=tile.geometryBytes;
@@ -398,46 +462,57 @@
         // to a boundary needs sharp asphalt on both sides. A promoted
         // texture stays sharp until normal cache eviction.
         const edge=Math.hypot(Math.max(0,Math.abs(dx)-size/2),Math.max(0,Math.abs(dy)-size/2));
-        cells.push({x:i,y:j,size,distance,coarse:size===256 && edge>96});
+        cells.push({x:i,y:j,size,distance,edge,coarse:size===256 && edge>96});
       }
       cells.sort((a,b)=>a.distance-b.distance);
-      const start=performance.now();
-      let prepared=0,waiting=0;
+      const deadline=performance.now()+(f.fast?3:4);
+      let prepared=0,waiting=0,started=false,nearPreview=false;
       serial++;
       for(const cell of cells){
         const key=[cell.x,cell.y,size,f.style].join('/');
         let t=cache.get(key);
+        if(t?.job && t.jobCoarse!==cell.coarse)t.job=null;
         if(!t || t.dirty || (t.coarse && !cell.coarse)) {
-          // A fast zoom can change every tile in the view. Provide terrain
-          // immediately while budgeting full texture and building uploads.
-          const detailed=!prepared || prepared<3 && performance.now()-start<4;
-          if(detailed && t && !t.dirty){
-            // Only resolution changed. Reuse the VAO, building data, trees
-            // and GL texture handles, and account for the difference once.
-            const surface={surfaceOnly:true};
-            const image=source.tile(surface,cell,f,false,false);
-            const old=t.bytes;
-            updateSurface(t,image,surface.surfaceMask);
-            bytes+=t.bytes-old;
-            t.coarse=false;
-          }else if(detailed || !t){
-            const fresh=build(cell,f,!detailed);
-            if(t)discard(key,t);
-            t=fresh;
-            cache.set(key,t);bytes+=t.bytes;
+          // Give priority to the closest tile at spawn. For other tiles
+          // retain the previous surface (or a preview) between time slices.
+          const urgent=!t && cell===cells[0] && size===256;
+          const schedule=!started || (prepared<3 && performance.now()<deadline);
+          let fresh,job;
+          if(schedule){
+            started=true;
+            const old=t?.bytes||0;
+            job=t?.job||build(cell,f,false,t&&!t.dirty?t:null);
+            fresh=advance(job,urgent?Infinity:deadline);
+            if(fresh){
+              if(fresh===t)bytes+=fresh.bytes-old;
+              else{
+                if(t)discard(key,t);
+                bytes+=fresh.bytes;
+              }
+              t=fresh;t.job=null;
+              prepared++;
+            }
           }
-          if(detailed)prepared++;
-          else waiting++;
+          if(!fresh){
+            if(!t){
+              t=advance(build(cell,f,true),Infinity);
+              bytes+=t.bytes;
+            }
+            if(job){t.job=job;t.jobCoarse=cell.coarse;}
+            waiting++;
+          }
         }
         if(t){
+          if(t.preview && cell.edge<48)nearPreview=true;
           t.used=serial;
           cache.delete(key);cache.set(key,t);
           visible.push(t);
         }
       }
-      for(const [key,tile] of cache) {
-        if(bytes<=limit && cache.size<=80)break;
-        if(tile.used!==serial)discard(key,tile);
+      for(const [key,tile] of cache){
+        if(tile.used===serial)continue;
+        tile.job=null;
+        if(bytes>limit || cache.size>80)discard(key,tile);
       }
       const moving=new Mesh(x,y);
       for(const obj of actors) {
@@ -446,7 +521,9 @@
         moving.actor(obj,source.height,Math.hypot(dx,dy)>58||span>360);
       }
       dynamic=upload(moving,dynamic);
-      if(dynamic.count)visible.push(dynamic);
+      // A close vehicle can cover a large part of a phone screen. Its
+      // depth rejects fragments of the road and buildings behind it.
+      if(dynamic.count)visible.unshift(dynamic);
       const alt=day.altitude*Math.PI/180,azX=day.east,azY=-day.north;
       const sun=[azX*Math.cos(alt),azY*Math.cos(alt),Math.sin(alt)];
       const range=Math.min(250,Math.max(48,span*.9));
@@ -455,6 +532,14 @@
         azY/range, -azX*sun[2]/range, -sun[0]/(range*2),
         -azX/range,-azY*sun[2]/range, -sun[1]/(range*2),
         0,Math.cos(alt)/range,-sun[2]/(range*2)];
+      // Keep the sun's texel grid fixed in world coordinates as the
+      // camera moves. Compute the offset in double precision on the CPU.
+      const side=f.scale<.8?resolution/2:resolution;
+      function snap(i){
+        const t=(lightMatrix[i]*x+lightMatrix[i+3]*y+lightMatrix[i+6]*z)*side*.5;
+        return (t-Math.round(t))*2/side;
+      }
+      const sx=shadow?snap(0):0,sy=shadow?snap(1):0;
       let triangles=0,shadowTriangles=0;
       // Coalesce neighbouring visible blocks into a single draw. The
       // moving actors are already filtered individually before upload.
@@ -466,7 +551,7 @@
         }
         let groups=0,end=-1,total=0;
         for(const b of tile.blocks){
-          if(b.start<first || !(depth?casts(b,x,y,z,lightMatrix):cam.seesBlock(b)))continue;
+          if(b.start<first || !(depth?casts(b,x,y,z,lightMatrix):cam.seesBlock(b,true)))continue;
           if(b.start!==end)offsets[groups++]=b.start;
           end=b.end;
           counts[groups-1]=end-offsets[groups-1];
@@ -480,12 +565,13 @@
       gl.depthFunc(gl.LESS);
       if(shadow) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
-        const side=f.scale<.8?resolution/2:resolution;
         gl.viewport(0,0,side,side);
         gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(caster.p);
         // Slope bias prevents moving stripes on shallow roofs as the
         // sun drops or the shadow map switches to half resolution.
         gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.15,1);
+        gl.uniform2f(caster.shadowOffset,sx,sy);
+        gl.uniform4fv(caster.wind,f.wind||still);
         gl.uniformMatrix3fv(caster.lightSpace,false,lightMatrix);
         for(const t of visible){
           if(t.count===t.start || t.size && (Math.abs(t.x+t.size/2-x)>range*2+t.size/2 || Math.abs(t.y+t.size/2-y)>range*2+t.size/2))continue;
@@ -506,6 +592,10 @@
         gl.uniform4f(program.climate,day.night,lighting.direct,Math.max(day.twilight,1.-Math.min(1,Math.abs(day.altitude)/16)),lighting.fixtures);
       }
       configure(main);
+      gl.uniform2f(main.shadowOffset,sx,sy);
+      gl.uniform2f(main.vehicleLight,f.grade||0,f.braking ? .18+.82*day.night : 0);
+      gl.uniform4fv(main.wind,f.wind||still);
+      gl.uniform1f(main.season,f.season||0);
       if(lastFir!==f.firColors){
         lastFir=f.firColors;
         firPalette.fill(0);
@@ -556,11 +646,14 @@
         gl.disable(gl.BLEND);
       }
       gl.depthMask(true);gl.bindVertexArray(null);
-      return {waiting,prepared,scale:f.scale,cached:cache.size,mb:Math.round(bytes/1048576),triangles,shadowTriangles};
+      return {waiting,prepared,nearPreview,scale:f.scale,cached:cache.size,mb:Math.round(bytes/1048576),triangles,shadowTriangles};
     }
     function invalidate(box){
       for(const t of cache.values())if(!box || t.x+t.size>=box.left && t.y+t.size>=box.top &&
-        t.x<=box.right && t.y<=box.bottom)t.dirty=true;
+        t.x<=box.right && t.y<=box.bottom){
+        t.dirty=true;
+        t.job=null;
+      }
     }
     function dispose(){
       for(const tile of cache.values())destroy(tile);

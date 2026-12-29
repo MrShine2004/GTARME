@@ -27,6 +27,31 @@
       return scales[level];
     };
   }
+  // Present one fixed step behind the clock. Interpolate only a complete
+  // pair of local poses and never move the authoritative actor or predict
+  // through a collision. A reset or external correction invalidates the pair.
+  function poseTrack(){
+    let owner=null,x,y,angle,endX,endY,endAngle;
+    const pose={};
+    function begin(actor){
+      owner=actor;
+      x=actor.x;y=actor.y;angle=actor.angle;
+    }
+    function finish(actor){
+      if(owner!==actor || (actor.x-x)**2+(actor.y-y)**2>4){
+        owner=null;return;
+      }
+      endX=actor.x;endY=actor.y;endAngle=actor.angle;
+    }
+    function sample(actor,remainder){
+      if(owner!==actor || actor.x!==endX || actor.y!==endY || actor.angle!==endAngle)return actor;
+      const t=clamp(remainder*120,0,1),delta=endAngle-angle;
+      pose.x=x+(endX-x)*t;pose.y=y+(endY-y)*t;
+      pose.angle=angle+Math.atan2(Math.sin(delta),Math.cos(delta))*t;
+      return pose;
+    }
+    return {begin,finish,sample,reset(){owner=null;}};
+  }
   function streetZoom(base,tilt,mode,w,h,foot) {
     const focal=Math.max(h*.91,w*.38);
     const close=focal/clamp((foot?6.6:11.2)*Math.pow(1.34,(foot?4:3)-mode),foot?2.45:5,48);
@@ -149,20 +174,30 @@
     // the nearest and furthest possible depth, including roofs on hills.
     const halfWidth=w/(2*zoom*length),above=pivot/(zoom*length),below=(h-pivot)/(zoom*length);
     const ac=Math.abs(c),as=Math.abs(s);
-    function seesBlock(b){
+    // Project the box onto each frustum plane normal. Using a different
+    // corner for width and depth overestimates visibility on diagonal views.
+    const rightX=Math.abs(c+halfWidth*st*s),rightY=Math.abs(-s+halfWidth*st*c);
+    const leftX=Math.abs(-c+halfWidth*st*s),leftY=Math.abs(s+halfWidth*st*c);
+    const topV=Math.abs(above*st-ct),topZ=st+above*ct;
+    const bottomV=below*st+ct,bottomZ=Math.abs(below*ct-st);
+    function seesBlock(b,clipFog=false){
       const dx=b.x-x,dy=b.y-y,dz=b.z-z;
       const u=c*dx-s*dy,v=s*dx+c*dy,rv=as*b.rx+ac*b.ry;
       const depth=length-v*st-dz*ct,rd=rv*st+b.rz*ct;
-      const back=depth+rd;
-      if(back<near || depth-rd>far || Math.abs(u)>back*halfWidth+ac*b.rx+as*b.ry)return false;
-      const up=dz*st-v*ct,ru=rv*ct+b.rz*st;
-      return up-ru<=back*above && up+ru>=-back*below;
+      if(depth+rd<near || depth-rd>far)return false;
+      const q=depth*halfWidth+ct*halfWidth*b.rz;
+      if(u>q+rightX*b.rx+rightY*b.ry || -u>q+leftX*b.rx+leftY*b.ry)return false;
+      const up=dz*st-v*ct;
+      if(up>depth*above+rv*topV+b.rz*topZ || -up>depth*below+rv*bottomV+b.rz*bottomZ)return false;
+      if(!clipFog)return true;
+      const ex=Math.max(0,Math.abs(dx-eye[0])-b.rx),ey=Math.max(0,Math.abs(dy-eye[1])-b.ry);
+      return ex*ex+ey*ey<=fogEnd*fogEnd;
     }
     const fogScale=1-.5*clamp(options.fog||0,0,1);
     // Do not fog out the entire city when transitioning to a map.
-    const fogEnd=Math.max(length+radius*.55,Math.hypot(length,radius)*fogScale+Math.min(length,radius)*.32);
+    const fogEnd=Math.max(length+40,length+radius*.55,Math.hypot(length,radius)*fogScale+Math.min(length,radius)*.32);
     return {x,y,z,eye,span,radius,length,targetLength:d,zoom,tilt,screen,world,sees,seesBlock,clip,lens,basis:[c,-s,st,ct],
-      fogStart:Math.max(length+10,fogEnd*.29),fogEnd:Math.max(length+40,fogEnd),
+      fogStart:Math.max(length+10,fogEnd*.29),fogEnd,
       box:{left:x-radius,right:x+radius,top:y-radius,bottom:y+radius}};
   }
   function offset(p,w,h,dx,dy){
@@ -171,5 +206,5 @@
     const u=dx/p.zoom*(1-v*st/d),c=Math.cos(p.yaw),s=Math.sin(p.yaw);
     return {x:c*u+s*v,y:c*v-s*u};
   }
-  return {ramp,resolutionControl,streetZoom,profile,frame,offset,limitEye};
+  return {ramp,resolutionControl,poseTrack,streetZoom,profile,frame,offset,limitEye};
 });

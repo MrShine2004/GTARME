@@ -124,3 +124,52 @@ test('adaptive resolution ignores throttled map frames and recovers only after s
   for(let i=0;i<200;i++)scale(.016,true);
   close(scale(.016,true),1);
 });
+
+test('the 120 Hz local pose is continuous at 60, 90 and 144 Hz and never changes simulation state',()=>{
+  const {simulationSteps}=require('../dist/driving-physics.js');
+  const {poseTrack}=require('../dist/perspective.js');
+  for(const hz of [60,90,144]){
+    const track=poseTrack(),car={x:0,y:8,angle:0};
+    let remainder=0;
+    for(let i=1;i<=hz;i++){
+      const tick=simulationSteps(1/hz,remainder);
+      remainder=tick.remainder;
+      for(let j=0;j<tick.steps;j++){
+        track.begin(car);
+        car.x+=20/120;
+        track.finish(car);
+      }
+      const state={...car};
+      const visual=track.sample(car,remainder);
+      close(visual.x,Math.max(0,20*(i/hz-1/120)));
+      close(visual.y,8);
+      assert.deepEqual(car,state);
+    }
+    close(car.x,20);
+  }
+});
+
+test('local pose takes the short turn and snaps on teleport, correction, pause or seat change',()=>{
+  const track=require('../dist/perspective.js').poseTrack();
+  const car={x:12,y:14,angle:Math.PI-.1};
+  track.begin(car);
+  car.angle=.1-Math.PI;
+  track.finish(car);
+  close(track.sample(car,1/240).angle,Math.PI);
+  const foot={...car};
+  assert.equal(track.sample(foot,0),foot);
+  car.x+=.1;
+  assert.equal(track.sample(car,0),car);
+  track.begin(car);
+  car.x+=12;
+  track.finish(car);
+  assert.equal(track.sample(car,0),car);
+  track.begin(car);
+  track.finish(foot);
+  assert.equal(track.sample(foot,0),foot);
+  track.begin(foot);
+  foot.y+=.1;
+  track.finish(foot);
+  track.reset();
+  assert.equal(track.sample(foot,0),foot);
+});
