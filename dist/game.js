@@ -3626,26 +3626,48 @@
   }
 
   const visibleNames = [];
+  function parkedPeerCar(player) {
+    if(player.mode==='car' && (!player.personalVehicleId || player.personalVehicleId===player.vehicleId))return null;
+    const shared=fleetById.get(player.personalVehicleId);
+    if(shared?.driver || shared?.ownerOnline===false || shared?.collision===false ||
+       !Number.isFinite(player.carX+player.carY))return null;
+    return {x:player.carX,y:player.carY,angle:player.carAngle||0,type:'car',
+      color:player.personalColor||player.color,model:player.personalModel||player.model};
+  }
   function paintPlayerNames(focus) {
     if (!visibleNames.length) return;
     // Resolve labels in CSS pixels after the night mask. A name can move up
     // several lanes but never covers the controlled actor or another driver.
-    const block = (actor) => {
-      const margin = clamp(camera.zoom*2.6/metersPerUnit, 10, 110);
-      return { ...driveView.screen(actor),w:margin,h:margin+4 };
+    const block = (actor,foot) => {
+      const base=driveView.screen(actor,gpuVisible ? actor.altitude||0 : 0);
+      if(gpuVisible && (!base.visible || base.scale<2))return null;
+      const margin = clamp(gpuVisible ? base.scale*(foot ? .48 : 2.6) : camera.zoom*2.6/metersPerUnit, 10, 110);
+      let rise=margin;
+      if(gpuVisible) {
+        const top=driveView.screen(actor,(actor.altitude||0)+(foot?1.82:2));
+        if(!top.visible)return null;
+        rise=Math.max(margin,base.y-top.y);
+      }
+      return { x:base.x,y:base.y-(rise-margin)/2,w:margin,h:(rise+margin)/2+4 };
     };
-    const occupied=[block(focus)];
-    for(const {pose} of visibleNames) occupied.push(block(pose));
+    const occupied=[];
+    const own=block(focus,playerMode==='foot');
+    if(own)occupied.push(own);
+    for(const entry of visibleNames) {
+      entry.bounds=block(entry.pose,entry.foot);
+      if(entry.bounds)occupied.push(entry.bounds);
+    }
     view.save();
     view.setTransform(ratio,0,0,ratio,0,0);
     view.font='bold 12px system-ui';
     view.textAlign='center';
     view.textBaseline='middle';
-    for(const {pose,name} of visibleNames) {
-      const {x,y:base}=driveView.screen(pose);
+    for(const {bounds,name} of visibleNames) {
+      if(!bounds)continue;
+      const {x,y:base}=bounds;
       if(x<0 || x>viewportWidth || base<0 || base>viewportHeight) continue;
       const w=Math.min(84,Math.ceil(view.measureText(name).width/2)+6);
-      const start=clamp(camera.zoom*2.6/metersPerUnit,10,110)+16;
+      const start=bounds.h+12;
       for(let lane=0;lane<4;lane++){
         const y=base-start-lane*22;
         if(y<12) break;
@@ -3922,11 +3944,9 @@
       const pose = player.drawPose || player;
       if (player.track) player.track.sample(player.playback.sample(renderTime), pose);
       if (player.health === 0) continue;
-      const drivingPersonal = player.mode === 'car' && (!player.personalVehicleId || player.personalVehicleId === player.vehicleId);
-      if (!drivingPersonal && !fleetById.get(player.personalVehicleId)?.driver &&
-          player.carX >= left - 5 && player.carX <= endX + 5 && player.carY >= top - 5 && player.carY <= endY + 5) {
-        paintVehicle({ x: player.carX, y: player.carY, angle: player.carAngle || 0 }, { color: player.personalColor || player.color, model: player.personalModel || player.model });
-      }
+      const parked=parkedPeerCar(player);
+      if (parked && parked.x>=left-5 && parked.x<=endX+5 && parked.y>=top-5 && parked.y<=endY+5)
+        paintVehicle(parked,parked);
       if (player.mode === 'passenger' || pose.x < left - 18 || pose.x > endX + 18 ||
           pose.y < top - 18 || pose.y > endY + 18 || !inSight(pose)) continue;
       if (player.name) visibleNames.push({name:player.name,pose});
@@ -5737,7 +5757,7 @@
       const me=activeActor();
       if(playerHealth>0 && me.x>=box.left && me.x<=box.right && me.y>=box.top && me.y<=box.bottom) {
         if(collect){
-          if(playerMode==='car'||playerMode==='foot')collect({...me,color:carColor,model:selectedCar,driver:true},playerMode);
+          if(playerMode==='car'||playerMode==='foot')collect({...me,color:carColor,model:selectedCar,driver:true,flashlightOn},playerMode);
           return;
         }
         if(playerMode==='car')paintVehicle(car,{color:carColor,model:selectedCar,headlights:!car.headlightsOff});
@@ -7138,6 +7158,15 @@
   let wheelRoll=0;
   const suspension={pitch:0,roll:0};
   function gpuActors(cam,dt,now,pose) {
+    headlamps.length=0;
+    function sharedBeam(p,type) {
+      if(headlightStrength<=.08 || cam.span>325 || Math.abs(cam.x-p.x)>105 || Math.abs(cam.y-p.y)>105)return;
+      const before=headlamps.length;
+      if(type==='foot' && p.flashlightOn)addFlashlight(p);
+      else if(type==='van')vanLights(p);
+      else if(type==='car')vehicleLights(p,carModels[p.model]||carModels.vaz,false);
+      if(headlamps.length>before)headlamps[before].owner=p.id;
+    }
     if(!survey && playerMode==='car'){
       wheelRoll=(wheelRoll+car.speed*dt/.34)%tau;
       window.GpuGeometry.suspension(suspension,car,dt,metersPerUnit,calmCamera.checked);
@@ -7157,7 +7186,10 @@
     }
     const person=(p,color)=>add(p,color,null,true);
     if(survey){
-      paintSurveyActors(now,survey.pose,cam.box,dt,(p,type)=>add(p,p.color,p.model,type==='foot',p.driver&&!p.headlightsOff));
+      paintSurveyActors(now,survey.pose,cam.box,dt,(p,type)=>{
+        if(type==='foot'||p.driver)sharedBeam(p,type);
+        add(p,p.color,p.model,type==='foot',p.driver&&!p.headlightsOff);
+      });
       return list;
     }
     const focus=activeActor(),inSight=updateVisibility(focus)?worldSight.contains:allVisible;
@@ -7176,11 +7208,18 @@
     for(const npc of npcReactions)if(inSight(npc))person(npc,'#bd9c7f');
     const time=worldClock.now(now);
     for(const player of multiplayerPlayers.values()){
-      if(player.marker||player.health===0||player.mode==='passenger')continue;
+      if(player.marker||player.health===0)continue;
+      const parked=parkedPeerCar(player);
+      if(parked && inSight(parked))add(parked,parked.color,parked.model);
+      if(player.mode==='passenger')continue;
       const pose=player.drawPose||player;
       if(player.track)player.track.sample(player.playback.sample(time),pose);
       if(!inSight(pose))continue;
-      add({...player,...pose},player.color,player.model,player.mode==='foot',!player.headlightsOff);
+      if(player.name && cam.sees(pose.x-cam.x,pose.y-cam.y,4))
+        visibleNames.push({name:player.name,pose,foot:player.mode==='foot'});
+      const peer={...player,...pose};
+      sharedBeam(peer,player.mode==='transport'?player.transport:player.mode);
+      add(peer,player.color,player.model,player.mode==='foot',!player.headlightsOff);
     }
     if(!ownedVehicle?.driver || ownedVehicle.driver===multiplayerId) {
       if(personalCar)add(personalCar.pose,personalCar.color,personalCar.model);
@@ -7220,7 +7259,7 @@
     const style=[fast,gpuHeightFactor,imageryMode,satelliteOverlays.buildings,satelliteOverlays.roads,satelliteOverlays.trees].join('/');
     const focus=activeActor();
     const scale=graphics===graphicsProfiles.detail?1:Math.min(fast ? .8 : 1,renderScale(dt,!survey && !document.hidden));
-    const lamp=!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?pose:null;
+    const lamp=!survey && playerHealth>0 && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?pose:null;
     let grade=0;
     if(lamp && sun.night>0 && playerMode==='car'){
       const u=2*Math.cos(lamp.angle),v=2*Math.sin(lamp.angle);
@@ -7235,7 +7274,10 @@
       season:seasons[treeSeason(p,now)],lamp,grade,
       braking:!survey && playerMode==='car' && playerHealth>0 && brakeLights(),
       fast,style,photos,span:cam.span};
-    if(!gpu.render(frame,gpuActors(cam,dt,now,pose)))return null;
+    headlightStrength=clamp(sun.night*1.05+(1-lighting.direct)*.20,0,1);
+    const actors=gpuActors(cam,dt,now,pose);
+    frame.roadLights=nightScene.roadBeams(cam,headlamps,now,fast,geometryRevision,conditions.fogVisual||0);
+    if(!gpu.render(frame,actors))return null;
     gpuVisible=true;
     terrainMesh.render(false);
     view.setTransform(1,0,0,1,0,0);

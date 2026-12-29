@@ -105,7 +105,8 @@
     uniform vec2 vehicleLight;
     uniform float season;
     uniform bool grass;
-    uniform sampler2D surfaceMap, skyNoise;
+    uniform sampler2D surfaceMap, skyNoise, roadLights;
+    uniform vec3 lightArea;
     uniform vec3 fir[4];
     uniform vec3 eye;
     out vec4 result;
@@ -115,7 +116,7 @@
       float dist=length(position-eye);
       float mist=smoothstep(haze.x,haze.y,dist);
       vec3 surface=albedo;
-      float glow=0.,pavement=0.,occluded=0.,sheen=0.,water=0.,rear=0.;
+      float glow=0.,pavement=0.,occluded=0.,sheen=0.,water=0.,rear=0.,incoming=0.;
       vec2 uv=mat.yz;
       vec3 normal=N;
       if(mat.x>11.5){
@@ -183,6 +184,11 @@
           surface=mix(surface,vec3(.56,.71,.79),weather.w*water);
         }
         pavement=(1.-terrain.a)*climate.w;
+        if(lightArea.z>0.){
+          vec2 coords=(position.xy+lightArea.xy)*lightArea.z;
+          float edge=max(abs(coords.x),abs(coords.y));
+          if(edge<.5)incoming=texture(roadLights,coords+.5).a*(1.-smoothstep(.42,.5,edge));
+        }
         if(contact.z>0. && dot(position.xy,position.xy)<36.){
           vec2 local=vec2(dot(position.xy,contact.xy),dot(position.xy,vec2(-contact.y,contact.x)));
           occluded=1.-smoothstep(.26,1.24,length(local/contact.zw));
@@ -290,6 +296,7 @@
         beam=smoothstep(start,start+1.2,reach)*cone*(1.-smoothstep(10.,59.,reach))
           *(1.-smoothstep(.25,2.5,position.z-reach*vehicleLight.x))*haze.w;
       }
+      beam+=incoming*(1.-.45*beam);
       // The falloff of stationary street lights is baked per tile. Only
       // their intensity varies during twilight, so daytime needs no rebuild.
       vec3 pools=pavement*vec3(1.42,1.025,.58);
@@ -349,7 +356,7 @@
     gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const locations={};
-    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap','wind','season','vehicleLight','shadowOffset','grass'])
+    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap','wind','season','vehicleLight','shadowOffset','grass','roadLights','lightArea'])
       locations[name]=gl.getUniformLocation(p,name);
     return {p,...locations};
   }
@@ -371,6 +378,7 @@
     const filter=gl.getExtension('EXT_texture_filter_anisotropic');
     const anisotropy=filter?Math.min(source.mobile?2:4,gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):1;
     const empty=gl.createTexture();
+    let beams,beamRevision=-1,beamSize=0;
     gl.bindTexture(tex,empty);
     gl.texImage2D(tex,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
     const noise=gl.createTexture(),field=new Uint8Array(128*128);
@@ -669,6 +677,30 @@
       gl.uniform4f(main.weather,(weather.wet||0)*cover,(weather.snow||0)*cover,
         (weather.ice||0)*cover,(weather.waterFreeze||0)*cover);
       gl.uniform1i(main.skyNoise,2);gl.uniform1i(main.surfaceMap,3);
+      const pool=f.roadLights;
+      gl.uniform1i(main.roadLights,4);
+      gl.activeTexture(gl.TEXTURE4);
+      if(pool){
+        if(!beams){
+          beams=gl.createTexture();
+          gl.bindTexture(tex,beams);
+          gl.texParameteri(tex,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+          gl.texParameteri(tex,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+          gl.texParameteri(tex,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+          gl.texParameteri(tex,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        }else gl.bindTexture(tex,beams);
+        if(beamRevision!==pool.revision){
+          if(beamSize!==pool.image.width){
+            gl.texImage2D(tex,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,pool.image);
+            beamSize=pool.image.width;
+          }else gl.texSubImage2D(tex,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,pool.image);
+          beamRevision=pool.revision;
+        }
+        gl.uniform3f(main.lightArea,x-pool.x,y-pool.y,1/pool.span);
+      }else{
+        gl.bindTexture(tex,empty);
+        gl.uniform3f(main.lightArea,0,0,0);
+      }
       gl.uniform1i(main.base,0);gl.uniform1i(main.occlusion,1);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(tex,depth);gl.activeTexture(gl.TEXTURE0);
       for(const t of visible){
@@ -712,6 +744,7 @@
       for(const tile of cache.values())destroy(tile);
       cache.clear();if(dynamic)destroy(dynamic);
       for(const program of [caster,sky,main])gl.deleteProgram(program.p);
+      if(beams)gl.deleteTexture(beams);
       gl.deleteTexture(empty);gl.deleteTexture(depth);gl.deleteTexture(noise);gl.deleteFramebuffer(fb);
     }
     return {draw,invalidate,dispose};

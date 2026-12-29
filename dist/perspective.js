@@ -141,7 +141,7 @@
       const dx=point.x-x,dy=point.y-y,dz=(point.z??terrain(point.x,point.y))+lift-z;
       const u=c*dx-s*dy,v=s*dx+c*dy;
       const k=1-(v*st+dz*ct)/length;
-      return {x:w/2+u*zoom/k,y:pivot+(v*ct-dz*st)*zoom/k,visible:k*length>=near};
+      return {x:w/2+u*zoom/k,y:pivot+(v*ct-dz*st)*zoom/k,visible:k*length>=near,scale:zoom/k};
     };
     function world(px,py){
       const u=(px-w/2)/zoom,v=(py-pivot)/zoom;

@@ -25,6 +25,18 @@
   }
 
   function beamPath({ x, y, angle, range, half }, edges, rays = 22) {
+    // Reject a segment only if both ends lie outside the same side of
+    // the cone. Long walls can cross the beam with neither end inside it.
+    if(edges.length>12 && half<Math.PI/2){
+      const u=Math.cos(angle),v=Math.sin(angle),width=Math.tan(half);
+      edges=edges.filter(([ax,ay,dx,dy])=>{
+        const px=ax-x,py=ay-y;
+        const a=px*u+py*v,b=a+dx*u+dy*v;
+        if(Math.max(a,b)<0 || Math.min(a,b)>range)return false;
+        const c=py*u-px*v,d=c+dy*u-dx*v;
+        return !(c>a*width && d>b*width || -c>a*width && -d>b*width);
+      });
+    }
     const points = [[x, y]];
     const offsets = Array.from({ length: rays + 1 }, (_, i) => -half + 2 * half * i / rays);
     const rangeSquared = range * range;
@@ -129,6 +141,44 @@
       if (half) ctx.rotate(light.angle);
       ctx.drawImage(texture(color, half, dispersion), -range, -range, range * 2, range * 2);
       ctx.restore();
+    }
+
+    // The street shader samples a small, north-up pool of light on the
+    // ground. Keep its origin fixed in world coordinates between uploads.
+    let road,beamCanvas,revision=0;
+    function roadBeams(camera,lamps,now,fast,geometry,fog=0) {
+      if(!lamps.length || camera.span>325) {road=null;return null;}
+      const {x,y}=camera;
+      const distance2=p=>(x-p.x)**2+(y-p.y)**2;
+      const nearest=lamps.filter(p=>distance2(p)<105**2)
+        .sort((a,b)=>distance2(a)-distance2(b)).slice(0,fast?3:6);
+      if(!nearest.length) {road=null;return null;}
+      const size=fast?160:256,span=192;
+      // React immediately to a switch, a changed source or a new district.
+      // Throttle motion only. A parked convoy needs no repeated raster work.
+      const stable=road && road.geometry===geometry && road.image.width===size &&
+        Math.abs(road.x-x)<12 && Math.abs(road.y-y)<12 &&
+        nearest.length===road.lights.length && nearest.every((p,i)=>
+          p.owner===road.lights[i].owner && p.half===road.lights[i].half);
+      if(stable && (now-road.time<(fast?65:32) || (Math.abs(fog-road.fog)<.02 && nearest.every((p,i)=>{
+        const q=road.lights[i];
+        return Math.abs(p.x-q.x)+Math.abs(p.y-q.y)<.04 &&
+          Math.abs(p.angle-q.angle)<.002 && Math.abs(p.power-q.power)<.015;
+      }))))return road;
+      const image=beamCanvas??=canvas();
+      if(image.width!==size || image.height!==size)image.width=image.height=size;
+      const pen=image.getContext('2d'),scale=size/span;
+      pen.setTransform(1,0,0,1,0,0);
+      pen.clearRect(0,0,size,size);
+      pen.setTransform(scale,0,0,scale,size/2-x*scale,size/2-y*scale);
+      for(const p of nearest){
+        const light={...p,range:p.range*(1-.52*fog),dispersion:.58};
+        const edges=walls(light.x,light.y,light.range);
+        const polygon=edges.length?beamPath(light,edges,fast?16:22):null;
+        shadeLight(pen,light,p.power,'255,255,255',polygon);
+      }
+      road={image,revision:++revision,x,y,span,time:now,lights:nearest,geometry,fog};
+      return road;
     }
 
     let cached;
@@ -274,7 +324,7 @@
       }
       ctx.restore();
     }
-    return { paint };
+    return { paint,roadBeams };
   }
 
   return { create, beamPath, facadeWindows, hash, lightFalloff, streetLampOffsets };

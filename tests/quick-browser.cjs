@@ -411,6 +411,28 @@ async function main() {
       // replacing network state, light calculations or the audio mixer.
       await command('Page.addScriptToEvaluateOnNewDocument',{source:`
         window.probe={frames:0,mixes:0};
+        const label=CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText=function(text,...rest){
+          if(text==='Sever42' && this.canvas.id==='gameCanvas' && probe.gpu && document.getElementById('gpuWorld')?.hidden===false)
+            probe.label=true;
+          return label.call(this,text,...rest);
+        };
+        Object.defineProperty(window,'GpuWorld',{configurable:true,set(api){
+          const create=api.create;
+          api.create=(...args)=>{
+            const gpu=create(...args), render=gpu.render;
+            gpu.render=(frame,actors)=>{
+              const result=render(frame,actors);
+              probe.gpu=result;
+              probe.gpuSurvey=frame.contact===null;
+              probe.lights=frame.roadLights?.lights.map(l=>[l.owner,l.half])||[];
+              probe.cars=actors.filter(a=>a.type==='car' && Math.hypot(a.x-frame.camera.x,a.y-frame.camera.y)<10).length;
+              return result;
+            };
+            return gpu;
+          };
+          Object.defineProperty(window,'GpuWorld',{value:api});
+        }});
         Object.defineProperty(window,'NightScene',{configurable:true,set(api){
           const create=api.create;
           api.create=(...args)=>{
@@ -430,6 +452,8 @@ async function main() {
             const list=Array.from(args[2]||[]);
             const chosen=pick(args[0],args[1],list,...args.slice(3));
             probe.players=list.map(p=>[p.id,p.mode,!!p.engineOff,!!p.headlightsOff,!!p.flashlightOn]);
+            const peer=list.find(p=>p.id==='${first}');
+            probe.gap=peer?Math.hypot(peer.x-args[0].x,peer.y-args[0].y):0;
             probe.motor=chosen?.id||null;probe.mixes++;
             return chosen;
           };
@@ -484,6 +508,49 @@ async function main() {
       await evaluate('lightToggle.click()');
       await expect('foot',false,false,false);
       await inspectBeam(0.60);
+      await evaluate("playerNickname.value='Sever42';playerNickname.dispatchEvent(new Event('change'))");
+      await read("viewButton.click()");
+      const peerLight=async half=>{
+        try {
+          await until(async()=>{
+            const p=await read('probe');
+            return p.gpu && (p.lights.find(l=>l[0]===first)?.[1]||0)===half;
+          },16000);
+        }catch(e){console.error('3D light',half,await read('probe'));throw e;}
+      };
+      await peerLight(0);
+      await until(()=>read("probe.label && probe.cars>=2"),12000);
+      const photo=async name=>fsp.writeFile('outputs/quick-3d-'+name+'.png',
+        Buffer.from((await command('Page.captureScreenshot',{},sessionId)).data,'base64'));
+      await evaluate("lightToggle.click()");
+      await peerLight(.60);
+      await photo('torch');
+      await evaluate("lightToggle.click()");
+      await peerLight(0);
+      await evaluate("vehicleToggle.click()");
+      await until(async()=> (await read('probe')).players.some(p=>p[0]===first && p[1]==='car'),8000);
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:'w',code:'KeyW'});
+      try { await until(()=>read('probe.gap>7'),12000); }
+      finally { await command('Input.dispatchKeyEvent',{type:'keyUp',key:'w',code:'KeyW'}); }
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space'});
+      await evaluate("lightToggle.click()");
+      await peerLight(.35);
+      await photo('headlights');
+      await evaluate("lightToggle.click()");
+      await peerLight(0);
+      await photo('dark');
+      await command('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space'});
+      for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'m',code:'KeyM'},sessionId);
+      await read("for(let i=0;i<4;i++)surveyIn.click()");
+      await until(()=>read("probe.gpuSurvey && surveyInfo.textContent.includes('Наблюдение')"),10000);
+      await evaluate("lightToggle.click()");
+      await until(()=>read("probe.gpuSurvey && probe.lights.some(l=>l[1]===.35)"),8000);
+      await evaluate("lightToggle.click()");
+      await until(()=>read("probe.gpuSurvey && !probe.lights.some(l=>l[1]===.35)"),8000);
+      await read('surveyBack.click()');
+      await until(()=>read('surveyPanel.hidden && !probe.gpuSurvey'));
+      assert.equal(await read("gpuWorld.getContext('webgl2').getError()"),0);
+      console.log('3D name, parked car, torch and headlights OK');
       assert.deepEqual(errors,[]);
       console.log('Late join, independent engine and headlights, exit and flashlight OK across two Chrome clients');
       return;

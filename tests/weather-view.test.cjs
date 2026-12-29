@@ -170,6 +170,9 @@ test('headlights reveal the road up to a wall and building windows spill outward
   const blocked = night.beamPath(beam, wall);
   assert(free[12][0] > 39);
   assert(blocked.every(([x]) => x <= 12 + 1e-9));
+  const outside=Array.from({length:24},(_,i)=>[-10,i,2,1]);
+  assert.deepEqual(night.beamPath(beam,[...outside,...wall]),blocked);
+  assert.deepEqual(night.beamPath(beam,outside),free);
   const room = [[[-5, -4], [5, -4], [5, 4], [-5, 4]]];
   const inside = (_, x, y) => Math.abs(x) < 5 && Math.abs(y) < 4;
   const windows = night.facadeWindows({ width: 10, height: 8 }, room, inside);
@@ -179,6 +182,35 @@ test('headlights reveal the road up to a wall and building windows spill outward
     assert(inside(room, window.x - Math.cos(window.angle), window.y - Math.sin(window.angle)));
   }
   assert(require('../dist/street-lamps.js').length > 3000);
+});
+
+test('street headlight pools clip against walls, stay world anchored and invalidate on switches',()=>{
+  let queries=0;
+  const points=[];
+  const pen=new Proxy({
+    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    lineTo:(x,y)=>points.push([x,y])
+  },{get:(obj,key)=>obj[key]||(()=>{})});
+  const scene=night.create({canvas:()=>({getContext:()=>pen}),walls:()=>{
+    queries++;
+    return [[12,-50,0,100]];
+  }});
+  const cam={x:0,y:0,span:50};
+  const lamps=Array.from({length:10},(_,i)=>({x:0,y:i,angle:0,range:60,half:.35,owner:i,power:1}));
+  const a=scene.roadBeams(cam,lamps,0,true,1);
+  assert.equal(queries,3);
+  assert.equal(a.image.width,160);
+  assert(points.length>30 && points.every(([x])=>x<=12+1e-6));
+  assert.equal(scene.roadBeams({...cam,x:4},lamps,200,true,1),a);
+  assert.equal(queries,3);
+  const b=scene.roadBeams(cam,lamps.slice(1),201,true,1);
+  assert(b.revision>a.revision && !b.lights.includes(lamps[0]));
+  assert.equal(scene.roadBeams(cam,[],202,true,1),null);
+  const c=scene.roadBeams(cam,lamps,203,false,1);
+  assert.equal(c.lights.length,6);
+  assert.equal(c.image.width,256);
+  assert.notEqual(scene.roadBeams(cam,lamps,204,false,2).revision,c.revision);
+  assert.equal(scene.roadBeams({...cam,span:500},lamps,220,false,2),null);
 });
 
 test('urban sky brightens the ground between fixtures while a dark grid cell stays dark', () => {
