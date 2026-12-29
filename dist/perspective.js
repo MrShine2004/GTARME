@@ -95,8 +95,14 @@
     let length=d;
     if(options.limit && d<140) {
       const safe=options.limit({x,y,z},dir,d);
-      const old=options.previous||d;
-      length=Math.min(d,safe,old+(d-old)*(1-Math.exp(-7*(options.dt||.016))));
+      // Preserve the fraction of the boom that was unobstructed when
+      // zoom changes. Retract immediately. Ease out in log space so the
+      // first frame leaving a wall cannot shrink everything to a dot.
+      const goal=Math.min(d,safe);
+      const old=(options.previous||d)*d/(options.previousTarget||d);
+      const dt=clamp(options.dt??.016,0,.08);
+      const release=1-Math.exp(-(options.calm?3.5:5)*dt);
+      length=old>=goal-.001 ? goal : Math.min(old*1.35,old*Math.pow(goal/old,release));
     }
     const zoom=p.zoom*d/length;
     const eye=dir.map(a=>a*length);
@@ -142,7 +148,7 @@
     const fogScale=1-.5*clamp(options.fog||0,0,1);
     // Do not fog out the entire city when transitioning to a map.
     const fogEnd=Math.max(length+radius*.55,Math.hypot(length,radius)*fogScale+Math.min(length,radius)*.32);
-    return {x,y,z,eye,span,radius,length,zoom,tilt,screen,world,sees,clip,lens,basis:[c,-s,st,ct],
+    return {x,y,z,eye,span,radius,length,targetLength:d,zoom,tilt,screen,world,sees,clip,lens,basis:[c,-s,st,ct],
       fogStart:Math.max(length+10,fogEnd*.29),fogEnd:Math.max(length+40,fogEnd),
       box:{left:x-radius,right:x+radius,top:y-radius,bottom:y+radius}};
   }

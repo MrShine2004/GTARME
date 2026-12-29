@@ -138,4 +138,13 @@ test('audible effects pan across the screen without coordinates',()=>{
   assert.equal(audible(room,listener)[0].pan,0.8);
   assert.equal(audible(room,{...listener,x:8})[0].pan,-0.8);
   assert.equal(audible(room,{...listener,x:20}).length,0);
+  const [back]=audible(room,listener,Math.PI);
+  assert.equal(back.pan,-.8);
+  assert.equal(back.level,audible(room,listener)[0].level);
+  assert.deepEqual(Object.keys(back).sort(),['id','kind','level','pan']);
+  room.effects[0].x=0;
+  room.effects[0].y=4;
+  assert.equal(audible(room,listener,Math.PI/2)[0].pan,-.8);
+  assert.equal(audible(room,listener,-Math.PI/2)[0].pan,.8);
+  assert.equal(audible(room,{...listener,y:20},Math.PI/2).length,0);
 });

@@ -110,9 +110,55 @@
     polo:['polo','running',1,2.45], duster:['duster','rev',0.96,1.8]
   };
 
+  // Pan along the right vector of the *displayed* view. Distance and
+  // audibility are always measured from the listener, never the camera.
+  function screenPan(dx,dy,yaw=0,distance=Math.hypot(dx,dy)) {
+    return Math.max(-1,Math.min(1,(dx*Math.cos(yaw)-dy*Math.sin(yaw))/Math.max(3,distance)));
+  }
+
+  // Crossfade the end of a decoded bed into its own beginning once, keeping
+  // the first attack on the initial pass. Never modify a one-shot sample.
+  function smoothLoop(buffer,seconds) {
+    const n=Math.min(Math.floor(buffer.length/5),Math.round(buffer.sampleRate*seconds));
+    if(!(n>1))return 0;
+    for(let c=0;c<buffer.numberOfChannels;c++) {
+      const data=buffer.getChannelData(c),start=data.length-n;
+      for(let i=0;i<n;i++) {
+        const t=i/(n-1),mix=t*t*(3-2*t);
+        data[start+i]+=(data[i]-data[start+i])*mix;
+      }
+    }
+    return n/buffer.sampleRate;
+  }
+
+  // Transparent around zero. Only loud peaks bend towards the ceiling.
+  function peakCurve() {
+    const curve=new Float32Array(4097);
+    for(let i=0;i<curve.length;i++){
+      const x=i/2048-1,over=Math.max(0,Math.abs(x)-.065);
+      curve[i]=over?Math.sign(x)*(.065+.105*Math.tanh(over/.105)):x;
+    }
+    return curve;
+  }
+
+  // Sparse, listener-centred samples. A solid water surface has no surf.
+  function surroundings(x,y,metres,water,forest){
+    let dx=0,dy=0,shore=0,leaves=0;
+    for(const [radius,weight] of [[10,.65],[35,.35]]){
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4,u=Math.cos(a),v=Math.sin(a);
+        const px=x+u*radius/metres,py=y+v*radius/metres;
+        if(water(px,py)){
+          shore+=weight;dx+=u*weight;dy+=v*weight;
+        }else if(forest(px,py))leaves+=weight;
+      }
+    }
+    return {x,y,shore:limit(shore/3),leaves:limit(leaves/5),dx,dy};
+  }
+
   // Follow one audible neighbour, even on crowded streets. A small
   // advantage for the current source avoids alternating engines at ties.
-  function nearbyMotor(listener, unit, players, fleet, previous, occupied, poses, vehiclesById) {
+  function nearbyMotor(listener, unit, players, fleet, previous, occupied, poses, vehiclesById, yaw=0) {
     let best, strongest=0;
     function consider(source, type, pose) {
       if (!profiles[type] ||
@@ -134,7 +180,7 @@
       const score=level*(id===previous ? 1.22 : 1);
       if (score<=strongest || level<0.003) return;
       strongest=score;
-      best={id,type,model:source.model,engineOff,speed,distanceM:gap,level,pan:0.91*dx/Math.max(3,gap)};
+      best={id,type,model:source.model,engineOff,speed,distanceM:gap,level,pan:0.91*screenPan(dx,dy,yaw,gap)};
     }
     if(players) for(const player of players) {
       if (player.mode==='car' || player.mode==='transport') consider(player,
@@ -156,7 +202,14 @@
     environment.type = 'lowpass';
     environment.frequency.value = Math.min(19500, context.sampleRate*0.46);
     environment.Q.value = -3;
-    master.connect(environment).connect(context.destination);
+    const softener=context.createWaveShaper?.();
+    const curve=softener && peakCurve();
+    let soft=true;
+    master.connect(environment);
+    if(softener){
+      softener.curve=curve;
+      environment.connect(softener).connect(context.destination);
+    }else environment.connect(context.destination);
     const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
     const data = noise.getChannelData(0);
     let low = 0;
@@ -187,6 +240,8 @@
     const tyres = channel('noise', 'bandpass');
     const wind = channel('noise', 'lowpass');
     const rainBed = channel('noise', 'bandpass');
+    let shore,foliage;
+    const loopStarts=new WeakMap();
     let stride = 0, time = 0, shotMix=0.8, enclosed=false;
     let lastReport=-Infinity, lastReflection=-Infinity;
     const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
@@ -283,7 +338,10 @@
       if (!v) {
         const buffer = sample(name);
         if (!buffer) return false;
+        if(!loopStarts.has(buffer))loopStarts.set(buffer,smoothLoop(buffer,
+          name==='wind'||name==='rain' ? .23 : name==='road' ? .085 : .028));
         v = voice(buffer, true, bearing);
+        v.source.loopStart=loopStarts.get(buffer);
         v.gain.gain.value = 0;
         v.source.playbackRate.value = rate;
         v.source.start();
@@ -353,7 +411,29 @@
       }
     }
 
-    function update({ dt, volume, type, speed, model, lateralSpeed=0, engineState, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
+    function ambient(scene,level,gust,breeze) {
+      // Use independent filters with slowly changing swells, no scheduled
+      // sounds and no voice allocation on repeated entries to the same area.
+      if(!shore && scene?.shore && level)shore=channel('noise','bandpass',true,true);
+      if(!foliage && scene?.leaves && level)foliage=channel('noise','bandpass');
+      if(shore){
+        const swell=(.5+.32*Math.sin(time*1.71)+.18*Math.sin(time*.89))**2;
+        aim(shore.filter.frequency,370+swell*710,.32);
+        aim(shore.gain.gain,level*(scene?.shore||0)*(.027+.077*swell),.48);
+        if(shore.pan)aim(shore.pan.pan,scene?.pan||0,.18);
+      }
+      if(foliage){
+        aim(foliage.filter.frequency,1460+gust*920,.61);
+        aim(foliage.gain.gain,level*(scene?.leaves||0)*gust*(.011+.032*breeze),.73);
+      }
+    }
+
+    function update({ dt, volume, type, vehicleLevel=1, natureLevel=.55, scene, softPeaks=true, speed, model, lateralSpeed=0, engineState, throttle, footSpeed, gait, surface, indoor, windSpeed, windLevel, remote, engineOff, rain=0, rainLevel=0, shotLevel=0.8 }) {
+      if(softener && soft!==softPeaks){
+        soft=softPeaks;
+        softener.curve=soft ? curve : null;
+      }
+      const vehicles=limit(vehicleLevel);
       shotMix=limit(shotLevel);
       enclosed=!!indoor;
       time += dt;
@@ -370,7 +450,7 @@
       const nextPass=exterior ? otherCar?.[0] || exterior[0] : null;
       if (passingMotor && passingMotor!==nextPass) bed(passingMotor,0,1,0,'outside');
       passingMotor=nextPass;
-      const bleed = cabin ? 0.43 : 0.87;
+      const bleed = vehicles * (cabin ? 0.43 : 0.87);
       if (nextPass) {
         const pitch=otherCar ? otherCar[2]*(0.92+Math.min(0.94,remote.speed/20)) :
           exterior[1]+exterior[2]*limit(remote.speed/exterior[4]);
@@ -410,7 +490,7 @@
         aim(motor.filter.frequency, profile[1] + revs * 95);
         aim(harmonic.filter.frequency, profile[1] * 1.7);
       }
-      const engine = profile ? profile[2] * (0.67 + revs * 0.33) * (distant ? remote.level : 1) : 0;
+      const engine = profile ? vehicles * profile[2] * (0.67 + revs * 0.33) * (distant ? remote.level : 1) : 0;
       const nextMotor = volume && spec ? (car ? car[0] : spec[0]) : null;
       if (volume && type && !cache.has('crash')) sample('crash', true);
       if (activeMotor && activeMotor !== nextMotor) bed(activeMotor, 0);
@@ -418,7 +498,7 @@
       const load = throttle && !distant ? 0.11 : 0;
       const demand = drive ? drive.load : load;
       const cutting = Boolean(drive?.cut > 0 && !distant);
-      if (cutting && !lastCut && volume && speed > 2) hit('latch',0.032 + demand*0.018,0,0.72);
+      if (cutting && !lastCut && volume && speed > 2) hit('latch',vehicles*(0.032 + demand*0.018),0,0.72);
       lastCut = cutting;
       const shift = drive?.cut > 0 ? 0.63 : 1;
       const power = drive ? limit(revs * 1.8 + demand * 0.32) * (0.22 + demand * 0.78) : 0;
@@ -439,7 +519,7 @@
       const loose = surface === 'gravel' || surface === 'grass';
       const snowy = surface === 'snow' || surface === 'slush';
       const slip = cabin ? limit((lateralSpeed-0.8)/5)*limit(speed/6) : 0;
-      const scrub = slip*(snowy ? 0.023 : loose ? 0.037 : 0.052);
+      const scrub = vehicles*slip*(snowy ? 0.023 : loose ? 0.037 : 0.052);
       aim(tyres.filter.frequency, roll?.[0] || (snowy ? 285 : loose ? 640 : 420+slip*830));
       const wheels = type === 'car' || type === 'van' || type === 'tractor' ||
         type === 'motorcycle' || type === 'scooter';
@@ -450,7 +530,7 @@
       if (activeRoll && activeRoll !== nextRoll) bed(activeRoll, 0);
       activeRoll = nextRoll;
       const pace = limit(speed / (type === 'kayak' ? 4 : roll ? 9 : 28));
-      const rollingLevel = pace * (roll?.[1] || 0.024);
+      const rollingLevel = vehicles * pace * (roll?.[1] || 0.024);
       const rollingClip = activeRoll && bed(activeRoll, rollingLevel *
         (movement === 'road' ? 1.4 : movement === 'spokes' ? 3 : 4), 0.64 + pace * 0.65);
       aim(tyres.gain.gain, scrub + (!rollingClip && (wheels || roll || trail) ? rollingLevel : 0));
@@ -461,6 +541,7 @@
       const raining = bed('rain', volume ? shower * gust * (indoor ? 0.035 : type ? 0.095 : 0.17) : 0);
       aim(rainBed.gain.gain, (raining ? 0 : shower) * (indoor ? 0.024 : 0.087) * gust, 0.38);
       const breeze = limit((windSpeed + speed * (type ? rolling[type] ? 0.35 : 0.10 : 0)) / 16);
+      ambient(scene,volume && !indoor ? limit(natureLevel)*(cabin ? .17 : 1)*(1-.78*shower)*(1-.8*pace) : 0,gust,breeze);
       aim(wind.filter.frequency, 160 + 440 * breeze);
       const windy = bed('wind', volume ? breeze * gust * windLevel * (indoor ? 0.013 : 0.09) : 0);
       aim(wind.gain.gain, (windy ? 0 : breeze) * 0.055 * gust * windLevel * (indoor ? 0.15 : 1), 0.24);
@@ -489,5 +570,5 @@
     return /dirt|gravel|sand|unpaved/.test(material) ? 'gravel' : 'grass';
   }
 
-  window.GameAudio = { create, surface, nearbyMotor, motorized: (type) => Boolean(profiles[type]) };
+  window.GameAudio = { create, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
 })();

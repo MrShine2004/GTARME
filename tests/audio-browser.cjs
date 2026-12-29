@@ -203,6 +203,42 @@ async function main() {
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
       return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true),coast:await pass(false,true)};
     })()`);
+    // Render through the actual master filter, panner and waveshaper.
+    // Keep this deterministic with respect to network and decoding times.
+    const extra=await evaluate(`(async()=>{
+      async function render(settings,signal=false){
+        const c=new OfflineAudioContext(2,48000*2,48000);
+        c.decodeAudioData=undefined;
+        const gain=c.createGain.bind(c);
+        let master;
+        c.createGain=()=>{const node=gain();master??=node;return node};
+        const mix=GameAudio.create(c);
+        mix.update({dt:.1,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,surface:'pavement',...settings});
+        if(signal){
+          const test=c.createConstantSource();
+          test.offset.value=.02;
+          test.offset.setValueAtTime(.9,1);
+          test.connect(master);test.start();
+        }
+        const buffer=await c.startRendering();
+        return [0,1].map(i=>{
+          const data=buffer.getChannelData(i);
+          const rms=(a,b)=>Math.sqrt(data.subarray(a,b).reduce((s,v)=>s+v*v,0)/(b-a));
+          return [rms(35000,45000),rms(70000,90000),data.reduce((max,v)=>Math.max(max,Math.abs(v)),0)];
+        });
+      }
+      const shore={scene:{shore:1,leaves:0,pan:.85},natureLevel:1};
+      const vehicle={type:'car',speed:14,lateralSpeed:4};
+      return {shore:await render(shore),muted:await render({...shore,natureLevel:0}),
+        inside:await render({...shore,indoor:true}),vehicle:await render(vehicle),
+        quiet:await render({...vehicle,vehicleLevel:0}),soft:await render({},true),dry:await render({softPeaks:false},true)};
+    })()`);
+    assert(extra.shore[1][1]>2*extra.shore[0][1] && extra.shore[1][1]>0);
+    for(const silent of [extra.muted,extra.inside,extra.quiet])assert(silent.every(ch=>ch[2]===0));
+    assert(extra.vehicle[0][1]>0);
+    assert(Math.abs(extra.soft[0][0]-extra.dry[0][0])<.00001);
+    assert(extra.dry[0][2]>.6 && extra.soft[0][2]<=.171 && extra.soft[0][1]>.16);
+    console.log('Offline mix, quiet RMS and peaks with/without softening',extra.soft[0],extra.dry[0]);
     console.log('Drive through gears',result.drive);
     assert(result.drive.peak<1 && result.drive.rms.every(x=>x>0));
     console.log('Passing NPC, RMS before/after/total and peak',result.street,result.cabin,result.coast);

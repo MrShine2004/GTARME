@@ -33,6 +33,10 @@
   const closeMapButton = byId('closeMapButton');
   const soundButton = byId('soundButton');
   const audioVolume = byId('audioVolume');
+  const vehicleVolume=byId('vehicleVolume'),natureVolume=byId('natureVolume');
+  const softPeaks=byId('softPeaks');
+  softPeaks.checked=readPreference('hm-soft-peaks')!=='off';
+  softPeaks.addEventListener('change',()=>storePreference('hm-soft-peaks',softPeaks.checked?'on':'off'));
   const windVolume = byId('windVolume');
   const weatherCover = byId('weatherCover');
   const weatherEffects = byId('weatherEffects');
@@ -490,7 +494,7 @@
         const grain = valueNoise(u, v, 256, seed + 47) * 0.10;
         // Material-specific grain is baked once into the repeating surface.
         let value = broad + medium + small + grain;
-        if(seed===1123) value+=grain*1.6-0.08;
+        if(seed===1123) value=0.5+(value-.5)*.42+grain*1.23-.0615;
         if(seed===1297) value+=grain*3-0.15;
         if(seed===1601 && (y%8===0 || (x+(y&8))%16===0)) value*=0.56;
         if(seed===907) value+=0.08*Math.sin(v*1.47+medium*26);
@@ -510,12 +514,12 @@
   }
 
   const terrainPatterns = {
-    ground: createTerrainPattern(['#465640', '#52644d', '#687655'], 191),
+    ground: createTerrainPattern(['#44573b', '#63794e', '#829254'], 191),
     fields: createTerrainPattern(['#625d3d', '#76754e', '#92865b'], 307),
     forests: createTerrainPattern(['#2c4236', '#354f3e', '#4a674a'], 491),
     parks: createTerrainPattern(['#3a523b', '#465b44', '#647a52'], 733),
     water: createTerrainPattern(['#294653', '#315a65', '#467483'], 907),
-    asphalt: createTerrainPattern(['#444b49', '#5c625e', '#74756d'], 1123),
+    asphalt: createTerrainPattern(['#42484b', '#5a6266', '#727977'], 1123),
     gravel: createTerrainPattern(['#6c5e4e', '#897a63', '#a08a69'], 1297),
     dirt: createTerrainPattern(['#64553c', '#857353', '#a18a5e'], 1451),
     stone: createTerrainPattern(['#50524e', '#70716b', '#898982'], 1601),
@@ -786,8 +790,15 @@
         // Worn wheel paths either side of the raised centre.
         ctx.strokeStyle='#402e2240';ctx.lineWidth=2.05;ctx.stroke(lines);
         ctx.strokeStyle=textures[paving];ctx.lineWidth=1.13;ctx.stroke(lines);
-      } else if(paving==='asphalt' && roadWidth>=5 && graphics!==graphicsProfiles.performance){
-        ctx.strokeStyle='#d5dfec10';ctx.lineWidth=roadWidth*0.79;ctx.stroke(lines);
+      } else if(paving==='asphalt' && roadWidth>=5){
+        // Keep the edges of the road readable against the verge, even in shadow.
+        ctx.strokeStyle='#20293238';ctx.lineWidth=roadWidth;ctx.stroke(lines);
+        ctx.strokeStyle='#c3c2b135';ctx.lineWidth=roadWidth-.38;ctx.stroke(lines);
+        ctx.strokeStyle=textures.asphalt;ctx.lineWidth=roadWidth-.8;ctx.stroke(lines);
+        if(graphics!==graphicsProfiles.performance){
+          ctx.strokeStyle='#dee7ec16';ctx.lineWidth=roadWidth*.69;ctx.stroke(lines);
+          ctx.strokeStyle='#20283212';ctx.lineWidth=roadWidth*.41;ctx.stroke(lines);
+        }
       }
     }
     ctx.lineCap = 'butt';
@@ -795,7 +806,7 @@
     ctx.strokeStyle = '#ddd6b184';
     ctx.lineWidth = 0.2;
     for (const { width: roadWidth, paving, lines } of narrowFirst) {
-      if (roadWidth >= 8.5 && paving === 'asphalt') ctx.stroke(lines);
+      if (roadWidth >= 6.5 && paving === 'asphalt') ctx.stroke(lines);
     }
     ctx.setLineDash([]);
   }
@@ -1291,7 +1302,7 @@
   const activityHint = byId('activityHint');
   let settingsOpen = false;
   let ferryNearby = null;
-  let carColor = '#25282b';
+  let carColor = colorInput.value || '#b64833';
   let activityNotice = '';
   let activityNoticeUntil = 0;
   const nitroFill = byId('nitroFill');
@@ -3428,8 +3439,8 @@
       matchClimate ? matchClimate.season==='live' && matchClimate.time==='live' : !exploring || explorationSeason.value === 'live' && explorationTime.value === 'live');
   }
 
-  function nightFixtures(box) {
-    const { hash, facadeWindows, streetLampOffsets } = window.NightScene;
+  function streetFixtures(box) {
+    const { hash, streetLampOffsets } = window.NightScene;
     const nearbyMapped = mappedLamps({ left: box.left - 60, top: box.top - 60, right: box.right + 60, bottom: box.bottom + 60 });
     const lamps = nearbyMapped.filter(({ x, y }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom &&
       dry(x, y) && !hitsBuilding(x, y)).map((lamp) => ({ ...lamp }));
@@ -3463,6 +3474,12 @@
         }
       }
     }
+    return {lamps,houses};
+  }
+
+  function nightFixtures(box) {
+    const {hash,facadeWindows}=window.NightScene;
+    const {lamps,houses}=streetFixtures(box);
     const revealed = new Set(survivalWorld?.revealed || []);
     const rooms = (survivalWorld?.buildings || []).filter(({ id }) => revealed.has(id));
     const windows = houses.flatMap((building) => {
@@ -3561,7 +3578,7 @@
     const inVehicle=playerMode!=='foot' || survivalWorld?.self.vehicle;
     const tracking=canOrbit() && followCamera.checked && inVehicle && Number.isFinite(focus.angle);
     if(tracking && !tiltDrag && performance.now()>=manualUntil) {
-      camera.yaw=flightMath.followYaw(camera.yaw,focus.angle,cameraElapsed);
+      camera.yaw=flightMath.followYaw(camera.yaw,focus.angle,cameraElapsed,calm);
     }
     updateNorthButton();
     if(gpuAllowed() && sun) {
@@ -3576,7 +3593,7 @@
         return cam.box;
       }
     }
-    if(gpuVisible){gpu.hide();gpuVisible=false;eyeDistance=0;}
+    if(gpuVisible){gpu.hide();gpuVisible=false;eyeDistance=eyeTarget=streetDistance=0;}
     // Apply height once. Only fall back to an average grade when the
     // browser cannot project a composited scene.
     const degrees = depthSelect.value === 'flat' ? 0 : Number(tiltInput.value);
@@ -3868,7 +3885,8 @@
     }
     const tilt = window.EnvironmentView.vehicleTilt(slope, vehicle.angle);
     const nearby = camera.zoom*model.lengthM/metersPerUnit;
-    const detail = graphics === graphicsProfiles.performance ? nearby>70 && (vehicle===car || vehicle.driver) : nearby*ratio>44;
+    const detail = (vehicle===car && nearby*ratio>24) ||
+      (graphics===graphicsProfiles.performance ? nearby>70 && vehicle.driver : nearby*ratio>44);
     const appearance = { ...options, tilt, lift: projection.lift, detail, steering:vehicle.steering||0,
       wet:detail && activeWeather().wet>0.15, headlights: lightsOn ? headlightStrength : 0,
       reversing: vehicle.speed < -0.4 || vehicle.reverse };
@@ -6200,7 +6218,7 @@
           survivalCommand: pendingSurvival,
           survivalLayout: survivalWorld?.layout,
           ...(survivalWorld ? { survivalMove: {
-            x:survivalInput.x, y:survivalInput.y,
+            x:survivalInput.x, y:survivalInput.y, soundYaw:camera.yaw,
             pace, run: pace === 'sprint', brake: action('brake'), angle: pedestrian.angle,
             manualGear: manualGearCount() ? requestedGear : undefined,
           } } : {}),
@@ -6350,7 +6368,7 @@
             visibleShots.push({ ...shot, length: localBlock ?? shot.length, life: 0.16 });
           }
           const hearing = shot.melee ? 18 : 62;
-          if (shot.sound && !muted && !document.hidden && gap < hearing) audio?.play(shot.sound, 0.85 * (1 - gap / hearing) ** 2, 0.87*(shot.x-actor.x)/Math.max(3,gap));
+          if (shot.sound && !muted && !document.hidden && gap < hearing) audio?.play(shot.sound, 0.85 * (1 - gap / hearing) ** 2, 0.87*window.GameAudio.screenPan(shot.x-actor.x,shot.y-actor.y,camera.yaw,gap));
         }
         receiveFleet(data);
         const correction = data.vehicleCorrection;
@@ -6446,6 +6464,17 @@
     soundButton.textContent = muted ? 'Звук выключен' : 'Звук включён';
   }
 
+  let soundscape=null,listenAgain=0;
+  function ambientScene(actor,now) {
+    if(!soundscape || now>=listenAgain || distance(actor.x,actor.y,soundscape.x,soundscape.y)*metersPerUnit>10){
+      listenAgain=now+550;
+      soundscape=window.GameAudio.surroundings(actor.x,actor.y,metersPerUnit,
+        (x,y)=>waterAt(x,y) && !frozenWaterAt(x,y),(x,y)=>worldCoverClassAt(x,y)===10);
+    }
+    soundscape.pan=.62*window.GameAudio.screenPan(soundscape.dx,soundscape.dy,camera.yaw);
+    return soundscape;
+  }
+
   function updateSound(elapsed, actor) {
     soundElapsed += elapsed;
     // Audio parameters already glide between updates. Keep their automation off the display refresh rate.
@@ -6476,11 +6505,13 @@
     const audible = !muted && !mapOpen && !settingsOpen && !gameMenu.open && !document.hidden;
     const remote = audible && !indoor && window.GameAudio.nearbyMotor(actor, metersPerUnit,
       self ? null : multiplayerPlayers.values(), self ? survivalWorld.vehicles : networkTraffic || traffic.vehicles,
-      lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null, self ? null : fleetById);
+      lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null, self ? null : fleetById,camera.yaw);
     lastMotor = remote?.id;
     audio.update({ dt, type, speed, model, lateralSpeed:Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
+      scene:audible && !indoor && !(actor.altitude>4) && Number(natureVolume.value)>0 ? ambientScene(actor,lastFrame) : null,
+      vehicleLevel:Number(vehicleVolume.value)/100,natureLevel:Number(natureVolume.value)/100,softPeaks:softPeaks.checked,
       shotLevel:Number(byId('shotVolume').value)/100,
       rain: activeWeather().rainVisual || 0, rainLevel: Number(byId('rainVolume').value)/100,
       windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
@@ -6773,6 +6804,7 @@
   let renderScale=perspective.resolutionControl();
   const gpuToggle=byId('gpuCamera');
   let gpuWanted=false,gpuVisible=false,eyeDistance=0,previousBackground=null;
+  let previousYaw=0,eyeTarget=0,streetDistance=0;
   let previousFollow=false,photoKey='',gpuHeightFactor=1;
   const photoIds=new WeakMap();
   let photoSerial=0;
@@ -6816,6 +6848,7 @@
     finishTilt({});
     gpuWanted=enable;
     if(enable){
+      previousYaw=camera.yaw;
       previousFollow=followCamera.checked;
       followCamera.checked=true;
       if(!canOrbit()){
@@ -6823,11 +6856,13 @@
         imageryMode=imageryModeInput.value='vector';
         syncImagerySettings();
       }
+      if(playerMode==='car')camera.yaw=flightMath.wrap(-Math.PI/2-activeActor().angle);
     }else{
       gpu.release();
       canvas.style.opacity='';
       gpuVisible=false;
       followCamera.checked=previousFollow;
+      camera.yaw=previousYaw;
       if(previousBackground){
         imageryMode=imageryModeInput.value=previousBackground;
         previousBackground=null;
@@ -6835,7 +6870,7 @@
       }
     }
     renderScale=perspective.resolutionControl();
-    manualUntil=eyeDistance=0;
+    manualUntil=eyeDistance=eyeTarget=streetDistance=0;
     camera.initialized=false;
     gpuControls();
     resetFrameStats();
@@ -6847,7 +6882,7 @@
     const pixels=preview?96:near?(frame.fast?512:1024):frame.fast?256:512;
     const image=document.createElement('canvas');
     image.width=image.height=pixels;
-    const pen=image.getContext('2d',{alpha:false}),scale=pixels/size;
+    const pen=image.getContext('2d',{alpha:near && !preview}),scale=pixels/size;
     pen.setTransform(scale,0,0,scale,-x*scale,-y*scale);
     pen.fillStyle=locations.locate(x+size/2,y+size/2)?.ground==='sand'?'#b5a078':terrainPatterns.ground;
     pen.fillRect(x,y,size,size);
@@ -6869,6 +6904,25 @@
       mesh.building(lightRings(b),buildingSides(b),buildingMetres(b)/metersPerUnit,gpuTerrain,shade,b.variant,near);
     }
     if(near){
+      // Store a smooth lamp footprint in the terrain texture's otherwise
+      // unused alpha channel. Extend the query across tile boundaries.
+      const pad=40/metersPerUnit;
+      const {lamps}=streetFixtures({left:x-pad,top:y-pad,right:x+size+pad,bottom:y+size+pad});
+      pen.save();
+      pen.globalCompositeOperation='destination-out';
+      for(const lamp of lamps){
+        const {x:lx,y:ly}=lamp;
+        if(owns(lamp))mesh.lamp(lx,ly,gpuTerrain(lx,ly),frame.fast);
+        const r=Math.min(22/metersPerUnit,lamp.range*.61);
+        const light=pen.createRadialGradient(lx,ly,0,lx,ly,r);
+        const power=.46+.32*(lamp.power??.86);
+        light.addColorStop(0,'rgba(0,0,0,'+power+')');
+        light.addColorStop(.34,'rgba(0,0,0,'+power*.6+')');
+        light.addColorStop(.72,'rgba(0,0,0,'+power*.12+')');
+        light.addColorStop(1,'rgba(0,0,0,0)');
+        pen.fillStyle=light;pen.fillRect(lx-r,ly-r,2*r,2*r);
+      }
+      pen.restore();
       const props=new Set();
       useTiles(x,y,x+size,y+size,t=>{for(const p of t.props)if(owns(p))props.add(p);},false);
       for(const p of props)mesh.actor(p,gpuTerrain,true);
@@ -6947,9 +7001,20 @@
   }
   function gpuScene(p,dt,now,sun,conditions,lighting) {
     gpuHeightFactor=Number(heightFactor.value);
+    const calm=calmCamera.checked;
+    if(!survey){
+      // Smooth wheel steps and entering/exiting a vehicle in world units,
+      // independent of the screen resolution and the map's own animation.
+      const focal=Math.max(viewportHeight*.91,viewportWidth*.38);
+      const target=focal/p.zoom;
+      const t=1-Math.exp(-(calm?6:9)*clamp(dt,0,.1));
+      streetDistance=!streetDistance || Math.abs(target-streetDistance)<.001 ?
+        target : flightMath.scale(streetDistance,target,t);
+      p={...p,zoom:focal/streetDistance};
+    }
     const cam=perspective.frame(p,viewportWidth,viewportHeight,gpuTerrain,
-      {limit:survey?null:cameraClearance,previous:survey?0:eyeDistance,dt,fog:conditions.fogVisual});
-    if(!survey)eyeDistance=cam.length;
+      {limit:survey?null:cameraClearance,previous:eyeDistance,previousTarget:eyeTarget,dt,calm,fog:conditions.fogVisual});
+    if(!survey){eyeDistance=cam.length;eyeTarget=cam.targetLength;}
     const fast=compactTouch||graphics===graphicsProfiles.performance;
     const images={box:cam.box,network:!survey||!survey.trip,metersPerPixel:metersPerUnit/p.zoom};
     if(imageryMode==='archive')localImagery.update([images]);
@@ -6963,7 +7028,8 @@
     const focus=activeActor();
     const scale=graphics===graphicsProfiles.detail?1:Math.min(fast ? .8 : 1,renderScale(dt,!survey && !document.hidden));
     const frame={camera:cam,height:Math.max(1,Math.round(canvas.height*scale)),width:Math.max(1,Math.round(canvas.width*scale)),
-      daylight:sun,lighting,scale,
+      daylight:sun,lighting,scale,clouds:conditions.cloudVisual||0,
+      contact:!survey && playerHealth>0 && !(focus.altitude>1) ? {angle:focus.angle,foot:playerMode==='foot'} : null,
       lamp:!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?focus:null,
       fast,style,photos,span:cam.span};
     if(!gpu.render(frame,gpuActors(cam,dt,now)))return null;
@@ -7104,7 +7170,7 @@
       drawSurvey(now,elapsed);
       if (audio?.context.state==='running' && now-lastCoveredFrame>65) {
         const height=survey?clamp(Math.log2(6/survey.pose.zoom)/7,0,1):0;
-        audio.update({dt:0.07,volume:muted || document.hidden?0:Number(audioVolume.value)/100,
+        audio.update({dt:0.07,softPeaks:softPeaks.checked,volume:muted || document.hidden?0:Number(audioVolume.value)/100,
           type:null,speed:0,footSpeed:0,windSpeed:height*12,windLevel:Number(windVolume.value)/100,
           indoor:false,surface:'pavement'});
         lastCoveredFrame=now;
@@ -7180,7 +7246,8 @@
         view.beginPath(); view.moveTo(15,0); view.lineTo(8,-4); view.lineTo(8,4); view.closePath();
         view.fillStyle='#ffbd73'; view.fill(); view.strokeStyle='#0c1920'; view.stroke();
         view.restore();
-      } else if (!gpuVisible && !walking && sun.night>0.1 && byId('showOutline').checked && !visionMode) {
+      } else if (!gpuVisible && !walking && byId('showOutline').checked && !visionMode &&
+          (sun.night>.1 || (playerMode==='car' && playerHealth>0 && camera.zoom<12))) {
         const scale=camera.zoom;
         const {x,y}=driveView.screen(sceneFocus);
         const span=playerMode==='car'?2.65:1;
@@ -7188,12 +7255,13 @@
         view.save();
         view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
         view.rotate(screenHeading(sceneFocus.angle || 0));
-        view.globalAlpha=0.84*sun.night;
-        view.lineWidth=2;view.lineCap='round';
+        view.globalAlpha=.84*Math.max(sun.night,clamp((12-scale)/5,0,1));
+        view.lineCap='round';view.lineJoin='round';
         for(const side of [-1,1]){
-          view.strokeStyle=side>0?'#ffe4a9':'#ff8466';
           view.beginPath();view.moveTo(side*(radius-2),-4);
-          view.lineTo(side*(radius+1),0);view.lineTo(side*(radius-2),4);view.stroke();
+          view.lineTo(side*(radius+1),0);view.lineTo(side*(radius-2),4);
+          view.lineWidth=4;view.strokeStyle='#0b181eab';view.stroke();
+          view.lineWidth=2;view.strokeStyle=side>0?'#ffe4a9':'#ff8466';view.stroke();
         }
         view.restore();
       }
@@ -7913,7 +7981,7 @@
   }
   applyHud();
   soundButton.addEventListener('click', () => { toggleSound(); canvas.focus(); });
-  for (const slider of [audioVolume, windVolume, byId('rainVolume'), byId('shotVolume'), weatherCover, weatherEffects]) {
+  for (const slider of [audioVolume, vehicleVolume, natureVolume, windVolume, byId('rainVolume'), byId('shotVolume'), weatherCover, weatherEffects]) {
     const key = 'hm-' + slider.id;
     const remembered = readPreference(key);
     if (remembered !== null && /^\d{1,3}$/.test(remembered)) slider.value = String(clamp(Number(remembered), 0, 100));

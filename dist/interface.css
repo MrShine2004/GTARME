@@ -61,6 +61,15 @@
 .current-street { line-height: 1.4; }
 .car-name { min-width: 0; flex: 0 1 48%; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .is-on-foot .speed-scale { display: none; }
+@media (min-width: 900px) and (min-height: 540px) and (pointer: fine) {
+  .game[data-hud=full] .dashboard { width: clamp(249px, 20vw, 290px); }
+  .game[data-hud=full] .dashboard-top { align-items: center; }
+  .current-street { flex: 1 1 auto; }
+  .car-name { flex: 0 0 auto; max-width: 40%; }
+  .navigation { width: clamp(244px, 20vw, 272px); }
+  .hud-nav-actions kbd { flex-shrink: 0; }
+}
+#speedValue { font-variant-numeric: tabular-nums; }
 
 .menu-content, .settings-dialog {
   width: min(100%, 560px);

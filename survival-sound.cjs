@@ -9,7 +9,8 @@ function emit(room, actor, kind, now, range = 8) {
     range, actor: actor.id, until: now + 700 });
 }
 
-function audible(room, listener) {
+function audible(room, listener, yaw = 0) {
+  const c=Math.cos(yaw), s=Math.sin(yaw);
   const at = coordinates(room.area, listener);
   const inside = listener.inside || null;
   return room.effects.flatMap((sound) => {
@@ -24,7 +25,8 @@ function audible(room, listener) {
       damp = aperture ? 0.57 : 0.27;
     } else if (!inside && room.area.wall(at.x, at.y, Math.atan2(sound.y - at.y, sound.x - at.x), distance) !== null) damp = 0.39;
     // Screen-relative direction only, without disclosing source coordinates.
-    const pan=Math.round(8*(sound.x-at.x)/Math.max(2,distance))/10;
+    const right=(sound.x-at.x)*c-(sound.y-at.y)*s;
+    const pan=Math.round(8*right/Math.max(2,distance))/10;
     return [{ id: sound.id, kind: sound.kind, pan, level: damp * (1 - distance / sound.range) ** 2 }];
   });
 }

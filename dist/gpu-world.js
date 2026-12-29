@@ -21,6 +21,7 @@
       float w=1.0+z*lens.z;
       float depth=clipPlane.x+z*clipPlane.y;
       gl_Position=vec4(xy.x*lens.x,up*lens.y+lens.w*w,depth,w);
+      if(material.x>5.5 && material.x<6.5)gl_Position.xy+=material.yz*lens.xy*1.74;
       N=normal;albedo=color;mat=material;
       shadow=0.5+0.5*(lightSpace*position);
     }`;
@@ -33,8 +34,8 @@
     uniform vec3 sun;
     uniform vec4 climate;
     vec3 horizon(){
-      return mix(vec3(.78,.852,.89)+vec3(.19,-.05,-.20)*climate.z,
-                 vec3(.086,.137,.224),climate.x);
+      return mix(vec3(.83,.882,.911)+vec3(.16,-.13,-.32)*climate.z,
+                 vec3(.145,.208,.295),climate.x);
     }`;
   const skyVertex=`#version 300 es
     out vec2 plane;
@@ -47,15 +48,26 @@
     in vec2 plane;
     out vec4 result;
     uniform vec4 basis, lens;
+    uniform sampler2D skyNoise;
+    uniform float clouds;
     ${lighting}
     void main(){
       float x=plane.x*lens.z/lens.x;
       float y=(plane.y-lens.w)*lens.z/lens.y;
       vec3 ray=normalize(vec3(basis.xy*x+vec2(-basis.y,basis.x)*(-basis.z-y*basis.w),y*basis.z-basis.w));
-      vec3 sky=mix(horizon(),mix(vec3(.16,.46,.755),vec3(.021,.039,.103),climate.x),
-                   pow(smoothstep(-.02,.56,ray.z),.52));
+      vec3 zenith=mix(vec3(.205,.497,.755),vec3(.27,.32,.55),climate.z);
+      vec3 sky=mix(horizon(),mix(zenith,vec3(.027,.056,.128),climate.x),
+                   pow(smoothstep(-.05,.62,ray.z),.46));
+      // Sample directional coordinates so the sky stays put when orbiting.
+      vec2 uv=ray.xy/(.12+max(0.,ray.z))*.034;
+      float n=texture(skyNoise,uv).r*.53+texture(skyNoise,uv*2.13).r*.27+
+              texture(skyNoise,uv*4.1).r*.14+texture(skyNoise,uv*8.2).r*.06;
+      float veil=smoothstep(.59-clouds*.44,.81-clouds*.32,n)*smoothstep(.015,.2,ray.z);
+      vec3 cloudTint=mix(vec3(.98,.977,.923),vec3(.98,.66,.45),climate.z);
+      sky=mix(sky,mix(cloudTint,vec3(.085,.124,.203),climate.x),veil*(.56+.29*clouds));
       float v=max(dot(sun,ray),0.);
-      sky+=vec3(1.,.83,.48)*(pow(v,95.)*.34+smoothstep(.99974,.99992,v))*(1.-climate.x);
+      sky+=vec3(1.,.78,.42)*(pow(v,12.)*.13+pow(v,125.)*.39+smoothstep(.99974,.99992,v))*
+           (1.-climate.x)*(1.-veil*.8)*(1.-clouds*.8);
       result=vec4(sky,1.);
     }`;
   const fragment=`#version 300 es
@@ -64,7 +76,7 @@
     in vec3 position,N,albedo,mat,shadow;
     uniform sampler2D base;
     uniform sampler2DShadow occlusion;
-    uniform vec4 haze, lamp;
+    uniform vec4 haze, lamp, contact;
     uniform vec3 eye;
     out vec4 result;
     ${lighting}
@@ -73,51 +85,101 @@
       float dist=length(position-eye);
       float mist=smoothstep(haze.x,haze.y,dist);
       vec3 surface=albedo;
-      float glow=0.;
+      float glow=0.,pavement=0.,occluded=0.;
       vec2 uv=mat.yz;
       vec3 normal=N;
       if(mat.x>.5 && mat.x<1.5){
-        surface=texture(base,uv).rgb;
+        vec4 terrain=texture(base,uv);
+        surface=terrain.rgb;
+        pavement=(1.-terrain.a)*climate.w;
+        if(contact.z>0. && dot(position.xy,position.xy)<12.){
+          vec2 local=vec2(dot(position.xy,contact.xy),dot(position.xy,vec2(-contact.y,contact.x)));
+          occluded=1.-smoothstep(.26,1.24,length(local/contact.zw));
+        }
         normal=normalize(cross(dFdx(position),dFdy(position)));
         if(normal.z<0.)normal=-normal;
-        if(dist<130.) surface*=.97+.06*hash(floor(uv*3072.));
+        // Fade subpixel grit before it starts to shimmer in motion.
+        if(dist<45.) surface*=1.+.043*(1.-smoothstep(8.,45.,dist))*(hash(floor(uv*2048.))-.5);
       }else if(mat.x>1.5 && mat.x<2.5 && dist<460.){
-        vec2 cell=vec2(uv.x/3.36,uv.y/3.16);
+        vec2 cell=uv;
         vec2 pane=fract(cell);
         float detail=1.-smoothstep(160.,460.,dist);
         vec3 wall=surface;
-        if(uv.y<1.1)wall*=.67;
-        if(pane.y<.045)wall*=.89;
-        if(pane.x>.21 && pane.x<.79 && pane.y>.31 && pane.y<.88 && uv.y>1.25){
-          wall*=1.16;
-          if(pane.x>.245 && pane.x<.755 && pane.y>.348 && pane.y<.85){
-            bool lit=hash(floor(cell)+floor(albedo.xy*33.))>.61 && climate.x>.36;
-            wall=lit?vec3(1.,.73,.346):mix(vec3(.118,.18,.23),vec3(.39,.53,.61),pane.y);
-            if(abs(pane.x-.52)<.014 || abs(pane.y-.697)<.015)wall*=.51;
-            if(lit)glow=.92*detail;
+        float seed=hash(floor(cell)+floor(albedo.xy*33.));
+        wall*=.97+.06*seed;
+        if(uv.y<.305)wall*=.61+.16*smoothstep(.15,.295,uv.y);
+        if(pane.y<.042)wall*=.84;
+        wall*=1.-.19*smoothstep(.93,1.,pane.y);
+        float side=abs(pane.x-.5);
+        if(uv.y<.81 && mod(floor(cell.x),6.)==2. && side<.244){
+          // Recessed entrance, transom and threshold.
+          wall*=.53;
+          if(side<.19 && pane.y<.765){
+            wall=vec3(.18,.212,.22);
+            if(side<.155 && pane.y>.52 && pane.y<.73)wall=vec3(.35,.47,.56);
+            if(pane.y<.225)wall=vec3(.51,.49,.46);
+            if(abs(pane.x-.62)<.014 && abs(pane.y-.47)<.04)wall=vec3(.85,.81,.65);
           }
-          if(pane.y<.34)wall*=.51;
+        }else if(side<.295 && pane.y>.356 && pane.y<.84){
+          wall*=1.16;
+          if(side<.252 && pane.y>.392 && pane.y<.811){
+            float lit=smoothstep(.54,.75,seed)*smoothstep(.25,.76,climate.w);
+            vec3 glass=mix(vec3(.102,.179,.219),vec3(.44,.57,.64),pane.y);
+            glass*=.85+.36*seed;
+            wall=mix(glass,mix(vec3(1.,.719,.41),vec3(.91,.843,.672),fract(seed*37.)),lit);
+            if(side>.125+.11*fract(seed*17.))wall=mix(wall,vec3(.72,.67,.59),.34);
+            if(abs(pane.x-.52)<.014 || abs(pane.y-.697)<.015)wall*=.51;
+            glow=.85*detail*lit;
+          }
+          if(pane.y<.378)wall*=.54;
         }
         surface=mix(surface,wall,detail);
       }else if(mat.x>2.5 && mat.x<3.5){
         surface*=1.-.15*(1.-smoothstep(.0,.065,fract(uv.x*.75)))*(1.-smoothstep(32.,84.,dist));
-      }else if(mat.x>3.5)glow=1.;
+      }else if(mat.x>3.5 && mat.x<4.5)glow=1.;
+      else if(mat.x>4.5 && mat.x<5.5)glow=climate.w;
+      else if(mat.x>5.5 && mat.x<6.5){
+        float r=dot(uv,uv);
+        float alpha=(.24*exp(-4.5*r)+.47*exp(-26.*r))*climate.w*(1.-mist);
+        result=vec4(surface,alpha);return;
+      }
       float visible=1.;
       if(haze.z>0. && max(max(abs(shadow.x-.5),abs(shadow.y-.5)),abs(shadow.z-.5))<.499){
         float bias=.00045+.0011*(1.-max(0.,dot(normal,sun)));
         visible=texture(occlusion,vec3(shadow.xy*haze.z,shadow.z-bias));
       }
-      vec3 ambient=mix(vec3(.66,.71,.79),vec3(.175,.24,.375),climate.x)*(.86+.14*normal.z);
+      vec3 ambient=mix(vec3(.69,.734,.795),vec3(.218,.284,.407),climate.x)*(.86+.14*normal.z);
       vec3 direct=vec3(.605,.529,.411)*max(dot(normal,sun),0.)*climate.y*visible;
       vec2 d=position.xy-lamp.xy;
       float reach=dot(d,lamp.zw);
       float beam=0.;
       if(reach>0. && reach<60. && haze.w>0.){
+        // Start beyond the bonnet. Light from a headlamp should not
+        // brighten its own windscreen and roof.
+        float start=contact.z>1. ? 2.35 : .18;
         float across=abs(d.x*lamp.w-d.y*lamp.z);
-        beam=(1.-smoothstep(.08,.33,across/(reach+4.)))*(1.-smoothstep(9.,60.,reach))
+        beam=smoothstep(start,start+1.4,reach)*(1.-smoothstep(.08,.33,across/(reach+4.)))*(1.-smoothstep(9.,60.,reach))
           *(1.-smoothstep(1.,4.,position.z))*haze.w;
       }
-      vec3 shaded=surface*(ambient+direct+vec3(1.1,1.,.76)*beam);
+      // The falloff of stationary street lights is baked per tile. Only
+      // their intensity varies during twilight, so daytime needs no rebuild.
+      vec3 pools=pavement*vec3(1.42,1.025,.58);
+      vec3 shaded=surface*(ambient+direct+vec3(1.12,1.035,.86)*beam+pools);
+      shaded*=1.-.53*occluded;
+      if(mat.x>6.5){
+        vec3 look=normalize(eye-position);
+        float rim=1.-abs(dot(normal,look));
+        float reflection=clamp(reflect(-look,normal).z*.65+.35,.0,1.);
+        float specular=pow(max(0.,dot(normal,normalize(sun+look))),24.)*visible*climate.y;
+        if(mat.x>7.5){
+          shaded=mix(shaded,horizon(),(.13+.35*rim+.15*uv.y)*reflection);
+          shaded*=.84+.16*smoothstep(.48,.53,uv.y+.35*uv.x);
+          if(uv.y<.055 || uv.y>.945)shaded*=.54;
+        }else{
+          shaded+=horizon()*(.044+.17*rim*rim)*reflection;
+        }
+        shaded+=vec3(.29,.26,.22)*specular;
+      }
       shaded=mix(shaded,surface*1.25,glow);
       result=vec4(mix(shaded,horizon(),mist),1.);
     }`;
@@ -133,7 +195,7 @@
     gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const locations={};
-    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion'])
+    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact'])
       locations[name]=gl.getUniformLocation(p,name);
     return {p,...locations};
   }
@@ -143,6 +205,16 @@
     const caster=program(gl,depthVertex,'#version 300 es\nprecision highp float;void main(){}');
     const depth=gl.createTexture(),fb=gl.createFramebuffer(),resolution=source.mobile?384:source.detail?1024:768;
     const tex=gl.TEXTURE_2D;
+    const noise=gl.createTexture(),field=new Uint8Array(128*128);
+    let state=12345;
+    for(let i=0;i<field.length;i++){
+      state=(Math.imul(state,1664525)+1013904223)>>>0;
+      field[i]=state>>>24;
+    }
+    gl.activeTexture(gl.TEXTURE2);gl.bindTexture(tex,noise);
+    gl.texImage2D(tex,0,gl.R8,128,128,0,gl.RED,gl.UNSIGNED_BYTE,field);
+    gl.generateMipmap(tex);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(tex,depth);
     gl.texStorage2D(tex,1,gl.DEPTH_COMPONENT24,resolution,resolution);
     gl.texParameteri(tex,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
@@ -183,7 +255,11 @@
       mesh.ground(size,preview?8:size>256?16:24,source.height);
       const start=mesh.data.length/stride;
       const image=source.tile(mesh,cell,frame,preview);
+      const opaque=mesh.data.length/stride;
+      mesh.appendHalos();
       const tile=upload(mesh);
+      tile.halos=tile.count-opaque;
+      tile.count=opaque;
       tile.start=start;
       tile.dirty=preview;
       tile.size=size;
@@ -264,6 +340,9 @@
         const side=f.scale<.8?resolution/2:resolution;
         gl.viewport(0,0,side,side);
         gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(caster.p);
+        // Slope bias prevents moving stripes on shallow roofs as the
+        // sun drops or the shadow map switches to half resolution.
+        gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.15,1);
         gl.uniformMatrix3fv(caster.lightSpace,false,lightMatrix);
         for(const t of visible){
           if(t.count===t.start || t.size && (Math.abs(t.x+t.size/2-x)>range*2+t.size/2 || Math.abs(t.y+t.size/2-y)>range*2+t.size/2))continue;
@@ -271,6 +350,7 @@
           gl.uniform3f(caster.origin,t.x-x,t.y-y,-z);
           gl.drawArrays(gl.TRIANGLES,t.start||0,t.count-(t.start||0));
         }
+        gl.disable(gl.POLYGON_OFFSET_FILL);
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       }
       gl.viewport(0,0,width,height);
@@ -280,15 +360,15 @@
         gl.uniform4fv(program.basis,cam.basis);
         gl.uniform4fv(program.lens,cam.lens);
         gl.uniform3fv(program.sun,sun);
-        gl.uniform4f(program.climate,day.night,lighting.direct,day.twilight,0);
+        gl.uniform4f(program.climate,day.night,lighting.direct,Math.max(day.twilight,1.-Math.min(1,Math.abs(day.altitude)/16)),lighting.fixtures);
       }
-      gl.disable(gl.DEPTH_TEST);
-      configure(sky);gl.bindVertexArray(null);gl.drawArrays(gl.TRIANGLES,0,3);
-      gl.enable(gl.DEPTH_TEST);
       configure(main);
       gl.uniformMatrix3fv(main.lightSpace,false,lightMatrix);
       gl.uniform4fv(main.clipPlane,cam.clip);
       gl.uniform3fv(main.eye,cam.eye);
+      const contact=f.contact;
+      gl.uniform4f(main.contact,Math.cos(contact?.angle||0),Math.sin(contact?.angle||0),
+        contact?(contact.foot ? .52 : 2.6):0,contact?.foot ? .38 : 1.19);
       const beam=f.lamp;
       gl.uniform4f(main.lamp,beam?beam.x-x:0,beam?beam.y-y:0,Math.cos(beam?.angle||0),Math.sin(beam?.angle||0));
       gl.uniform4f(main.haze,cam.fogStart,cam.fogEnd,shadow?(f.scale<.8 ? .5 : 1):0,beam?day.night:0);
@@ -300,7 +380,25 @@
         if(t.texture)gl.bindTexture(tex,t.texture);
         gl.drawArrays(gl.TRIANGLES,0,t.count);
       }
-      gl.bindVertexArray(null);
+      // Sky vertices lie exactly on the clear depth plane. Drawing them
+      // last lets early depth rejection skip cloud samples behind the city.
+      gl.depthMask(false);gl.depthFunc(gl.EQUAL);
+      configure(sky);
+      gl.uniform1i(sky.skyNoise,2);gl.uniform1f(sky.clouds,f.clouds||0);
+      gl.bindVertexArray(null);gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.depthFunc(gl.LESS);
+      if(lighting.fixtures>.01 && span<520){
+        gl.useProgram(main.p);
+        gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+        for(const t of visible){
+          if(!t.halos)continue;
+          gl.bindVertexArray(t.vao);
+          gl.uniform3f(main.origin,t.x-x,t.y-y,-z);
+          gl.drawArrays(gl.TRIANGLES,t.count,t.halos);
+        }
+        gl.disable(gl.BLEND);
+      }
+      gl.depthMask(true);gl.bindVertexArray(null);
       return {waiting,prepared,scale:f.scale,cached:cache.size,mb:Math.round(bytes/1048576),triangles:visible.reduce((n,t)=>n+t.count/3,0)};
     }
     function invalidate(box){
@@ -311,7 +409,7 @@
       for(const tile of cache.values())destroy(tile);
       cache.clear();if(dynamic)destroy(dynamic);
       for(const program of [caster,sky,main])gl.deleteProgram(program.p);
-      gl.deleteTexture(depth);gl.deleteFramebuffer(fb);
+      gl.deleteTexture(depth);gl.deleteTexture(noise);gl.deleteFramebuffer(fb);
     }
     return {draw,invalidate,dispose};
   }

@@ -40,7 +40,7 @@
   }
 
   class Mesh {
-    constructor(x,y) {this.x=x;this.y=y;this.data=[];}
+    constructor(x,y) {this.x=x;this.y=y;this.data=[];this.emitters=[];}
     vertex(p,n,color,kind,u=0,v=0) {
       const c=rgb(color);
       this.data.push(p[0]-this.x,p[1]-this.y,p[2],n[0],n[1],n[2],c[0],c[1],c[2],kind,u,v);
@@ -94,21 +94,46 @@
       }
       const z=high+height,foot=low-0.65;
       const wall=['#dec9ac','#c2c5bc','#c99175','#e0d9bf','#c6b096','#e9d4ae'][Math.abs(variant|0)%6];
+      // Tile whole storeys between the foundation and the eaves, so the
+      // roofline never cuts the top windows in half on a sloping street.
+      const floors=Math.max(1,Math.round(height/3.15));
       for(const {x,y,u,v,length} of edges){
-        this.face([x,y,foot],[u,v,foot],[u,v,z],[x,y,z],wall,detail?2:0,length,z-foot);
+        const bays=length<2.2?0:Math.max(1,Math.round(length/3.45));
+        // Vary window patterns across buildings without a new attribute.
+        // An integer offset leaves the bay edges aligned to each corner.
+        const first=this.data.length;
+        this.face([x,y,foot],[u,v,foot],[u,v,z],[x,y,z],wall,detail?2:0,bays,floors);
+        const offset=Math.abs(Math.round(x*13+y*7))%79;
+        if(detail)for(let i=first+10;i<this.data.length;i+=stride)this.data[i]+=offset;
       }
       const n=[0,0,1];
       roof(rings,(x,y,u,v,r,s)=>{
         for(const p of [[x,y,z],[u,v,z],[r,s,z]])this.vertex(p,n,color,detail?3:0,p[0]-this.x,p[1]-this.y);
       });
     }
+    lamp(x,y,z,simple=false) {
+      const p=(u,v,h)=>[x+u,y+v,z+h];
+      this.body(p,.19,.19,-.32,6.86,'#495357',0,[.52,.52,0]);
+      if(!simple)this.body(p,.30,.30,-.15,.78,'#566263');
+      this.body(p,.47,.47,6.48,.32,'#ffdda0',5,[1.32,1.32,0]);
+      if(!simple)this.body(p,.68,.68,6.8,.18,'#41515a',0,[.42,.42,0]);
+      this.emitters.push([x,y,z+6.66]);
+    }
+    // One depth-tested quad per bulb. The shader faces it toward the eye.
+    appendHalos() {
+      for(const p of this.emitters){
+        for(const [u,v] of [[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]])
+          this.vertex(p,[0,0,1],'#ffd688',6,u,v);
+      }
+    }
     tree(x,y,z,r,seed) {
       const conifer=seed%3===0,h=1.7+r*2.6;
-      const crown=['#337459','#7a984c','#4f8743','#22614c','#799e54','#57824e'][Math.abs(seed)%6];
+      const crown=['#387258','#8a9a48','#508050','#305e49','#839a47','#64854d'][Math.abs(seed)%6];
       const count=6;
       const ring=(radius,up)=>Array.from({length:count},(_,i)=>{
         const a=tau*i/count+seed;
-        return [x+Math.cos(a)*radius,y+Math.sin(a)*radius,z+up];
+        const scale=radius*(1+.095*Math.sin(a*7+up));
+        return [x+Math.cos(a)*scale,y+Math.sin(a)*scale,z+up+.09*radius*Math.cos(a*2+up)];
       });
       const band=(a,b,color)=>{
         for(let i=0;i<count;i++){
@@ -199,15 +224,45 @@
       }
       const l=obj.length||4.45,w=obj.width||1.82,tall=obj.tall?1.32:1;
       if(far){this.body(body,l,w,0.1,1.28*tall,color,0,[0.83,0.89,0]);return;}
-      this.body(body,l*0.98,w,0.19,0.27,'#283239');
-      this.body(body,l,w,0.39,0.53*tall,color,0,[0.95,0.97,0]);
-      this.body(local(-0.19),l*0.66,w*0.94,0.39+0.53*tall,0.51*tall,'#294051',0,[0.64,0.83,-0.07]);
-      this.body(local(-0.26),l*0.44,w*0.804,0.39+1.03*tall,0.075,color);
+      // Taper the sills and bevel the corners. The belt line catches
+      // light separately from the vertical panels when the car turns.
+      const hull=(a,b,z)=>{
+        const X=l*a*.5,Y=w*b*.5;
+        return [[-X,-Y*.84],[-X+.14,-Y],[X-.19,-Y],[X,-Y*.8],
+          [X,Y*.8],[X-.19,Y],[-X+.14,Y],[-X,Y*.84]].map(([u,v])=>body(u,v,z));
+      };
+      const panels=(low,high,paint,kind)=>{
+        for(let i=0;i<8;i++){
+          const j=(i+1)%8;
+          this.face(low[i],low[j],high[j],high[i],paint,kind);
+        }
+      };
+      const sill=hull(.97,.96,.2),bumper=hull(1,1,.41),
+        flank=hull(.987,1,.39+.39*tall),belt=hull(.931,.942,.39+.53*tall);
+      panels(sill,bumper,'#303a3f',0);panels(bumper,flank,color,7);panels(flank,belt,color,7);
+      this.face(belt[1],belt[2],belt[5],belt[6],color,7);
+      this.face(belt[0],belt[1],belt[6],belt[7],color,7);
+      this.face(belt[2],belt[3],belt[4],belt[5],color,7);
+      this.body(local(-0.19),l*0.66,w*0.94,0.39+0.53*tall,0.51*tall,'#294051',8,[0.64,0.83,-0.07]);
+      this.body(local(-0.26),l*0.44,w*0.804,0.39+1.03*tall,0.075,color,7,[.94,.945,0]);
+      // Rear pillars follow the sloping hatch.
+      for(const sign of [-1,1]){
+        const glass=(u,z)=>body(-.19-.33*l+(.33*l*.36-.07)*z-.006,
+          sign*w*.47*(1-.17*z)*u,.39+(.53+.51*z)*tall);
+        this.face(glass(.879,0),glass(1,0),glass(1,1),glass(.879,1),color,7);
+      }
+      this.body(local(-l*.496),.10,w*.965,.29,.115,'#414b51',7);
+      this.body(local(-l*.493),.06,w*.843,.753,.037,'#858887',7);
+      this.body(local(-l*.49),.09,w*.39,.48,.24,'#161c24');
+      this.body(local(-l*.499),.058,.46,.514,.143,'#d8e0df');
+      this.body(local(-l*.504),.024,.32,.558,.046,'#626c75');
       for(const side of [-1,1]){
         this.body(local(-0.18,side*w*0.418),0.105,0.16,0.4+0.53*tall,0.53*tall,color);
         this.body(local(l*0.18,side*w*0.525),0.2,0.22,0.98,0.12,color);
         this.body(local(l*0.493,side*w*0.324),0.085,w*0.217,0.57,0.156,'#fff3c7',obj.lights?4:0);
-        this.body(local(-l*0.493,side*w*0.31),0.083,w*0.257,0.53,0.205,'#ee332a',obj.brake||obj.lights?4:0);
+        this.body(local(-l*.493,side*w*.318),.089,w*.25,.508,.19,obj.brake?'#ff5140':'#bf3328',obj.brake||obj.lights?4:0);
+        this.body(local(-l*.505,side*w*.235),.038,w*.055,.535,.101,'#dfbaa5');
+        this.body(local(-.83,side*w*.399),.105,.14,.4+.53*tall,.5*tall,color,7,[1,.86,.13]);
         for(const end of [-1,1]){
           const wheel=local(end*l*0.32,side*w*0.478);
           const point=(a,r,d)=>wheel(r*Math.sin(a),side*d,0.342+r*Math.cos(a));
@@ -219,7 +274,7 @@
           }
         }
       }
-      this.body(local(-l*0.5),0.034,0.49,0.48,0.145,'#eeeada');
+
     }
   }
   return {Mesh,stride,roof,rgb};

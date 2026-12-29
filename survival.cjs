@@ -522,7 +522,8 @@ class Survival {
       member.ack = { id: command.id, message: this.interact(room, member, command, now) };
     }
     this.seatMembers(room);
-    return this.snapshot(room, member, data.survivalLayout !== layoutFor(room.area, this.observer(room, member)));
+    const yaw=Number.isFinite(controls?.soundYaw) ? controls.soundYaw : 0;
+    return this.snapshot(room, member, data.survivalLayout !== layoutFor(room.area, this.observer(room, member)), yaw);
   }
 
   seatMembers(room) {
@@ -1215,7 +1216,7 @@ class Survival {
     return living.find((other) => room.battle.teams.get(other.id) === room.battle.teams.get(member.id)) || living[0] || member;
   }
 
-  snapshot(room, self, includeBuildings = true) {
+  snapshot(room, self, includeBuildings = true, soundYaw = 0) {
     const { area } = room;
     const { origin } = area;
     const viewer = this.observer(room, self);
@@ -1319,7 +1320,7 @@ class Survival {
         generator:!!room.generator,power:Math.max(0,Math.ceil(((room.powerUntil||0)-room.last)/1000)),
         radio:room.radio?.until>room.last ? room.radio : undefined,atShelter:!!room.shelter && self.inside===room.shelter}),
       shelter: room.shelter ? room.area.byBuilding.get(room.shelter)?.door : undefined, crew: room.members.size, team: team.map(entity), zombies: zombies.map(entity), shots: room.flashes.filter(observable),
-      sounds: audible(room, viewer), container: open,
+      sounds: audible(room, viewer, soundYaw), container: open,
       ...(room.battleCaches ? { caches: room.battleCaches.filter((cache) => !room.searched.has(cache.key) &&
         cache.inside === viewer.inside && !viewer.drop && distance(cache, viewer) <= 36 && visible(area, viewer, cache))
         .map(({ key, x, y, inside, store }) => ({ key, x, y, inside, label: store.label })) } : {}),

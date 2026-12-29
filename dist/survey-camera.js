@@ -10,9 +10,14 @@
   // A positive yaw turns the world clockwise. Work on the shortest arc even
   // when the vehicle heading wraps or the player makes multiple revolutions.
   const wrap = a => Math.atan2(Math.sin(a),Math.cos(a));
-  function followYaw(yaw,heading,dt) {
+  function followYaw(yaw,heading,dt,calm=false) {
     const gap=wrap(-Math.PI/2-heading-yaw);
-    return wrap(yaw+gap*(1-Math.exp(-5*Math.min(dt,0.15))));
+    // A long frame or releasing free look behind the car must not spin
+    // the whole scene in a single frame. Manual orbit stays one-to-one.
+    const elapsed=clamp(dt,0,.1);
+    const cap=(calm?70:120)*Math.PI/180*elapsed;
+    const turn=gap*(1-Math.exp(-(calm?3:5)*elapsed));
+    return wrap(yaw+clamp(turn,-cap,cap));
   }
 
   // Screen Y is compressed after rotation. Preserve analogue stick magnitude
