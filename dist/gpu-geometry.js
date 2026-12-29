@@ -203,62 +203,67 @@
     }
     tree(x,y,z,r,seed) {
       const conifer=seed%3===0,h=1.7+r*2.6;
-      const crown=['#387258','#8a9a48','#508050','#305e49','#839a47','#64854d'][Math.abs(seed)%6];
-      const count=6;
-      const ring=(radius,up)=>Array.from({length:count},(_,i)=>{
-        const a=tau*i/count+seed;
-        const scale=radius*(1+(conifer ? .095:.21)*Math.sin(a*7+up));
-        return [x+Math.cos(a)*scale,y+Math.sin(a)*scale,z+up+.09*radius*Math.cos(a*2+up)];
+      const crown=['#387258','#839d49','#508555','#305e49','#95a54c','#698d49'][Math.abs(seed)%6];
+      const spin=seed+x*.17+y*.093;
+      const ring=(radius,up,n=6,angle=spin,dx=0,dy=0)=>Array.from({length:n},(_,i)=>{
+        const a=tau*i/n+angle;
+        const scale=radius*(1+.095*Math.sin(a*7+up));
+        return [x+dx+Math.cos(a)*scale,y+dy+Math.sin(a)*scale,z+up+.09*radius*Math.cos(a*2+up)];
       });
-      // Close the crown with alternating tips and shoulders. The same six
-      // quads now meet at a shared apex instead of leaving a hole overhead.
-      const peak=(height,width)=>{
-        const tips=ring(width,height-width*.8);
-        for(let i=0;i<count;i+=2)tips[i]=[x,y,z+height];
-        return tips;
-      };
-      const band=(a,b,color,tier=-1)=>{
-        for(let i=0;i<count;i++){
-          const j=(i+1)%count;
-          const first=this.data.length;
-          const leaves=color===crown;
-          this.face(a[i],a[j],b[j],b[i],color,tier>=0?9:leaves?10:0);
-          if(leaves){
-            // Shade inner branches without increasing the number of faces.
-            for(let u=first;u<this.data.length;u+=stride){
-              const level=Math.min(1,Math.max(0,(this.data[u+2]-z)/h));
-              const value=.56+.47*level+.062*Math.sin(i+seed);
-              this.data[u+6]*=value*(.78+.28*level);
-              this.data[u+7]*=value;
-              this.data[u+8]*=value*(1.24-.31*level);
-              if(!conifer){
-                // Local coordinates stay attached to the swaying canopy.
-                this.data[u+10]=(this.data[u]+this.data[u+1]*.45)/28;
-                this.data[u+11]=(this.data[u+2]+this.data[u+1]*.65)/28;
-              }
-            }
-          }
-          if(tier>=0){
-            // Taper the texture coordinates with the crown. Each face
-            // carries its own colour phase, with no extra vertices.
+      const base=ring(r*.093,-.25),stem=ring(r*.049,h*.75);
+      for(let i=0;i<6;i++){
+        const j=(i+1)%6;
+        this.face(base[i],base[j],stem[j],stem[i],'#614c39');
+      }
+      const first=this.data.length/stride;
+      if(conifer){
+        for(let tier=0;tier<3;tier++){
+          const low=ring(r*(1-tier*.19),h*(.25+.21*tier));
+          const height=h*(.72+.2*tier);
+          const tips=ring(r*.17,height-r*.136);
+          for(let i=0;i<6;i+=2)tips[i]=[x,y,z+height];
+          for(let i=0;i<6;i++){
+            const start=this.data.length,j=(i+1)%6;
+            this.face(low[i],low[j],tips[j],tips[i],crown,9);
             const phase=(i+tier+Math.abs(seed))%4;
-            for(let u=first+10;u<this.data.length;u+=stride)
+            for(let u=start+10;u<this.data.length;u+=stride)
               this.data[u]=phase+(this.data[u+1] ? .5 : this.data[u]);
           }
         }
-      };
-      band(ring(r*0.09,-0.25),ring(r*0.052,h*0.73),'#634e39');
-      const first=this.data.length/stride;
-      if(conifer){
-        for(let i=0;i<3;i++)band(ring(r*(1-i*.19),h*(.25+.21*i)),peak(h*(.72+.2*i),r*.17),crown,i);
       }else{
-        const spread=r*(1+.14*Math.sin(seed*3.1+x*.041));
-        const a=ring(.24*r,h-1.66*r),b=ring(spread,h-r*.91),c=ring(spread*.88,h+.05*r);
-        const top=peak(h+r*.68,r*.42);
-        for(const p of [...c,...top]){
-          p[0]+=.16*r*Math.cos(seed);p[1]+=.15*r*Math.sin(seed);
+        // Split the original 36 crown triangles into a rounded centre
+        // (20) and two lower clumps (8 each). The trunk stays at x,y.
+        const leaf=(a,b,c)=>this.face(a,b,c,null,crown,10);
+        const width=r*(.87+.09*Math.sin(spin));
+        const low=ring(width,h-.94*r,5),high=ring(width*.9,h+.02*r,5,spin+tau/10);
+        const root=[x,y,z+h-1.6*r],peak=[x+.14*r*Math.cos(spin),y+.14*r*Math.sin(spin),z+h+.68*r];
+        for(let i=0;i<5;i++){
+          const j=(i+1)%5;
+          leaf(root,low[j],low[i]);leaf(low[i],low[j],high[i]);
+          leaf(low[j],high[j],high[i]);leaf(high[i],high[j],peak);
         }
-        band(a,b,crown);band(b,c,crown);band(c,top,crown);
+        for(const side of [-1,1]){
+          const a=spin+.27*side,dx=side*.62*r*Math.cos(a),dy=side*.62*r*Math.sin(a);
+          const mid=h-r*(1.06+side*.19);
+          const rim=ring(.56*r,mid,4,a,dx,dy);
+          const bottom=[x+dx*.7,y+dy*.7,z+mid-.59*r],top=[x+dx,y+dy,z+mid+.89*r];
+          for(let i=0;i<4;i++){
+            const j=(i+1)%4;
+            leaf(bottom,rim[j],rim[i]);leaf(rim[i],rim[j],top);
+          }
+        }
+      }
+      // Cool lower foliage and brighten the sun-facing tips.
+      for(let u=first*stride;u<this.data.length;u+=stride){
+        const level=Math.min(1,Math.max(0,(this.data[u+2]-z)/h));
+        const value=.55+.49*level+.078*this.data[u+5];
+        this.data[u+6]*=value*(.73+.35*level);
+        this.data[u+7]*=value;
+        this.data[u+8]*=value*(1.45-.51*level);
+        if(!conifer){
+          this.data[u+10]=(this.data[u]+this.data[u+1]*.45)/28;
+          this.data[u+11]=(this.data[u+2]+this.data[u+1]*.65)/28;
+        }
       }
       (this.crowns??=[]).push({first,end:this.data.length/stride,z,h,phase:x*.135+y*.213+seed*.97});
     }

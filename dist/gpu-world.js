@@ -103,6 +103,8 @@
     uniform sampler2DShadow occlusion;
     uniform vec4 haze, lamp, contact, weather;
     uniform vec2 vehicleLight;
+    uniform float season;
+    uniform bool grass;
     uniform sampler2D surfaceMap, skyNoise;
     uniform vec3 fir[4];
     uniform vec3 eye;
@@ -140,6 +142,18 @@
           lane+=.131*lip-.128*drain;
           lane=mix(lane,vec3(.84,.818,.742),paint*(.52+.28*grit)*(1.-smoothstep(.023,.08,aa)));
           surface=mix(surface,lane,closeRoad*smoothstep(.08,.30,verge)*smoothstep(.08,.8,zone.g));
+        }
+        // Only enhance green land on the local vector map. Integer UV
+        // frequencies make adjacent 256 m tiles share the same pattern.
+        if(grass && dist<112. && surface.g>surface.b+.045 && surface.g>surface.r+.012){
+          float meadow=texture(skyNoise,uv).r;
+          float fleck=texture(skyNoise,uv*13.).r;
+          float green=smoothstep(.012,.065,surface.g-surface.r)*smoothstep(.045,.1,surface.g-surface.b);
+          float cover=green*(1.-smoothstep(54.,112.,dist))*(1.-max(road,water));
+          vec3 blades=mix(vec3(.185,.326,.208),vec3(.592,.63,.286),.64*meadow+.36*fleck);
+          if(season>2.5)blades=mix(blades,vec3(.475,.434,.332),.66);
+          else if(season>1.5)blades*=vec3(1.25,1.02,.92);
+          surface=mix(surface,blades,.55*cover);
         }
         if(mat.x>10.5)surface=mix(surface,albedo,.80*(1.-smoothstep(42.,110.,dist)));
         // Repeat an integer number of noise periods per tile so that
@@ -317,7 +331,7 @@
     gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const locations={};
-    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap','wind','season','vehicleLight','shadowOffset'])
+    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap','wind','season','vehicleLight','shadowOffset','grass'])
       locations[name]=gl.getUniformLocation(p,name);
     return {p,...locations};
   }
@@ -350,6 +364,7 @@
     gl.activeTexture(gl.TEXTURE2);gl.bindTexture(tex,noise);
     gl.texImage2D(tex,0,gl.R8,128,128,0,gl.RED,gl.UNSIGNED_BYTE,field);
     gl.generateMipmap(tex);
+    gl.texParameteri(tex,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(tex,depth);
     gl.texStorage2D(tex,1,gl.DEPTH_COMPONENT24,resolution,resolution);
@@ -615,6 +630,7 @@
       gl.uniform2f(main.vehicleLight,f.grade||0,f.braking ? .18+.82*day.night : 0);
       gl.uniform4fv(main.wind,f.wind||still);
       gl.uniform1f(main.season,f.season||0);
+      gl.uniform1i(main.grass,f.photos?.length || size!==256 ? 0 : 1);
       if(lastFir!==f.firColors){
         lastFir=f.firColors;
         firPalette.fill(0);
