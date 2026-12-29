@@ -240,7 +240,7 @@
     const tyres = channel('noise', 'bandpass');
     const wind = channel('noise', 'lowpass');
     const rainBed = channel('noise', 'bandpass');
-    let shore,foliage;
+    let shore,foliage,spray;
     const loopStarts=new WeakMap();
     let stride = 0, time = 0, shotMix=0.8, enclosed=false;
     let lastReport=-Infinity, lastReflection=-Infinity;
@@ -516,11 +516,8 @@
       aim(motor.gain.gain, captured ? 0 : engine);
       aim(harmonic.gain.gain, captured ? 0 : engine * 0.24);
       const roll = rolling[type];
-      const loose = surface === 'gravel' || surface === 'grass';
-      const snowy = surface === 'snow' || surface === 'slush';
-      const slip = cabin ? limit((lateralSpeed-0.8)/5)*limit(speed/6) : 0;
-      const scrub = vehicles*slip*(snowy ? 0.023 : loose ? 0.037 : 0.052);
-      aim(tyres.filter.frequency, roll?.[0] || (snowy ? 285 : loose ? 640 : 420+slip*830));
+      const contact=tyreSound(speed,cabin?lateralSpeed:0,surface);
+      aim(tyres.filter.frequency, roll?.[0] || contact.hz,.075);
       const wheels = type === 'car' || type === 'van' || type === 'tractor' ||
         type === 'motorcycle' || type === 'scooter';
       const trail = type === 'snowcat' || type === 'snowmobile' || type === 'skis';
@@ -533,7 +530,14 @@
       const rollingLevel = vehicles * pace * (roll?.[1] || 0.024);
       const rollingClip = activeRoll && bed(activeRoll, rollingLevel *
         (movement === 'road' ? 1.4 : movement === 'spokes' ? 3 : 4), 0.64 + pace * 0.65);
-      aim(tyres.gain.gain, scrub + (!rollingClip && (wheels || roll || trail) ? rollingLevel : 0));
+      aim(tyres.gain.gain, vehicles*contact.gain + (!rollingClip && (wheels || roll || trail) ? rollingLevel : 0),
+        contact.gain>0 ? .045 : .13);
+      const wash=wheels ? vehicles*contact.spray : 0;
+      if(wash && volume && !spray)spray=channel('noise','bandpass');
+      if(spray){
+        aim(spray.filter.frequency,980+1100*pace,.16);
+        aim(spray.gain.gain,wash,.18);
+      }
       const gust = 0.82 + Math.sin(time * 0.58) * 0.11 + Math.sin(time * 1.57) * 0.07;
       // Rain sounds softer under a roof and lower against the vehicle cabin.
       const shower=limit(rain)*limit(rainLevel);
@@ -561,6 +565,21 @@
     return { context, update, play, silence: () => aim(master.gain, 0, 0.045) };
   }
 
+  // Scrub starts as the front tyres begin sliding. Gate low-speed
+  // steering noise and keep spray separate from the falling rain.
+  function tyreSound(speed, lateral, surface) {
+    const snowy=surface==='snow'||surface==='slush';
+    const loose=surface==='gravel'||surface==='grass';
+    const wet=surface==='wet';
+    const pace=limit((speed-2.5)/6);
+    const slip=limit((lateral-.38)/2.75)*pace;
+    return {
+      gain:slip*(snowy ? .026 : loose ? .036 : wet ? .04 : .053),
+      hz:snowy ? 265+slip*170 : loose ? 520+slip*180 : (wet?470:610)+slip*780,
+      spray:(wet ? .039 : surface==='slush' ? .019 : 0)*limit((speed-2.5)/19),
+    };
+  }
+
   function surface(material, weather, indoor) {
     if (indoor) return 'floor';
     if ((weather.slush || 0) > 0.20) return 'slush';
@@ -570,5 +589,5 @@
     return /dirt|gravel|sand|unpaved/.test(material) ? 'gravel' : 'grass';
   }
 
-  window.GameAudio = { create, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
+  window.GameAudio = { create, tyreSound, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
 })();

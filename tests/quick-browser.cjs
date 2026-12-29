@@ -205,10 +205,20 @@ async function main() {
         assert.deepEqual(status.slice(0,2),[false,0]);
         assert(status[2]>0 && status[3]>0);
       };
-      const original=await evaluate('[cameraTilt.value,followCamera.checked,imageryMode.value]');
-      await key('KeyP');
+      const original=await evaluate('[cameraTilt.value,followCamera.checked,imageryMode.value,cameraTilt.max]');
+      if(process.env.QUICK_GOOGLE)assert.equal(original[2],'google');
+      assert.equal(await evaluate('viewButton.textContent'),'3D');
+      const point=await evaluate(`(()=>{
+        const rect=viewButton.getBoundingClientRect();
+        return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,width:rect.width,height:rect.height};
+      })()`);
+      assert(point.width>=44 && point.height>=44);
+      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});
+      await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       await until(()=>evaluate(ready));
+      assert.deepEqual(await evaluate("[viewButton.textContent,localStorage.getItem('hm-view-3d')]"),['2D','on']);
       await checkGL();
+      assert.equal(await evaluate('imageryMode.value'),'vector');
       assert.equal(await evaluate('cameraTilt.max'),'85');
       await metrics(1080,640);
       await command('Emulation.setTouchEmulationEnabled',{enabled:false});
@@ -230,7 +240,8 @@ async function main() {
       await checkGL();
       await key('KeyP');
       await until(()=>evaluate('gpuWorld.hidden && !gpuCamera.checked'));
-      assert.deepEqual(await evaluate('[cameraTilt.value,followCamera.checked,imageryMode.value]'),original);
+      assert.deepEqual(await evaluate('[cameraTilt.value,followCamera.checked,imageryMode.value,cameraTilt.max]'),original);
+      assert.deepEqual(await evaluate("[viewButton.textContent,localStorage.getItem('hm-view-3d')]"),['3D','off']);
       await key('KeyP');
       await until(()=>evaluate(ready));
       await checkGL();
@@ -239,7 +250,10 @@ async function main() {
         if(ext)ext.loseContext();
         return !!ext;
       })()`);
-      if(lost)await until(()=>evaluate("gpuWorld.hidden && !gpuCamera.checked && cameraTilt.max==='60'"));
+      if(lost){
+        await until(()=>evaluate("gpuWorld.hidden && !gpuCamera.checked"));
+        assert.deepEqual(await evaluate('[imageryMode.value,cameraTilt.max]'),original.slice(2));
+      }
       assert.equal(errors.length,0);
       console.log('GPU camera, resize, 85 degrees, M, region, return, toggle OK. Context loss tested:',lost);
       return;

@@ -298,10 +298,12 @@
         <button id="mapButton" class="map-open" type="button" aria-controls="mapPanel" aria-expanded="false" aria-keyshortcuts="Shift+M">
           <span class="map-icon" aria-hidden="true"></span>Карта <kbd>⇧M</kbd>
         </button>
+        <button id="viewButton" type="button" class="map-open" title="Вид от третьего лица (P)" aria-keyshortcuts="P" aria-label="Включить 3D">3D</button>
         <button id="gameMenuButton" class="map-open" type="button" aria-haspopup="dialog" aria-controls="gameMenu" aria-expanded="false" aria-keyshortcuts="Escape">
           <span class="menu-icon" aria-hidden="true"></span>Меню <kbd>Esc</kbd>
         </button>
       </div>
+      <small id="viewNotice" role="status" hidden></small>
       <section id="explorationPanel" class="exploration-panel panel" aria-label="Свободное исследование" hidden>
         <button id="explorationToggle" class="tool-button" type="button">Войти в исследование</button>
         <div id="explorationOptions" hidden>
@@ -614,6 +616,14 @@
           <select id="carModel" aria-describedby="carSpecs"></select>
         </label>
         <small id="carSpecs" class="car-specs"></small>
+        <label class="setting-row" for="freeAssist">Вождение в свободной поездке
+          <select id="freeAssist" aria-describedby="assistHelp">
+            <option value="balanced">Сбалансированное</option>
+            <option value="arcade">Аркадное</option>
+            <option value="realistic">Без помощи</option>
+          </select>
+        </label>
+        <small id="assistHelp">Стабилизация помогает удержать траекторию. В аркадном режиме руль реагирует сразу. В исследовании есть отдельная настройка.</small>
         <label class="setting-row setting-toggle">
           <span class="setting-label">
             <span>Дрифт</span>
@@ -655,7 +665,7 @@
           <span>Перспектива 3D · от третьего лица · P</span>
           <input type="checkbox" id="gpuCamera" aria-describedby="gpuHelp">
         </label>
-        <small id="gpuHelp">WebGL 2 · наклон до 85°. В поездке и исследовании работает с игровой картой и Sentinel‑2. Для Google и Яндекса временно включается игровая карта. Нажмите P повторно для возврата.</small>
+        <small id="gpuHelp">Кнопка 3D под мини-картой или P включает вид от третьего лица в поездке и исследовании. Нужен WebGL 2. С Google или Яндекса игра временно переходит на локальную сцену. Кнопка 2D вернёт исходный фон.</small>
         <label class="setting-row" for="worldDepth">
           <span>Объём мира</span>
           <select id="worldDepth" aria-describedby="depthHelp">

@@ -536,7 +536,10 @@
     80: [45, 83, 100, 95], 90: [65, 100, 71, 97],
   };
   let imageryMode = 'auto';
-  const googleOnly = window.DriveMapConfig?.googleOnly === true;
+  const googleProfile = window.DriveMapConfig?.googleOnly === true;
+  // The provider stays locked for maps in this profile. An independent
+  // local 3D scene temporarily replaces both online layers.
+  let googleOnly = googleProfile;
   let overviewImageryView = null;
   let worldFallbackAt = 0, overviewFallbackAt = 0;
   // Do not decode a second provider in parallel on a phone. Cached images
@@ -757,7 +760,7 @@
     ctx.restore();
   }
 
-  function paintRoadTile(ctx, tile) {
+  function paintRoadTile(ctx, tile, mask=null) {
     const groups = new Map();
     for (const segment of tile.segments) {
       const { width, paving } = segment.road;
@@ -783,6 +786,15 @@
       grass: terrainPatterns.ground, sand: '#a19267', mud: '#55463a',
     };
     for (const { width: roadWidth, paving, lines } of narrowFirst) {
+      if(mask){
+        // Red marks the carriageway, green the worn strips. Keep the
+        // mask independent of the current season and road texture.
+        mask.strokeStyle='#f00';mask.lineWidth=roadWidth;mask.stroke(lines);
+        if(roadWidth>2.5){
+          mask.strokeStyle='#ff0';mask.lineWidth=roadWidth*.72;mask.stroke(lines);
+          mask.strokeStyle='#f00';mask.lineWidth=roadWidth*.32;mask.stroke(lines);
+        }
+      }
       ctx.strokeStyle = textures[paving] || textures.asphalt;
       ctx.lineWidth = roadWidth;
       ctx.stroke(lines);
@@ -793,7 +805,7 @@
       } else if(paving==='asphalt' && roadWidth>=5){
         // Keep the edges of the road readable against the verge, even in shadow.
         ctx.strokeStyle='#20293238';ctx.lineWidth=roadWidth;ctx.stroke(lines);
-        ctx.strokeStyle='#c3c2b135';ctx.lineWidth=roadWidth-.38;ctx.stroke(lines);
+        ctx.strokeStyle=mask?'#efead46a':'#c3c2b135';ctx.lineWidth=roadWidth-.38;ctx.stroke(lines);
         ctx.strokeStyle=textures.asphalt;ctx.lineWidth=roadWidth-.8;ctx.stroke(lines);
         if(graphics!==graphicsProfiles.performance){
           ctx.strokeStyle='#dee7ec16';ctx.lineWidth=roadWidth*.69;ctx.stroke(lines);
@@ -801,6 +813,7 @@
         }
       }
     }
+    if(mask)return; // The near 3D mesh owns the lane markings.
     ctx.lineCap = 'butt';
     ctx.setLineDash([1.8, 2.05]);
     ctx.strokeStyle = '#ddd6b184';
@@ -1140,7 +1153,7 @@
     return detailChunks.ensure(local, preload) && networkReady;
   }
 
-  const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, contact: [] };
+  const stoppedCar = { speed: 0, drift: 0, accel: 0, yawRate: 0, steering: 0, tyreSlip: 0, contact: [] };
   let flashlightOn = false;
   const car = { x: 0, y: 0, angle: 0, ...stoppedCar };
   const pedestrian = { x: 0, y: 0, angle: 0 };
@@ -1302,6 +1315,10 @@
   const settingsPanel = byId('settingsPanel');
   const closeSettingsButton = byId('closeSettingsButton');
   const colorInput = byId('carColor');
+  const freeAssist=byId('freeAssist');
+  const savedAssist=readPreference('hm-free-assist');
+  freeAssist.value=['arcade','realistic'].includes(savedAssist)?savedAssist:'balanced';
+  freeAssist.addEventListener('change',()=>storePreference('hm-free-assist',freeAssist.value));
   const carModelInput = byId('carModel');
   const densityInput = byId('trafficDensity');
   const densityValue = byId('trafficDensityValue');
@@ -1871,6 +1888,10 @@
     crown:'Дуэль · отберите корону сближением и удерживайте 30 с',
     blocks:'Дуэль · стойте 2,5 с для захвата, каждый квартал даёт 1 очко/с'
   };
+  function inStreetEvent(){
+    const game=streetGame();
+    return game?.kind && !game.end;
+  }
   function streetGame(){
     return !survivalWorld && !battleUI.state && excursion.game;
   }
@@ -3047,12 +3068,18 @@
     showActivityNotice(enabled ? 'Режим дрифта включён.' : 'Режим дрифта выключен.');
   }
 
+  function brakeLights() {
+    return action('brake') || drivePedal()*car.speed*metersPerUnit < -.55;
+  }
+
   function updateCar(dt) {
     const pedal = drivePedal();
     const brake = action('brake') || Boolean(car.engineOff && pedal < 0);
     const turn = axis('right', 'left', stick.x);
     const model = carModels[selectedCar];
     const anomalous = fleetById.get(sharedVehicleId)?.anomalous;
+    const assist = exploring ? byId('explorationAssist').value :
+      races.teleportLocked() || inStreetEvent() ? 'balanced' : freeAssist.value;
     const manualGear = manualGearboxInput.checked ? requestedGear : undefined;
     nitroActive = !car.engineOff && !anomalous && action('nitro') && nitroCharge > 0 && pedal > 0 && car.speed >= 0
       && (manualGear == null || manualGear > 0) && !(brake && car.speed * metersPerUnit < 2);
@@ -3065,7 +3092,7 @@
         surfaceConditions: groundWeather.at,
         grade: groundGrade,
         throttle: car.engineOff ? 0 : pedal, brake, turn, nitro: nitroActive, metersPerUnit, drift: driftToggle.checked,
-        assist: exploring ? byId('explorationAssist').value : 'balanced',
+        assist,
         manualGear,
       });
       const result = window.DrivePhysics.resolveMotion(car, next, model, stepTime, metersPerUnit, contactAt);
@@ -3897,7 +3924,7 @@
         pedestrian.held = streetCombat?.weapon || (flashlightOn ? 'flashlight' : null);
         paintPedestrian(pedestrian, carColor);
       }
-      else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing && !car.headlightsOff });
+      else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: brakeLights(), headlights: !crossing && !car.headlightsOff });
     }
     // Sight restores wall edges at ground level. Keep them below raised roofs.
     if (limitedSight) worldSight.shade(view, bounds);
@@ -6206,8 +6233,6 @@
       },
     });
     setupMultiplayer();
-    gpuToggle.disabled=googleOnly;
-    if(googleOnly)byId('gpuHelp').textContent='Этот сервер использует только Google. Для вида от третьего лица запустите сервер через start-lan-3d.cmd и нажмите P в свободной поездке или исследовании.';
     setupSatelliteOverlays();
     const savedMode = readPreference('hm-drive-imagery');
     if (googleOnly) {
@@ -6570,7 +6595,7 @@
       self ? null : multiplayerPlayers.values(), self ? survivalWorld.vehicles : networkTraffic || traffic.vehicles,
       lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null, self ? null : fleetById,camera.yaw);
     lastMotor = remote?.id;
-    audio.update({ dt, type, speed, model, lateralSpeed:Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
+    audio.update({ dt, type, speed, model, lateralSpeed:actor.tyreSlip??Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
       surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
       scene:audible && !indoor && !(actor.altitude>4) && Number(natureVolume.value)>0 ? ambientScene(actor,lastFrame) : null,
@@ -6865,7 +6890,15 @@
   // second simulation or expands the server's field of interest.
   const perspective=window.Perspective;
   let renderScale=perspective.resolutionControl();
-  const gpuToggle=byId('gpuCamera');
+  const gpuToggle=byId('gpuCamera'), viewButton=byId('viewButton'), viewNotice=byId('viewNotice');
+  const viewKey='hm-view-3d';
+  let resumeView=false,noticeUntil=0;
+  function viewMessage(message) {
+    viewNotice.textContent=message;
+    viewNotice.hidden=false;
+    noticeUntil=performance.now()+4300;
+    showActivityNotice(message);
+  }
   let gpuWanted=false,gpuVisible=false,eyeDistance=0,previousBackground=null;
   let previousYaw=0,eyeTarget=0,streetDistance=0;
   let previousFollow=false,photoKey='',gpuHeightFactor=1;
@@ -6878,12 +6911,12 @@
     failure(){
       if(!gpuWanted)return;
       setGpu(false);
-      showActivityNotice('WebGL 2 недоступен. Восстановлен обычный вид.');
+      viewMessage('WebGL 2 недоступен. Восстановлен вид сверху.');
     }
   });
   function gpuSupported(){
-    return !googleOnly && !survivalWorld && !battleUI.state && !crossing &&
-      !races.teleportLocked() && !streetGame()?.kind &&
+    return !survivalWorld && !battleUI.state && !crossing &&
+      !races.teleportLocked() && !inStreetEvent() &&
       (playerMode==='car'||playerMode==='foot');
   }
   function gpuAllowed(){return gpuWanted && canOrbit() && gpuSupported();}
@@ -6892,23 +6925,32 @@
     tiltInput.disabled=!gpuWanted && depthSelect.value==='flat';
     depthSelect.disabled=gpuWanted;
     gpuToggle.checked=gpuWanted;
-    gpuToggle.disabled=googleOnly;
+    viewButton.textContent=gpuWanted?'2D':'3D';
+    viewButton.dataset.view=gpuWanted?'3d':'2d';
+    viewButton.title=gpuWanted?'Вид сверху (P)':'Вид от третьего лица (P)';
+    viewButton.setAttribute('aria-label',gpuWanted?'Включить 2D':'Включить 3D');
+    imageryModeInput.disabled=googleProfile && gpuWanted;
     setTilt(gpuWanted?(readPreference('hm-gpu-tilt')??78):readPreference('hm-camera-tilt'));
     updateNorthButton();
   }
-  function setGpu(enable) {
+  function setGpu(enable,remember=true) {
+    if(enable===gpuWanted)return;
     if(enable && !gpuSupported()){
       gpuToggle.checked=false;
-      showActivityNotice(googleOnly ? 'Для 3D запустите сервер через start-lan-3d.cmd. Сейчас включён профиль только Google.' :
-        'Перспектива доступна на локальном фоне в поездке и исследовании.');
+      viewMessage('3D доступно в свободной поездке и исследовании, пешком или за рулём машины.');
       return;
     }
     if(enable && !gpu.available()){
       gpuToggle.checked=false;
-      showActivityNotice('WebGL 2 недоступен. Восстановлен обычный вид.');
+      storePreference(viewKey,'off');
+      viewMessage('Для 3D нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
       return;
     }
-    if(enable===gpuWanted)return;
+    viewNotice.hidden=true;
+    if(remember){
+      resumeView=false;
+      storePreference(viewKey,enable?'on':'off');
+    }
     finishTilt({});
     gpuWanted=enable;
     if(enable){
@@ -6917,12 +6959,14 @@
       followCamera.checked=true;
       if(!canOrbit()){
         previousBackground=imageryMode;
+        googleOnly=false;
         imageryMode=imageryModeInput.value='vector';
         syncImagerySettings();
       }
       if(playerMode==='car')camera.yaw=flightMath.wrap(-Math.PI/2-activeActor().angle);
     }else{
       gpu.release();
+      googleOnly=googleProfile;
       canvas.style.opacity='';
       gpuVisible=false;
       followCamera.checked=previousFollow;
@@ -6939,6 +6983,10 @@
     gpuControls();
     resetFrameStats();
   }
+  viewButton.addEventListener('click',()=>{
+    setGpu(!gpuWanted);
+    canvas.focus();
+  });
   gpuToggle.addEventListener('change',()=>setGpu(gpuToggle.checked));
   function gpuTile(mesh,{x,y,size},frame,preview) {
     const box={left:x,top:y,right:x+size,bottom:y+size};
@@ -6960,7 +7008,25 @@
     paintLand(pen,x,y,size);
     seed=oldSeed;
     for(const layer of frame.photos)paintRaster(pen,layer,x,y,x+size,y+size);
-    if(!frame.photos.length || satelliteOverlays.roads)paintRoadTile(pen,{segments:lineworkIn(box)});
+    let mask=null;
+    if(near){
+      const cover=mesh.surfaceMask=document.createElement('canvas');
+      cover.width=cover.height=frame.fast?128:256;
+      mask=cover.getContext('2d',{alpha:false});
+      const k=cover.width/size;
+      mask.setTransform(k,0,0,k,-x*k,-y*k);
+      mask.lineJoin=mask.lineCap='round';
+      mask.fillStyle=mask.strokeStyle='#00f';
+      for(const f of landIn(x,y,x+size,y+size)){
+        if(f.layer==='water')mask.fill(drawPath(f),'evenodd');
+        if(f.layer==='streams'){mask.lineWidth=f.width;mask.stroke(drawPath(f));}
+      }
+    }
+    if(!frame.photos.length || satelliteOverlays.roads){
+      const segments=lineworkIn(box);
+      paintRoadTile(pen,{segments},mask);
+      if(near)mesh.roadMarkings(segments);
+    }
     const owns=b=>b.x>=x && b.x<x+size && b.y>=y && b.y<y+size;
     if(!frame.photos.length || satelliteOverlays.buildings)for(const b of localBuildings(box)){
       if(!owns(b))continue;
@@ -7015,7 +7081,9 @@
       top:Math.min(y,target.y)-6,bottom:Math.max(y,target.y)+6},photoKey!=='');
     return perspective.limitEye(target,dir,length,gpuTerrain,houses,window.DriveGeography.rayBuilding,trees);
   }
+  let wheelRoll=0;
   function gpuActors(cam,dt,now) {
+    if(!survey && playerMode==='car')wheelRoll=(wheelRoll+car.speed*dt/.34)%tau;
     const list=[];
     function add(p,color,model,foot=false,lights=false,brake=false) {
       if(!p||!Number.isFinite(p.x+p.y)||!cam.sees(p.x-cam.x,p.y-cam.y,7))return;
@@ -7024,6 +7092,7 @@
       list.push({x:p.x,y:p.y,angle:p.angle||0,type,altitude:p.altitude,
         color:color||p.color||window.WorldActors.types[type]?.color,
         length:spec.lengthM/metersPerUnit,width:spec.widthM/metersPerUnit,tall:/suv/i.test(spec.bodyStyle),
+        steering:p.steering||0,rollAngle:p===car?wheelRoll:0,
         stride:foot?walkCycle(p):0,lights,brake});
     }
     const person=(p,color)=>add(p,color,null,true);
@@ -7060,7 +7129,7 @@
     // When pinned against a wall, keep the near plane out of the player's
     // model. The exterior returns as soon as the camera has backed away.
     const clearance=playerMode==='foot' ? .63 : 2.55;
-    if(playerHealth>0 && cam.length>clearance)add(focus,carColor,selectedCar,playerMode==='foot',!focus.headlightsOff,action('brake'));
+    if(playerHealth>0 && cam.length>clearance)add(focus,carColor,selectedCar,playerMode==='foot',!focus.headlightsOff,playerMode==='car' && brakeLights());
     return list;
   }
   function gpuScene(p,dt,now,sun,conditions,lighting) {
@@ -7093,6 +7162,7 @@
     const scale=graphics===graphicsProfiles.detail?1:Math.min(fast ? .8 : 1,renderScale(dt,!survey && !document.hidden));
     const frame={camera:cam,height:Math.max(1,Math.round(canvas.height*scale)),width:Math.max(1,Math.round(canvas.width*scale)),
       daylight:sun,lighting,scale,clouds:conditions.cloudVisual||0,
+      weather:conditions,cover:clamp(Number(weatherCover.value)/100,0,1),
       firColors:(survey ? localFestival(p,now) : festival)?.firColors,
       contact:!survey && playerHealth>0 && !(focus.altitude>1) ? {angle:focus.angle,foot:playerMode==='foot'} : null,
       lamp:!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?focus:null,
@@ -7160,6 +7230,16 @@
     const elapsed = lastFrame ? clamp((now - lastFrame) / 1000, 0, 0.25) : 1 / 60;
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.035) : 1 / 60;
     lastFrame = now;
+    if(!viewNotice.hidden && now>=noticeUntil)viewNotice.hidden=true;
+    // Suspend the perspective in activities with their own rendering rules.
+    // Restore the original background and controls, without losing the choice.
+    if(gpuWanted && !gpuSupported()){
+      setGpu(false,false);
+      resumeView=true;
+    }else if(resumeView && gpuSupported() && !mapOpen && !survey){
+      resumeView=false;
+      setGpu(true,false);
+    }
     if (survivalWorld) {
       animateSurvivors(now, elapsed);
     }
@@ -8198,7 +8278,7 @@
       setGpu(false);
     }
     imageryMode = imageryModeInput.value;
-    storePreference(googleOnly ? 'hm-drive-google-imagery' : 'hm-drive-imagery', imageryMode);
+    storePreference(googleProfile ? 'hm-drive-google-imagery' : 'hm-drive-imagery', imageryMode);
     syncImagerySettings();
     lastMap = 0;
     redrawOverview();
@@ -8249,6 +8329,7 @@
   fitDistrict();
   reset();
   resize();
+  if(readPreference(viewKey)==='on')setGpu(true,false);
   requestAnimationFrame(frame);
   window.requestIdleCallback?.(prepareAudio, { timeout: 500 });
 })();

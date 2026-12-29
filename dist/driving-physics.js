@@ -106,10 +106,21 @@
     const sideways = car.drift * metersPerUnit;
     const yaw = car.yawRate;
     const arcade = input.assist === 'arcade' && !input.drift;
-    const steeringLimit = Math.min(arcade ? 0.64 : 0.54, Math.atan((arcade ? 10.5 : 8) * wheelbase / (speed * speed + 8)));
+    const balanced = !arcade && input.assist !== 'realistic' && !input.drift && !input.brake;
+    // The geometric steering angle assumes tyres with zero slip. Leave
+    // enough steering travel to build cornering force under engine load.
+    const steeringLimit = balanced
+      ? Math.min(0.59, Math.atan(9.8 * wheelbase / (speed * speed + 5)) + 0.029)
+      : Math.min(arcade ? 0.64 : 0.54, Math.atan((arcade ? 10.5 : 8) * wheelbase / (speed * speed + 8)));
+    // Ease off power as the rear axle starts to slide, even when the
+    // player releases the steering before releasing the accelerator.
+    const rearSlip = Math.abs(sideways + yaw * rearX) / Math.max(3, Math.abs(speed));
+    const traction = balanced ? clamp((rearSlip - .012) * 17, 0, 1) : 0;
     const countersteer = input.drift && speed > 4 ? clamp(Math.atan2(sideways, speed) * 0.5, -0.25, 0.25) : 0;
     const steer = clamp(input.turn * steeringLimit + countersteer, -0.64, 0.64);
-    car.steering += (steer - car.steering) * (arcade ? 1 : 1 - Math.exp(-dt * 9));
+    const response = balanced ? (steer * car.steering <= 0 ? 20 : 13) : 9;
+    car.steering += (steer - car.steering) * (arcade ? 1 : 1 - Math.exp(-dt * response));
+    const corner = balanced ? Math.min(1, Math.abs(car.steering) / steeringLimit) * clamp(Math.abs(speed) / 8, 0, 1) : 0;
 
     const topSpeed = model.topSpeedKph / 3.6;
     const enginePower = model.powerKw * 1000 * 0.83;
@@ -129,6 +140,7 @@
     let forceX = -airDrag * speed * Math.abs(speed);
     let forceY = 0;
     let torque = 0;
+    let sideBudget = 0, tyreSlip = 0;
     const contact = [];
     const inertia = mass * (model.lengthM ** 2 + model.widthM ** 2) * 0.115;
 
@@ -160,6 +172,8 @@
         const vy = sideways + yaw * dx;
         const longitudinal = vx * cx + vy * sx;
         const lateral = vy * cx - vx * sx;
+        // Mean across both axles in m/s, including the steered front wheels.
+        tyreSlip += Math.abs(lateral) * .25;
         const rough = Math.max(0, material.drag - 0.02) * (Math.abs(longitudinal) / 19) ** 2;
         const snowDrag = clamp(conditions.snow || 0, 0, 1) * (1 - clamp(conditions.ice || 0, 0, 1) * 0.65) *
           (material.drag >= 0.03 ? 0.026 : 0.012);
@@ -167,17 +181,28 @@
           (conditions.wet || 0) * material.drag * 0.22;
         let fx = -normalLoad * rolling * clamp(longitudinal / 0.45, -1, 1);
         if (powered && !braking && (throttle > 0 || throttle < 0 && speed > -8)) {
-          const driveLimit = limit * (assisted ? 0.93 - Math.abs(input.turn) * 0.16 : 1.08);
+          // Trade some longitudinal force for lateral grip on the driven
+          // axle instead of adding grip to snow or ice.
+          const driveLimit = limit * (balanced ? 0.93 - 0.52 * Math.max(corner, traction) - (!front ? traction * .25 : 0) :
+            assisted ? 0.93 - Math.abs(input.turn) * 0.16 : 1.08);
           fx += clamp(throttle * drivingForce * powerShare * (throttle < 0 ? 0.88 : 1), -driveLimit, driveLimit);
         }
         if (braking || input.brake && !front) {
-          const brakeForce = limit * (braking ? (front ? (assisted ? 0.94 : 1.1) : 0.88) : 0.91);
+          // As load moves forward, leave more lateral grip on the rear
+          // axle during trail braking. Straight braking stays unchanged.
+          const bias = front ? (assisted ? .94 : 1.1) - .13 * corner : .88 - .46 * corner;
+          const brakeForce = limit * (braking ? bias : .91);
           fx -= clamp(longitudinal * mass * 0.25 / dt, -brakeForce, brakeForce);
         }
         fx = clamp(fx, -limit, limit);
         const lateralLimit = Math.sqrt(Math.max(0, limit ** 2 - fx ** 2));
-        const slip = Math.atan2(lateral, Math.max(2.4, Math.abs(longitudinal)));
-        const fy = -lateralLimit * Math.tanh(slip * 5.2);
+        // Cornering stiffness determines response around centre. Saturation
+        // still uses the remaining friction circle of this wheel. Bound
+        // stiffness at parking speeds for both 120 Hz and 50 Hz updates.
+        sideBudget += lateralLimit;
+        const stiffness = balanced ? (front ? 13 : 15) : 5.2;
+        const slip = Math.atan2(lateral, Math.max(2.4, Math.abs(longitudinal), dt * stiffness * 16));
+        const fy = -lateralLimit * Math.tanh(slip * stiffness * (balanced ? normalLoad / Math.max(1, lateralLimit) : 1));
         const bodyX = fx * cx - fy * sx;
         const bodyY = fy * cx + fx * sx;
         forceX += bodyX;
@@ -199,6 +224,18 @@
       forceY -= across * weight * restraint;
     }
 
+    // Stability assistance damps excess rotation without rotating the
+    // velocity vector. It cannot snap a sliding car onto a new heading.
+    if (balanced && Math.abs(speed) > 2) {
+      const rate = sideBudget / (mass * Math.abs(speed));
+      const requested = clamp(Math.tan(car.steering) * speed / wheelbase, -rate, rate);
+      const excess = yaw - requested;
+      if (yaw * excess > 0) {
+        const moment = inertia * excess * (6 + traction * 9);
+        const reserve = sideBudget * wheelbase * .27;
+        torque -= clamp(moment, -reserve, reserve);
+      }
+    }
     const nextYaw = arcade ? yaw + (clamp(Math.tan(car.steering) * speed / wheelbase, -2.2, 2.2) - yaw) *
       (1 - Math.exp(-dt * 34)) : clamp((yaw + torque / inertia * dt) * Math.exp(-dt * 0.23), -4, 4);
     const deltaAngle = (yaw + nextYaw) / 2 * dt;
@@ -218,7 +255,7 @@
       angle: (car.angle + deltaAngle) % (Math.PI * 2),
       speed: nextSpeed / metersPerUnit,
       drift: nextDrift / metersPerUnit,
-      yawRate: nextYaw,
+      yawRate: nextYaw, tyreSlip,
       accel: forceX / mass,
       contact,
       gear: manual?.gear ?? null,

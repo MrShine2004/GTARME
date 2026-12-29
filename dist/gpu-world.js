@@ -56,6 +56,7 @@
       float y=(plane.y-lens.w)*lens.z/lens.y;
       vec3 ray=normalize(vec3(basis.xy*x+vec2(-basis.y,basis.x)*(-basis.z-y*basis.w),y*basis.z-basis.w));
       vec3 zenith=mix(vec3(.205,.497,.755),vec3(.27,.32,.55),climate.z);
+      zenith=mix(zenith,vec3(.39,.46,.53),clouds*clouds);
       vec3 sky=mix(horizon(),mix(zenith,vec3(.027,.056,.128),climate.x),
                    pow(smoothstep(-.05,.62,ray.z),.46));
       // Sample directional coordinates so the sky stays put when orbiting.
@@ -64,6 +65,7 @@
               texture(skyNoise,uv*4.1).r*.14+texture(skyNoise,uv*8.2).r*.06;
       float veil=smoothstep(.59-clouds*.44,.81-clouds*.32,n)*smoothstep(.015,.2,ray.z);
       vec3 cloudTint=mix(vec3(.98,.977,.923),vec3(.98,.66,.45),climate.z);
+      cloudTint=mix(cloudTint,vec3(.52,.58,.64),clouds*clouds*.87);
       sky=mix(sky,mix(cloudTint,vec3(.085,.124,.203),climate.x),veil*(.56+.29*clouds));
       float v=max(dot(sun,ray),0.);
       sky+=vec3(1.,.78,.42)*(pow(v,12.)*.13+pow(v,125.)*.39+smoothstep(.99974,.99992,v))*
@@ -76,7 +78,8 @@
     in vec3 position,N,albedo,mat,shadow;
     uniform sampler2D base;
     uniform sampler2DShadow occlusion;
-    uniform vec4 haze, lamp, contact;
+    uniform vec4 haze, lamp, contact, weather;
+    uniform sampler2D surfaceMap, skyNoise;
     uniform vec3 fir[4];
     uniform vec3 eye;
     out vec4 result;
@@ -86,12 +89,26 @@
       float dist=length(position-eye);
       float mist=smoothstep(haze.x,haze.y,dist);
       vec3 surface=albedo;
-      float glow=0.,pavement=0.,occluded=0.;
+      float glow=0.,pavement=0.,occluded=0.,sheen=0.,water=0.;
       vec2 uv=mat.yz;
       vec3 normal=N;
-      if(mat.x>.5 && mat.x<1.5){
+      if((mat.x>.5 && mat.x<1.5) || mat.x>10.5){
         vec4 terrain=texture(base,uv);
         surface=terrain.rgb;
+        if(mat.x>10.5)surface=mix(surface,albedo,.88*(1.-smoothstep(42.,110.,dist)));
+        vec3 zone=texture(surfaceMap,uv).rgb;
+        water=zone.b;
+        // Repeat an integer number of noise periods per tile so that
+        // patches stay in place as the camera moves across tile edges.
+        float grain=texture(skyNoise,uv).r;
+        float snow=clamp(weather.y*1.35+.32*weather.y*(grain-.5),0.,1.);
+        float tracks=clamp(1.-.33*zone.r-.52*zone.g,0.,1.);
+        float cover=snow*tracks*(1.-water);
+        float wet=weather.x*(.72+.28*grain);
+        sheen=zone.r*max(wet,weather.z*.84)*(1.-cover);
+        surface*=1.-wet*(.08+.24*zone.r);
+        surface=mix(surface,vec3(.78,.844,.9)*(.93+.1*grain),cover);
+        surface=mix(surface,vec3(.56,.71,.79),weather.w*water);
         pavement=(1.-terrain.a)*climate.w;
         if(contact.z>0. && dot(position.xy,position.xy)<12.){
           vec2 local=vec2(dot(position.xy,contact.xy),dot(position.xy,vec2(-contact.y,contact.x)));
@@ -136,6 +153,7 @@
         }
         surface=mix(surface,wall,detail);
       }else if(mat.x>2.5 && mat.x<3.5){
+        surface=mix(surface,vec3(.81,.858,.9),min(1.,weather.y*1.4));
         surface*=1.-.15*(1.-smoothstep(.0,.065,fract(uv.x*.75)))*(1.-smoothstep(32.,84.,dist));
       }else if(mat.x>3.5 && mat.x<4.5)glow=1.;
       else if(mat.x>4.5 && mat.x<5.5)glow=climate.w;
@@ -143,6 +161,10 @@
         float r=dot(uv,uv);
         float alpha=(.24*exp(-4.5*r)+.47*exp(-26.*r))*climate.w*(1.-mist);
         result=vec4(surface,alpha);return;
+      }
+      if(mat.x>8.5 && mat.x<10.5){
+        float top=smoothstep(.04,.74,normal.z);
+        surface=mix(surface,vec3(.82,.86,.92),min(1.,weather.y*1.9)*top);
       }
       float visible=1.;
       if(haze.z>0. && max(max(abs(shadow.x-.5),abs(shadow.y-.5)),abs(shadow.z-.5))<.499){
@@ -159,15 +181,22 @@
         // brighten its own windscreen and roof.
         float start=contact.z>1. ? 2.35 : .18;
         float across=abs(d.x*lamp.w-d.y*lamp.z);
-        beam=smoothstep(start,start+1.4,reach)*(1.-smoothstep(.08,.33,across/(reach+4.)))*(1.-smoothstep(9.,60.,reach))
+        float offset=contact.z>1. ? .64 : 0.;
+        float cone=1.-smoothstep(.055,.285,abs(across-offset)/(reach+1.6));
+        beam=smoothstep(start,start+1.2,reach)*cone*(1.-smoothstep(10.,59.,reach))
           *(1.-smoothstep(1.,4.,position.z))*haze.w;
       }
       // The falloff of stationary street lights is baked per tile. Only
       // their intensity varies during twilight, so daytime needs no rebuild.
       vec3 pools=pavement*vec3(1.42,1.025,.58);
       vec3 shaded=surface*(ambient+direct+vec3(1.12,1.035,.86)*beam+pools);
+      if(sheen+water>.01){
+        float grazing=1.-clamp(dot(normal,normalize(eye-position)),0.,1.);
+        shaded=mix(shaded,horizon(),(.045+.39*grazing*grazing)*max(sheen,water));
+        shaded+=sheen*(pools*.165+vec3(.11,.105,.085)*beam);
+      }
       shaded*=1.-.53*occluded;
-      if(mat.x>8.5 && fir[0].r>0.){
+      if(mat.x>8.5 && mat.x<9.5 && fir[0].r>0.){
         // A hanging wire follows each crown tier. Filter subpixel bulbs
         // into a dim strand rather than sparkling at a distance.
         float u=(fract(uv.x)-.5)/max(.1,1.-uv.y);
@@ -210,7 +239,7 @@
     gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const locations={};
-    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir'])
+    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir','weather','surfaceMap'])
       locations[name]=gl.getUniformLocation(p,name);
     return {p,...locations};
   }
@@ -222,6 +251,11 @@
     const caster=program(gl,depthVertex,'#version 300 es\nprecision highp float;void main(){}');
     const depth=gl.createTexture(),fb=gl.createFramebuffer(),resolution=source.mobile?384:source.detail?1024:768;
     const tex=gl.TEXTURE_2D;
+    const filter=gl.getExtension('EXT_texture_filter_anisotropic');
+    const anisotropy=filter?Math.min(source.mobile?2:4,gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):1;
+    const empty=gl.createTexture();
+    gl.bindTexture(tex,empty);
+    gl.texImage2D(tex,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
     const noise=gl.createTexture(),field=new Uint8Array(128*128);
     let state=12345;
     for(let i=0;i<field.length;i++){
@@ -259,6 +293,7 @@
     function destroy(tile) {
       gl.deleteBuffer(tile.vbo);gl.deleteVertexArray(tile.vao);
       if(tile.texture)gl.deleteTexture(tile.texture);
+      if(tile.mask)gl.deleteTexture(tile.mask);
     }
     const cache=new Map();
     let bytes=0,dynamic=null,serial=0;
@@ -277,7 +312,7 @@
       const tile=upload(mesh);
       tile.halos=tile.count-opaque;
       tile.count=opaque;
-      tile.start=start;
+      tile.start=mesh.shadowStart??start;
       tile.dirty=preview;
       tile.size=size;
       tile.texture=gl.createTexture();
@@ -286,7 +321,17 @@
       gl.generateMipmap(tex);
       gl.texParameteri(tex,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
       gl.texParameteri(tex,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(tex,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
       tile.bytes+=image.width*image.height*5.34;
+      if(mesh.surfaceMask){
+        if(filter)gl.texParameterf(tex,filter.TEXTURE_MAX_ANISOTROPY_EXT,anisotropy);
+        tile.mask=gl.createTexture();gl.bindTexture(tex,tile.mask);
+        gl.texImage2D(tex,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,mesh.surfaceMask);
+        gl.generateMipmap(tex);
+        gl.texParameteri(tex,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(tex,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        tile.bytes+=mesh.surfaceMask.width*mesh.surfaceMask.height*5.34;
+      }
       return tile;
     }
     function draw(f,actors) {
@@ -396,12 +441,19 @@
       const beam=f.lamp;
       gl.uniform4f(main.lamp,beam?beam.x-x:0,beam?beam.y-y:0,Math.cos(beam?.angle||0),Math.sin(beam?.angle||0));
       gl.uniform4f(main.haze,cam.fogStart,cam.fogEnd,shadow?(f.scale<.8 ? .5 : 1):0,beam?day.night:0);
+      const weather=f.weather||{},cover=f.cover??1;
+      gl.uniform4f(main.weather,(weather.wet||0)*cover,(weather.snow||0)*cover,
+        (weather.ice||0)*cover,(weather.waterFreeze||0)*cover);
+      gl.uniform1i(main.skyNoise,2);gl.uniform1i(main.surfaceMap,3);
       gl.uniform1i(main.base,0);gl.uniform1i(main.occlusion,1);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(tex,depth);gl.activeTexture(gl.TEXTURE0);
       for(const t of visible){
         gl.bindVertexArray(t.vao);
         gl.uniform3f(main.origin,t.x-x,t.y-y,-z);
-        if(t.texture)gl.bindTexture(tex,t.texture);
+        if(t.texture){
+          gl.activeTexture(gl.TEXTURE3);gl.bindTexture(tex,t.mask||empty);
+          gl.activeTexture(gl.TEXTURE0);gl.bindTexture(tex,t.texture);
+        }
         gl.drawArrays(gl.TRIANGLES,0,t.count);
       }
       // Sky vertices lie exactly on the clear depth plane. Drawing them
@@ -433,7 +485,7 @@
       for(const tile of cache.values())destroy(tile);
       cache.clear();if(dynamic)destroy(dynamic);
       for(const program of [caster,sky,main])gl.deleteProgram(program.p);
-      gl.deleteTexture(depth);gl.deleteTexture(noise);gl.deleteFramebuffer(fb);
+      gl.deleteTexture(empty);gl.deleteTexture(depth);gl.deleteTexture(noise);gl.deleteFramebuffer(fb);
     }
     return {draw,invalidate,dispose};
   }

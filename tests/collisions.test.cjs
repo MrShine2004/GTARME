@@ -197,3 +197,45 @@ test('20, 30 and 60 rendered frames per second produce equal acceleration, corne
   assert.deepEqual(simulate(20),simulate(60));
   assert.deepEqual(simulate(30),simulate(60));
 });
+
+function cornering({car='octavia',hz=120,kmh=60,turn=1,weather={},throttle=1,seconds=1,release=false}={}) {
+  const pose={x:0,y:0,speed:kmh/3.6,angle:0,steering:0,drift:0,accel:0,yawRate:0};
+  let peakSlip=0;
+  for(let i=0;i<hz*seconds;i++) {
+    const input={metersPerUnit:1,turn:release&&i>=hz?0:turn,throttle,assist:'balanced'};
+    Object.assign(pose,window.DrivePhysics.step(pose,window.DriveCars.models[car],1/hz,()=> 'asphalt',weather,input));
+    if(pose.speed<.14 && throttle<0)break;
+    if(pose.speed>=3)peakSlip=Math.max(peakSlip,Math.abs(Math.atan2(pose.drift,pose.speed)));
+  }
+  return {...pose,peakSlip};
+}
+
+test('steering responds under power, with less lateral grip as the road gets slippery',()=>{
+  for(const hz of [50,120]){
+    const results=[{},{wet:1},{snow:1},{snow:1,ice:1}].map(weather=>{
+      const drive=cornering({weather,hz});
+      const coast=cornering({weather,hz,throttle:0});
+      assert(drive.y>.8*coast.y);
+      assert(Math.abs(drive.y+cornering({weather,hz,turn:-1}).y)<1e-6);
+      assert(drive.tyreSlip>0);
+      return drive.y;
+    });
+    const [dry,wet,snow,ice]=results;
+    assert(dry>2.3 && dry<4.2 && dry>wet && wet>snow && snow>.9 && snow>ice && ice>0);
+    assert.equal(cornering({hz,turn:0}).tyreSlip,0);
+    assert.equal(cornering({hz,kmh:0,throttle:0}).angle,0);
+  }
+});
+
+test('front, rear and all-wheel drive settle after steering release and stay stable under braking',()=>{
+  for(const car of ['octavia','vaz2107','niva'])for(const hz of [50,120]){
+    for(const weather of [{},{wet:1},{snow:1},{ice:1}]) {
+      const pose=cornering({car,hz,weather,release:true,seconds:3});
+      assert(Math.abs(pose.yawRate)<.04 && Math.abs(pose.drift)<.35,car);
+    }
+    const braking=cornering({car,hz,kmh:120,throttle:-1,seconds:5});
+    assert(braking.peakSlip<.21,car);
+  }
+  const stop=cornering({hz:100,turn:0,throttle:-1,seconds:4});
+  assert(Math.abs(stop.x-15.72)<.1);
+});

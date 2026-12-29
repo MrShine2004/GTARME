@@ -106,3 +106,54 @@ test('street lights separate solid geometry from the six vertices of a glow',()=
     if(i>=n)assert.deepEqual(m.data.slice(i,i+3),[11,2,18.66]);
   }
 });
+
+test('tyre feedback follows wheel slip and surface without squeal at parking speed',()=>{
+  const sound=window.GameAudio.tyreSound;
+  assert.equal(sound(1,3,'pavement').gain,0);
+  assert.equal(sound(20,0,'pavement').gain,0);
+  const loaded=sound(20,1,'pavement'),sliding=sound(20,3,'pavement');
+  assert(loaded.gain>0 && loaded.gain<sliding.gain && sliding.gain<.06);
+  assert(sound(20,3,'snow').hz<sliding.hz);
+  assert.equal(sliding.spray,0);
+  assert.equal(sound(0,0,'wet').spray,0);
+  assert(sound(20,0,'wet').spray>sound(20,0,'slush').spray);
+});
+
+test('front steering and wheel rotation affect near geometry, distant cars stay cheap',()=>{
+  function vertices(fields,far=false){
+    const mesh=new Mesh(0,0);
+    mesh.actor({type:'car',x:0,y:0,...fields},()=>0,far);
+    assert(mesh.data.every(Number.isFinite));
+    return mesh.data;
+  }
+  const straight=vertices({});
+  assert.notDeepEqual(vertices({steering:.4}),straight);
+  assert.notDeepEqual(vertices({rollAngle:.25}),straight);
+  assert.deepEqual(vertices({steering:.4,rollAngle:1},true),vertices({},true));
+  assert.notDeepEqual(vertices({type:'foot',stride:.2}),vertices({type:'foot',stride:-.2}));
+});
+
+test('centre stripes follow the terrain, keep phase and belong to just one tile',()=>{
+  const road={paving:'asphalt',width:7};
+  const segment={road,x:0,y:8,dx:32,dy:0,length:32,startAt:0};
+  const sample=(x,segments)=>{
+    const mesh=new Mesh(x,0);
+    mesh.ground(16,3,(x,y)=>.08*x-.05*y);
+    const start=mesh.data.length;
+    mesh.roadMarkings(segments);
+    assert.equal(mesh.data.length/stride,mesh.shadowStart);
+    const stripes=[];
+    for(let i=start;i<mesh.data.length;i+=stride){
+      const X=mesh.data[i]+x,Y=mesh.data[i+1];
+      assert.equal(mesh.data[i+9],11);
+      assert(Math.abs(mesh.data[i+2]-(X*.08-Y*.05)-.024)<1e-6);
+      if((i-start)%(stride*6)===0)stripes.push(X);
+    }
+    return stripes;
+  };
+  const sections=[{...segment,dx:10,length:10},{...segment,x:10,dx:22,length:22,startAt:10}];
+  for(const parts of [[segment],sections]){
+    assert.deepEqual([...sample(0,parts),...sample(16,parts)],[0,6,12,18,24,30]);
+  }
+  assert.deepEqual(sample(0,[{...segment,road:{...road,paving:'dirt'}}]),[]);
+});

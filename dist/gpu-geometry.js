@@ -76,6 +76,7 @@
         const x=this.x+i*size/n,y=this.y+j*size/n;
         grid.push([x,y,height(x,y)]);
       }
+      this.grid={size,n,points:grid};
       const step=n+1;
       for(let j=0;j<n;j++)for(let i=0;i<n;i++){
         const a=i+j*step;
@@ -84,6 +85,41 @@
           this.vertex(p,[0,0,1],'#ffffff',1,(p[0]-this.x)/size,(p[1]-this.y)/size);
         }
       }
+    }
+    roadMarkings(segments) {
+      // Interpolate on the same pair of triangles as ground(). Sampling
+      // the DEM again could bury the markings at an intermediate height.
+      const {size,n,points}=this.grid,step=n+1;
+      const paint=(x,y)=>{
+        const u=(x-this.x)/size,v=(y-this.y)/size;
+        const i=Math.max(0,Math.min(n-1,Math.floor(u*n)));
+        const j=Math.max(0,Math.min(n-1,Math.floor(v*n)));
+        const a=i+j*step,s=u*n-i,t=v*n-j;
+        const b=points[a+1][2],c=points[a+step][2];
+        const z=s+t<=1 ? points[a][2]*(1-s-t)+b*s+c*t :
+          points[a+step+1][2]*(s+t-1)+b*(1-t)+c*(1-s);
+        this.vertex([x,y,z+.024],[0,0,1],'#ede8d1',11,u,v);
+      };
+      for(const {road,x,y,dx,dy,length,startAt} of segments){
+        if(road.paving!=='asphalt'||road.width<6.5||!length)continue;
+        const ux=dx/length,uy=dy/length;
+        const crossX=-uy*.098,crossY=ux*.098;
+        // Bound very long roads to this tile. Use chainage for a continuous
+        // pattern across feature vertices and the dash midpoint for ownership.
+        const centre=(this.x+size/2-x)*ux+(this.y+size/2-y)*uy;
+        const radius=size*.71+3,period=6;
+        const start=Math.max(0,centre-radius),end=Math.min(length,centre+radius);
+        for(let d=start-(start+startAt)%period;d<end;d+=period){
+          const a=Math.max(0,d),b=Math.min(length,d+2.55);
+          if(b<=a)continue;
+          const cx=x+(a+b)*.5*ux,cy=y+(a+b)*.5*uy;
+          if(cx<this.x||cx>=this.x+size||cy<this.y||cy>=this.y+size)continue;
+          const ax=x+a*ux,ay=y+a*uy,bx=x+b*ux,by=y+b*uy;
+          paint(ax-crossX,ay-crossY);paint(bx-crossX,by-crossY);paint(bx+crossX,by+crossY);
+          paint(ax-crossX,ay-crossY);paint(bx+crossX,by+crossY);paint(ax+crossX,ay+crossY);
+        }
+      }
+      this.shadowStart=this.data.length/stride;
     }
     building(rings,edges,height,terrain,color,variant,detail) {
       if(!edges.length)return;
@@ -132,14 +168,22 @@
       const count=6;
       const ring=(radius,up)=>Array.from({length:count},(_,i)=>{
         const a=tau*i/count+seed;
-        const scale=radius*(1+.095*Math.sin(a*7+up));
+        const scale=radius*(1+(conifer ? .095:.21)*Math.sin(a*7+up));
         return [x+Math.cos(a)*scale,y+Math.sin(a)*scale,z+up+.09*radius*Math.cos(a*2+up)];
       });
       const band=(a,b,color,tier=-1)=>{
         for(let i=0;i<count;i++){
           const j=(i+1)%count;
           const first=this.data.length;
-          this.face(a[i],a[j],b[j],b[i],color,tier<0?0:9);
+          const leaves=color===crown;
+          this.face(a[i],a[j],b[j],b[i],color,tier>=0?9:leaves?10:0);
+          if(leaves){
+            // Shade inner branches without increasing the number of faces.
+            for(let u=first;u<this.data.length;u+=stride){
+              const value=.62+.38*Math.min(1,Math.max(0,(this.data[u+2]-z)/h))+.055*Math.sin(i+seed);
+              for(let k=6;k<=8;k++)this.data[u+k]*=value;
+            }
+          }
           if(tier>=0){
             // Taper the texture coordinates with the crown. Each face
             // carries its own colour phase, with no extra vertices.
@@ -153,8 +197,12 @@
       if(conifer){
         for(let i=0;i<3;i++)band(ring(r*(1-i*0.19),h*(0.25+0.21*i)),ring(0.04,h*(0.72+0.2*i)),crown,i);
       }else{
-        const a=ring(0.12*r,h-1.4*r),b=ring(r,h-r*0.65),c=ring(r*0.83,h+0.15*r);
-        band(a,b,crown);band(b,c,crown);band(c,ring(0.08*r,h+r*0.66),crown);
+        const a=ring(.24*r,h-1.66*r),b=ring(r,h-r*.91),c=ring(r*.88,h+.05*r);
+        const top=ring(.14*r,h+r*.68);
+        for(const p of [...c,...top]){
+          p[0]+=.16*r*Math.cos(seed);p[1]+=.15*r*Math.sin(seed);
+        }
+        band(a,b,crown);band(b,c,crown);band(c,top,crown);
       }
     }
     actor(obj,terrain,far=false) {
@@ -218,15 +266,35 @@
       if(pedestrian) {
         if(far){this.body(body,0.42,0.48,0,1.7,color);return;}
         const stride=obj.stride||0;
-        this.body(body,0.31,0.46,0.81,0.66,color,0,[1,1.08,0]);
-        this.body(body,0.23,0.23,1.44,0.27,'#d3a27b');
-        this.body(local(-0.02),0.25,0.25,1.64,0.12,'#3e302a');
+        const bob=.035*Math.abs(stride)/.29,skin='#d3a27b';
+        const ring=(x,z,rx,ry)=>Array.from({length:8},(_,i)=>
+          body(x+rx*Math.cos(i*tau/8),ry*Math.sin(i*tau/8),z+bob));
+        const band=(a,b,tint)=>{
+          for(let i=0;i<8;i++){
+            const j=(i+1)%8;
+            this.face(a[i],a[j],b[j],b[i],tint);
+          }
+        };
+        const waist=ring(0,.92,.14,.196),chest=ring(.018,1.33,.16,.245);
+        band(ring(0,.77,.15,.21),waist,'#334354');
+        band(waist,chest,color);
+        band(chest,ring(.035,1.45,.105,.119),color);
+        band(ring(.035,1.44,.095,.105),ring(.04,1.55,.085,.094),skin);
+        const temple=ring(.04,1.648,.134,.119),hair=ring(.016,1.724,.13,.115);
+        band(ring(.073,1.50,.085,.083),temple,skin);
+        band(temple,hair,'#43332b');
+        band(hair,ring(.03,1.77,0,0),'#362925');
+        this.body(local(-.045),.14,.17,1.54+bob,.113,'#43332b');
         for(const side of [-1,1]) {
-          const step=side*stride,lift=Math.max(0,step)*0.36;
-          this.body(local(step,side*0.12),0.19,0.19,0.09+lift,0.74-lift,'#334354',0,[1.14,1.06,-step]);
-          this.body(local(step+0.045,side*0.12),0.29,0.18,lift,0.12,'#222831');
-          this.body(local(-step,side*0.29),0.16,0.15,0.76,0.64,color,0,[1,1,step]);
-          this.body(local(-step,side*0.29),0.13,0.13,0.65,0.14,'#d3a27b');
+          const step=side*stride,lift=Math.max(0,step)*.33;
+          const knee=step*.5+lift+.023,elbow=.015-step*.48,hand=.076-step*.86;
+          const leg=side*.108,arm=side*.258;
+          this.body(local(step,leg),.126,.119,.08+lift,.36-lift*.58,'#314055',0,[1.32,1.2,knee-step]);
+          this.body(local(knee,leg),.166,.149,.44+lift*.42,.4+bob-lift*.42,'#39495b',0,[1.22,1.18,-knee]);
+          this.body(local(step+.055,leg),.271,.145,lift,.113,'#222831',0,[.84,.85,-.02]);
+          this.body(local(elbow,arm),.141,.135,1.045+bob,.343,color,0,[1.19,1.1,.015-elbow]);
+          this.body(local(hand,arm),.103,.108,.778+bob,.269,color,0,[1.36,1.25,elbow-hand]);
+          this.body(local(hand,arm),.101,.088,.668+bob,.113,skin);
         }
         return;
       }
@@ -259,6 +327,9 @@
           sign*w*.47*(1-.17*z)*u,.39+(.53+.51*z)*tall);
         this.face(glass(.879,0),glass(1,0),glass(1,1),glass(.879,1),color,7);
       }
+      // Centre brake light and dark rubber seal across the hatch.
+      this.body(local(-.19-.33*l),.062,w*.877,.399+.53*tall,.038,'#253139');
+      this.body(local(-.27-.211*l),.056,.51,.356+1.04*tall,.039,obj.brake?'#ff3e1f':'#651c19',obj.brake?4:0);
       this.body(local(-l*.496),.10,w*.965,.29,.115,'#414b51',7);
       this.body(local(-l*.493),.06,w*.843,.753,.037,'#858887',7);
       this.body(local(-l*.49),.09,w*.39,.48,.24,'#161c24');
@@ -273,12 +344,17 @@
         this.body(local(-.83,side*w*.399),.105,.14,.4+.53*tall,.5*tall,color,7,[1,.86,.13]);
         for(const end of [-1,1]){
           const wheel=local(end*l*0.32,side*w*0.478);
-          const point=(a,r,d)=>wheel(r*Math.sin(a),side*d,0.342+r*Math.cos(a));
+          const turn=end>0 ? obj.steering||0 : 0,cs=Math.cos(turn),sn=Math.sin(turn);
+          const point=(a,r,d)=>{
+            const u=r*Math.sin(a),v=side*d;
+            return wheel(u*cs-v*sn,u*sn+v*cs,.342+r*Math.cos(a));
+          };
           for(let i=0;i<10;i++){
             const a=i*tau/10,b=(i+1)*tau/10;
             this.face(point(a,0.34,-0.19),point(b,0.34,-0.19),point(b,0.34,0.093),point(a,0.34,0.093),'#192127');
             this.face(point(a,0.34,0.093),point(b,0.34,0.093),point(b,0.19,0.094),point(a,0.19,0.094),'#1e2328');
-            this.face(point(a,0.19,0.094),point(b,0.19,0.094),point(0,0,0.098),null,'#acb6bc');
+            const phase=obj.rollAngle||0;
+            this.face(point(a+phase,.19,.095),point(b+phase,.19,.095),point(0,0,.098),null,i%2?'#aab5bf':'#56616b');
           }
         }
       }
