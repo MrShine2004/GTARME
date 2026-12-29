@@ -26,7 +26,10 @@
     uniform float season;
     uniform vec4 basis, lens, clipPlane;
     uniform mat3 lightSpace;
+    uniform vec4 bulbs[6];
+    uniform highp int bulbCount;
     out vec3 position, N, albedo, mat, shadow;
+    out float spill;
     void main(){
       position=displaced();
       vec2 xy=vec2(dot(position.xy,basis.xy),dot(position.xy,vec2(-basis.y,basis.x)));
@@ -37,6 +40,16 @@
       gl_Position=vec4((xy.x-clipPlane.z)*lens.x,up*lens.y+lens.w*w,depth,w);
       if(material.x>5.5 && material.x<6.5)gl_Position.xy+=material.yz*lens.xy*1.74;
       N=normal.xyz;albedo=color.rgb;mat=material;
+      // Only moving geometry needs this pass. Pavement is lit by the
+      // same lamps baked into the static surface, even across tile edges.
+      spill=0.;
+      for(int i=0;i<bulbCount;i++){
+        vec3 ray=bulbs[i].xyz-position;
+        float d2=max(1.,dot(ray,ray));
+        float falloff=(1.-smoothstep(42.,525.,d2))/(1.+.008*d2);
+        float facing=max(0.,dot(N,ray)*inversesqrt(d2));
+        spill+=bulbs[i].w*falloff*(.29+.82*facing);
+      }
       if(material.x==10. && season>0.){
         float tint=clamp((color.r/color.g-.53)*2.9,0.,1.);
         if(season<1.5)albedo*=vec3(1.13,1.22,.96);
@@ -99,6 +112,8 @@
     precision highp float;
     precision highp sampler2DShadow;
     in vec3 position,N,albedo,mat,shadow;
+    in float spill;
+    uniform highp int bulbCount;
     uniform sampler2D base;
     uniform sampler2DShadow occlusion;
     uniform vec4 haze, lamp, contact, weather;
@@ -184,11 +199,6 @@
           surface=mix(surface,vec3(.56,.71,.79),weather.w*water);
         }
         pavement=(1.-terrain.a)*climate.w;
-        if(lightArea.z>0.){
-          vec2 coords=(position.xy+lightArea.xy)*lightArea.z;
-          float edge=max(abs(coords.x),abs(coords.y));
-          if(edge<.5)incoming=texture(roadLights,coords+.5).a*(1.-smoothstep(.42,.5,edge));
-        }
         if(contact.z>0. && dot(position.xy,position.xy)<36.){
           vec2 local=vec2(dot(position.xy,contact.xy),dot(position.xy,vec2(-contact.y,contact.x)));
           occluded=1.-smoothstep(.26,1.24,length(local/contact.zw));
@@ -281,6 +291,18 @@
         visible=mix(lit,1.,smoothstep(.39,.498,edge));
       }
       vec3 ambient=mix(vec3(.69,.734,.795),vec3(.218,.284,.407),climate.x)*(.86+.14*normal.z);
+      bool moving=bulbCount>=0;
+      if(moving){
+        float rim=1.-abs(dot(normal,normalize(eye-position)));
+        ambient+=vec3(.99,.756,.467)*min(.93,spill);
+        ambient+=climate.x*vec3(.127,.157,.189)*(.52+rim*rim+.42*weather.y);
+      }
+      if(lightArea.z>0. && (moving || (mat.x>.5 && mat.x<1.5) || (mat.x>10.5 && mat.x<11.5))){
+        vec2 coords=(position.xy+lightArea.xy)*lightArea.z;
+        float border=max(abs(coords.x),abs(coords.y));
+        if(border<.5)incoming=texture(roadLights,coords+.5).a*(1.-smoothstep(.42,.5,border));
+        if(moving)incoming*=.58;
+      }
       vec3 sunlight=mix(vec3(.605,.529,.411),vec3(.85,.455,.213),climate.z);
       vec3 direct=sunlight*max(dot(normal,sun),0.)*climate.y*visible;
       vec2 d=position.xy-lamp.xy;
@@ -363,6 +385,8 @@
   function pipeline(gl,source) {
     const shader=src=>source.mobile ? src.replace('#version 300 es','#version 300 es\n#define MOBILE') : src;
     const main=program(gl,vertex,shader(fragment));
+    const bulbs=gl.getUniformLocation(main.p,'bulbs[0]'),bulbCount=gl.getUniformLocation(main.p,'bulbCount');
+    const bulbData=new Float32Array(24),distances=new Float32Array(6);
     const multi=gl.getExtension('WEBGL_multi_draw');
     // Subdivide dense street tiles more finely when visible ranges can
     // still be submitted together. Ground and casters have separate grids.
@@ -468,6 +492,7 @@
       // job on a teleport, style change or invalidation needs no GL cleanup.
       if(!preview)yield;
       const tile=upload(mesh,null,packed);
+      tile.bulbs=mesh.emitters;
       tile.coarse=cell.coarse;
       tile.halos=tile.count-opaque;
       tile.count=opaque;
@@ -703,6 +728,31 @@
       }
       gl.uniform1i(main.base,0);gl.uniform1i(main.occlusion,1);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(tex,depth);gl.activeTexture(gl.TEXTURE0);
+      // Keep just the nearest fixtures without sorting or allocating in a
+      // crowd. The list is shared across the single dynamic draw call.
+      let n=0;
+      if(dynamic.count && lighting.fixtures>.01 && span<180){
+        const limit=f.fast?3:6;
+        for(const t of visible){
+          if(!t.bulbs?.length || x<t.x-40 || x>t.x+t.size+40 || y<t.y-40 || y>t.y+t.size+40)continue;
+          for(const lamp of t.bulbs){
+            const dx=lamp[0]-x,dy=lamp[1]-y,d=dx*dx+dy*dy;
+            if(d>=1600 || (n===limit && d>=distances[n-1]))continue;
+            let i=Math.min(n,limit-1);
+            while(i>0 && d<distances[i-1]){
+              distances[i]=distances[i-1];
+              bulbData.copyWithin(i*4,i*4-4,i*4);
+              i--;
+            }
+            distances[i]=d;
+            bulbData[i*4]=dx;bulbData[i*4+1]=dy;bulbData[i*4+2]=lamp[2]-z;
+            bulbData[i*4+3]=lighting.fixtures*Math.min(1,(1600-d)/800);
+            n=Math.min(n+1,limit);
+          }
+        }
+        if(n)gl.uniform4fv(bulbs,bulbData);
+      }
+      gl.uniform1i(bulbCount,dynamic.count?n:-1);
       for(const t of visible){
         gl.bindVertexArray(t.vao);
         gl.uniform3f(main.origin,t.x-x,t.y-y,-z);
@@ -711,6 +761,7 @@
           gl.activeTexture(gl.TEXTURE0);gl.bindTexture(tex,t.texture);
         }
         triangles+=drawBlocks(t,false);
+        if(t===dynamic)gl.uniform1i(bulbCount,-1);
       }
       // Sky vertices lie exactly on the clear depth plane. Drawing them
       // last lets early depth rejection skip cloud samples behind the city.
@@ -731,7 +782,7 @@
         gl.disable(gl.BLEND);
       }
       gl.depthMask(true);gl.bindVertexArray(null);
-      return {waiting,prepared,nearPreview,scale:f.scale,cached:cache.size,mb:Math.round(bytes/1048576),triangles,shadowTriangles};
+      return {waiting,prepared,nearPreview,scale:f.scale,cached:cache.size,mb:Math.round(bytes/1048576),triangles,shadowTriangles,bulbs:n};
     }
     function invalidate(box){
       for(const t of cache.values())if(!box || t.x+t.size>=box.left && t.y+t.size>=box.top &&

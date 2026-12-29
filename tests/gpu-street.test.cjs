@@ -188,22 +188,26 @@ test('street texture upgrades reuse geometry, account for memory once and clean 
         return {width:96,height:96};
       }
       if(mesh.surfaceOnly)painted++;
-      else mesh.tree(cell.x+64,cell.y+64,0,3,1);
+      else {
+        mesh.tree(cell.x+64,cell.y+64,0,3,1);
+        for(let i=0;i<8;i++)mesh.lamp(cell.x+3+i*4,128,0,true);
+      }
       if(slow){clock+=6;yield;}
       mesh.surfaceMask={width:128,height:128};
       return {width:coarse?256:512,height:coarse?256:512};
     }
   });
-  const draw=x=>{
+  const draw=(x,fixtures=0,fast=true)=>{
     const camera=frame({x,y:128,yaw:0,tilt:78,zoom:30},500,300,flat);
     camera.radius=200;
     // Keep only tile [256,512) x [0,256) and the moving vehicle.
     camera.sees=(dx,dy,r)=>r<10 || ((x+dx===384 || (extraTile && x+dx===128)) && dy===0);
     const f={camera,height:300,width:500,daylight:{altitude:0,east:0,north:1,night:0,twilight:0},
-      span:20,lighting:{direct:0,fixtures:0},scale:1,fast:true};
+      span:20,lighting:{direct:0,fixtures},scale:1,fast};
     draws.length=0;
     assert(renderer.render(f,[{x,y:128,type:'car'}]));
-    assert.equal(renderer.stats.triangles+1,draws.reduce((a,b)=>a+b,0)); // sky
+    // The sky and the two triangles per lamp halo are separate passes.
+    assert.equal(renderer.stats.triangles+1+(fixtures?32:0),draws.reduce((a,b)=>a+b,0));
     return renderer.stats.mb;
   };
   const coarse=draw(128),initial=uploads;
@@ -240,6 +244,13 @@ test('street texture upgrades reuse geometry, account for memory once and clean 
   assert.equal(renderer.stats.nearPreview,false);
   assert.equal(renderer.stats.waiting,0);
   assert.equal(draw(275),preview);
+  assert.equal(renderer.stats.bulbs,0);
+  draw(275,1);
+  assert.equal(renderer.stats.bulbs,3);
+  draw(275,1,false);
+  assert.equal(renderer.stats.bulbs,6);
+  draw(275,0);
+  assert.equal(renderer.stats.bulbs,0);
   renderer.release();
   assert.equal(allocations.size,0);
 });
