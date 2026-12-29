@@ -404,20 +404,20 @@
     gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
     if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Shadow framebuffer incomplete');
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-    let actorBuffer=new Float32Array(0);
+    const moving=new Mesh(0,0);
+    moving.data=new window.GpuGeometry.ActorVertices();
+    let allocatedBytes=0;
     function upload(mesh,reuse,packed) {
       const vbo=reuse?.vbo||gl.createBuffer(),vao=reuse?.vao||gl.createVertexArray();
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
       if(packed)gl.bufferData(gl.ARRAY_BUFFER,packed.buffer,gl.STATIC_DRAW);
       else if(mesh.data.length){
-        // Keep the staging area and GPU allocation while the crowd changes.
-        // WebGL 2 can transfer just the occupied part of a typed array.
-        if(mesh.data.length>actorBuffer.length){
-          actorBuffer=new Float32Array(2**Math.ceil(Math.log2(mesh.data.length)));
-          gl.bufferData(gl.ARRAY_BUFFER,actorBuffer.byteLength,gl.DYNAMIC_DRAW);
+        const actorBuffer=mesh.data.buffer;
+        if(allocatedBytes<actorBuffer.byteLength){
+          allocatedBytes=actorBuffer.byteLength;
+          gl.bufferData(gl.ARRAY_BUFFER,allocatedBytes,gl.DYNAMIC_DRAW);
         }
-        actorBuffer.set(mesh.data);
         gl.bufferSubData(gl.ARRAY_BUFFER,0,actorBuffer,0,mesh.data.length);
       }
       if(!reuse){
@@ -429,7 +429,7 @@
           gl.vertexAttribPointer(3,3,gl.FLOAT,false,32,20);
         }else for(let k=0;k<4;k++)gl.vertexAttribPointer(k,3,gl.FLOAT,false,stride*4,k*12);
       }
-      return {vao,vbo,x:mesh.x,y:mesh.y,count:mesh.data.length/stride,bytes:packed?.buffer.byteLength??actorBuffer.byteLength,blocks:packed?.blocks};
+      return {vao,vbo,x:mesh.x,y:mesh.y,count:mesh.data.length/stride,bytes:packed?.buffer.byteLength??allocatedBytes,blocks:packed?.blocks};
     }
     function destroy(tile) {
       gl.deleteBuffer(tile.vbo);gl.deleteVertexArray(tile.vao);
@@ -574,7 +574,7 @@
         tile.job=null;
         if(bytes>limit || cache.size>80)discard(key,tile);
       }
-      const moving=new Mesh(x,y);
+      moving.x=x;moving.y=y;moving.data.length=0;
       for(const obj of actors) {
         const dx=obj.x-x,dy=obj.y-y;
         if(!cam.sees(dx,dy,6))continue;

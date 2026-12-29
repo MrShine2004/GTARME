@@ -77,6 +77,22 @@
     return edges[shortest].length<=17 ? [edges[shortest],edges[(shortest+2)%4]] : null;
   }
 
+  // Moving meshes only append complete vertices. Write them once, directly
+  // into reusable upload memory. Static tile builders still need random access.
+  class ActorVertices {
+    constructor(){this.buffer=new Float32Array(4096);this.length=0;}
+    push(x,y,z,nx,ny,nz,r,g,b,material,u,v){
+      let a=this.buffer,i=this.length;
+      if(i+stride>a.length){
+        this.buffer=new Float32Array(a.length*2);
+        this.buffer.set(a);
+        a=this.buffer;
+      }
+      a[i++]=x;a[i++]=y;a[i++]=z;a[i++]=nx;a[i++]=ny;a[i++]=nz;
+      a[i++]=r;a[i++]=g;a[i++]=b;a[i++]=material;a[i++]=u;a[i++]=v;
+      this.length=i;
+    }
+  }
   class Mesh {
     constructor(x,y) {this.x=x;this.y=y;this.data=[];this.emitters=[];}
     vertex(p,n,color,kind,u=0,v=0) {
@@ -654,5 +670,5 @@
     }
     return true;
   }
-  return {Mesh,stride,roof,rgb,packTile,casts,suspension,wheelPhase};
+  return {Mesh,ActorVertices,stride,roof,rgb,packTile,casts,suspension,wheelPhase};
 });

@@ -141,6 +141,24 @@ test('visual suspension settles independently of refresh rate and keeps wheels o
   close(state.pitch,0);close(state.roll,0);
 });
 
+test('dynamic vertices match a full mesh and reuse storage after a crowd leaves',()=>{
+  const {ActorVertices}=require('../dist/gpu-geometry.js');
+  const live=new Mesh(301000,90000),ref=new Mesh(live.x,live.y);
+  live.data=new ActorVertices();
+  const initial=live.data.buffer;
+  for(const type of ['car','foot','van','trace','helicopter','motorboat']){
+    const actor={x:live.x+.125,y:live.y-.1875,angle:.2,type,length:2,held:'bat'};
+    for(const mesh of [live,ref])mesh.actor(actor,flat);
+  }
+  const grown=live.data.buffer;
+  assert.notEqual(grown,initial);
+  assert.deepEqual(grown.subarray(0,live.data.length),new Float32Array(ref.data));
+  live.data.length=0;
+  live.actor({x:live.x,y:live.y,type:'foot'},flat,true);
+  assert.equal(live.data.buffer,grown);
+  assert.equal(live.data.length,30*stride);
+});
+
 test('street texture upgrades reuse geometry, account for memory once and clean up GL resources',()=>{
   const fs=require('node:fs'),vm=require('node:vm');
   const allocations=new Set(),draws=[];
