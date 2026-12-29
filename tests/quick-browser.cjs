@@ -427,6 +427,9 @@ async function main() {
               probe.gpuSurvey=frame.contact===null;
               probe.lights=frame.roadLights?.lights.map(l=>[l.owner,l.half])||[];
               probe.cars=actors.filter(a=>a.type==='car' && Math.hypot(a.x-frame.camera.x,a.y-frame.camera.y)<10).length;
+              probe.handLamp=actors.some(a=>a.type==='foot' && a.flashlightOn);
+              if(!probe.gpuSurvey && actors.some(a=>a.type==='car' && a.rollAngle &&
+                  Math.hypot(a.x-frame.camera.x,a.y-frame.camera.y)>2))probe.rolled=true;
               return result;
             };
             return gpu;
@@ -524,9 +527,11 @@ async function main() {
         Buffer.from((await command('Page.captureScreenshot',{},sessionId)).data,'base64'));
       await evaluate("lightToggle.click()");
       await peerLight(.60);
+      assert.equal(await read("probe.handLamp"),true);
       await photo('torch');
       await evaluate("lightToggle.click()");
       await peerLight(0);
+      assert.equal(await read("probe.handLamp"),false);
       await evaluate("vehicleToggle.click()");
       await until(async()=> (await read('probe')).players.some(p=>p[0]===first && p[1]==='car'),8000);
       await command('Input.dispatchKeyEvent',{type:'keyDown',key:'w',code:'KeyW'});
@@ -535,6 +540,7 @@ async function main() {
       await command('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space'});
       await evaluate("lightToggle.click()");
       await peerLight(.35);
+      await until(()=>read("probe.rolled"),6000);
       await photo('headlights');
       await evaluate("lightToggle.click()");
       await peerLight(0);

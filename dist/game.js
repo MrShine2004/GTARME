@@ -7155,7 +7155,6 @@
     canopyWind[3]=Math.sin(phase);
     return canopyWind;
   }
-  let wheelRoll=0;
   const suspension={pitch:0,roll:0};
   function gpuActors(cam,dt,now,pose) {
     headlamps.length=0;
@@ -7168,7 +7167,6 @@
       if(headlamps.length>before)headlamps[before].owner=p.id;
     }
     if(!survey && playerMode==='car'){
-      wheelRoll=(wheelRoll+car.speed*dt/.34)%tau;
       window.GpuGeometry.suspension(suspension,car,dt,metersPerUnit,calmCamera.checked);
     }else suspension.pitch=suspension.roll=0;
     const list=[];
@@ -7176,13 +7174,16 @@
       if(!p||!Number.isFinite(p.x+p.y)||!cam.sees(p.x-cam.x,p.y-cam.y,7))return;
       const spec=carModels[model]||carModels.vaz;
       const type=foot?'foot':p.transport||p.type||'car';
+      const track=p.drawPose||p.draw||p;
+      const rolling=type==='car' && (p===car || p.driver || p.mode==='car' || p.speed || p.npcDriver)
+        && cam.span<=360 && (p.x-cam.x)**2+(p.y-cam.y)**2<=58**2;
       list.push({x:position.x,y:position.y,angle:position.angle||0,type,altitude:p.altitude,
         color:color||p.color||window.WorldActors.types[type]?.color,
         bodyStyle:spec.bodyStyle,wheelbase:spec.wheelbaseM/metersPerUnit,
         length:spec.lengthM/metersPerUnit,width:spec.widthM/metersPerUnit,tall:/suv/i.test(spec.bodyStyle),
-        steering:p.steering||0,rollAngle:p===car?wheelRoll:0,
+        steering:p.steering||0,rollAngle:rolling?window.GpuGeometry.wheelPhase(track,position,now):0,
         dive:p===car?suspension.pitch:0,lean:p===car?suspension.roll:0,
-        stride:foot?walkCycle(p):0,lights,brake});
+        stride:foot?walkCycle(p):0,flashlightOn:foot && (p===pedestrian?flashlightOn:!!p.flashlightOn),lights,brake});
     }
     const person=(p,color)=>add(p,color,null,true);
     if(survey){

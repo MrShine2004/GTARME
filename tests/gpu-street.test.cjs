@@ -251,6 +251,33 @@ test('wind weights survive dense spatial sorting and match at shared crown verti
   assert(duplicates>1000);
 });
 
+test('street wheels track each presented car independently, excluding slides, jumps and long pauses',()=>{
+  const {wheelPhase}=require('../dist/gpu-geometry.js');
+  const driver={},peer={};
+  close(wheelPhase(driver,{x:0,y:0},0),0);
+  close(wheelPhase(peer,{x:0,y:0},0),0);
+  close(wheelPhase(driver,{x:.34,y:0},20),-1);
+  close(wheelPhase(peer,{x:0,y:-.68,angle:Math.PI/2},20),2);
+  close(wheelPhase(driver,{x:.34,y:.5},40),-1);
+  close(wheelPhase(peer,{x:99,y:88},40),2);
+  close(wheelPhase(driver,{x:.68,y:.5},500),-1);
+  close(wheelPhase(driver,{x:.34,y:.5},520),0);
+});
+
+test('a switched-on torch follows the right hand and facing, without adding distant geometry',()=>{
+  const actor=(angle,flashlightOn,far=false)=>{
+    const mesh=new Mesh(0,0);
+    mesh.actor({x:0,y:0,type:'foot',angle,flashlightOn,stride:.2},flat,far);
+    return mesh.data;
+  };
+  const lens=data=>data.filter((_,i)=>i%stride===0 && data[i+9]===4);
+  assert.equal(lens(actor(0,false)).length,0);
+  const forward=lens(actor(0,true)),side=lens(actor(Math.PI/2,true));
+  assert(forward.length>0 && forward.every(x=>x>.65));
+  assert(side.length>0 && side.every(x=>x<-.2));
+  assert.deepEqual(actor(0,true,true),actor(0,false,true));
+});
+
 test('wheel UVs rotate without moving tyre contact and both sides face outwards',()=>{
   const shell=phase=>{
     const mesh=new Mesh(0,0);

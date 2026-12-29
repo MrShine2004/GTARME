@@ -49,6 +49,24 @@
     state.roll+=(roll-state.roll)*ease;
   }
 
+  // Use presented positions, including network interpolation. Motion across
+  // the axle (skidding) does not roll the wheel. UVs move against travel.
+  const wheelTracks=new WeakMap();
+  function wheelPhase(track,pose,now) {
+    let state=wheelTracks.get(track);
+    if(!state) {
+      state={x:pose.x,y:pose.y,time:now,phase:0};
+      wheelTracks.set(track,state);
+    }
+    const elapsed=now-state.time,dx=pose.x-state.x,dy=pose.y-state.y;
+    if(elapsed>0 && elapsed<350 && dx*dx+dy*dy<(1+elapsed*.1)**2){
+      const heading=pose.angle||0;
+      state.phase=(state.phase-(dx*Math.cos(heading)+dy*Math.sin(heading))/.34)%tau;
+    }
+    state.x=pose.x;state.y=pose.y;state.time=now;
+    return state.phase;
+  }
+
   function gableEnds(edges){
     let shortest=0;
     for(let i=0;i<4;i++){
@@ -432,6 +450,16 @@
           this.body(local(step,leg),.126,.119,.08+lift,.36-lift*.58,'#314055',0,[1.32,1.2,knee-step]);
           this.body(local(knee,leg),.166,.149,.44+lift*.42,.4+bob-lift*.42,'#39495b',0,[1.22,1.18,-knee]);
           this.body(local(step+.055,leg),.271,.145,lift,.113,'#222831',0,[.84,.85,-.02]);
+          if(side===1 && obj.flashlightOn){
+            // Hold the lamp steady in the right hand while the left swings.
+            this.body(local(.19,arm),.143,.136,1.076+bob,.308,color,0,[1.15,1.13,-.17]);
+            this.body(local(.35,arm),.32,.119,1.078+bob,.126,color,0,[.94,1.02,.022]);
+            this.body(local(.524,arm),.11,.101,1.102+bob,.113,skin);
+            this.body(local(.542,arm),.214,.073,1.177+bob,.073,'#212c39');
+            this.body(local(.624,arm),.073,.099,1.164+bob,.099,'#394859');
+            this.body(local(.664,arm),.012,.079,1.174+bob,.079,'#fff2c8',4);
+            continue;
+          }
           this.body(local(elbow,arm),.141,.135,1.045+bob,.343,color,0,[1.19,1.1,.015-elbow]);
           this.body(local(hand,arm),.103,.108,.778+bob,.269,color,0,[1.36,1.25,elbow-hand]);
           this.body(local(hand,arm),.101,.088,.668+bob,.113,skin);
@@ -570,5 +598,5 @@
     }
     return true;
   }
-  return {Mesh,stride,roof,rgb,packTile,casts,suspension};
+  return {Mesh,stride,roof,rgb,packTile,casts,suspension,wheelPhase};
 });
