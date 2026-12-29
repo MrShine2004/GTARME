@@ -69,6 +69,28 @@ test('perspective projects to the same pixel as the shader and picks a sloped st
   }
 });
 
+test('shoulder camera, pointer and shader agree at torso height on slopes and in a narrow alley',()=>{
+  const terrain=(x,y)=>.012*x-.015*y;
+  for(const [w,h] of [[390,844],[1280,720]])for(const yaw of [-2,-.4,1.3,2.7])for(const tilt of [0,55,78,85]){
+    const p={x:200,y:90,yaw,tilt,lift:1.18,zoom:streetZoom(6,tilt,4,w,h,true)};
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    for(const limit of [undefined,()=>1.5]){
+      const cam=frame(p,w,h,terrain,{shoulder:1,limit});
+      const self=cam.screen(p,p.lift);
+      if(tilt===0)close(self.x,w/2);
+      else assert(self.x<w/2 && self.x>=w*.3);
+      close(self.x,w/2*(1-cam.lens[0]*cam.clip[2]));
+      close(cam.eye[0]*c-cam.eye[1]*s,cam.clip[2]);
+      for(const lift of [0,1.18]){
+        const target={x:p.x-6*s+.55*c,y:p.y-6*c-.55*s};
+        const pixel=cam.screen(target,lift);
+        const pick=cam.world(pixel.x,pixel.y,lift);
+        close(pick.x,target.x,.03);close(pick.y,target.y,.03);
+      }
+    }
+  }
+});
+
 test('85° horizon, bounded sky picking and continuous transition to the regional map',()=>{
   const p={x:0,y:0,yaw:0,tilt:97,zoom:60};
   const cam=frame(p,1200,720,flat);

@@ -59,6 +59,10 @@
   const calmPreference = readPreference('hm-calm-camera');
   calmCamera.checked = calmPreference == null ? compactTouch || reducedMotion : calmPreference === 'on';
   calmCamera.addEventListener('change', () => storePreference('hm-calm-camera', calmCamera.checked ? 'on' : 'off'));
+  const shoulderCamera=byId('shoulderCamera');
+  const shoulderPreference=readPreference('hm-shoulder-camera');
+  shoulderCamera.checked=shoulderPreference==null?!reducedMotion:shoulderPreference==='on';
+  shoulderCamera.addEventListener('change',()=>storePreference('hm-shoulder-camera',shoulderCamera.checked?'on':'off'));
   const defaultGraphics = compactTouch ? 'performance' : 'balanced';
   let graphics = graphicsProfiles[Object.hasOwn(graphicsProfiles, storedGraphics) ? storedGraphics : defaultGraphics];
   const deviceRatio = () => Math.min(2, window.devicePixelRatio || 1);
@@ -2985,10 +2989,20 @@
     return Math.atan2(Math.sin(angle)*projection.scaleY, Math.cos(angle));
   }
 
+  let aimView,aimX,aimY,aimPoint;
   function worldPointAtScreen(clientX, clientY) {
+    // Physics can step several times between two GPU frames.
+    if(gpuVisible && aimView===driveView && aimX===clientX && aimY===clientY)return aimPoint;
     const bounds = canvas.getBoundingClientRect();
     if (!driveView) return activeActor();
     const u=(clientX-bounds.left)/bounds.width, v=(clientY-bounds.top)/bounds.height;
+    // At street level a pointer on a person's chest can meet the ground
+    // many metres behind them. Aim on the same height field as the torso.
+    if(gpuVisible){
+      aimView=driveView;aimX=clientX;aimY=clientY;
+      aimPoint=driveView.world(u*viewportWidth,v*viewportHeight,1.18);
+      return aimPoint;
+    }
     return driveView.world(u*viewportWidth, terrainMesh.unproject(u,v)*viewportHeight);
   }
 
@@ -5814,7 +5828,7 @@
     // Place the survey reticle on the ground, transitioning to shoulder
     // height only during the first and last part of the flight.
     const followLift=change?perspective.ramp(2780,3200,elapsed):1-perspective.ramp(0,320,now-s.started);
-    const gpuPose=spatial?{...p,lift:followLift*(1-perspective.ramp(45,180,span))*(s.pose.lift??1.04)}:null;
+    const gpuPose=spatial?{...p,shoulder:followLift*shoulder,lift:followLift*(1-perspective.ramp(45,180,span))*(s.pose.lift??1.04)}:null;
     const gpuCam=spatial && span<2600 ? gpuScene(gpuPose,dt,now,sun,conditions,lighting) : null;
     const blend=gpuCam?perspective.ramp(1900,2600,span):1;
     if(!gpuCam && gpuVisible){gpu.hide();gpuVisible=false;}
@@ -6948,7 +6962,7 @@
     showActivityNotice(message);
   }
   let gpuWanted=false,gpuVisible=false,eyeDistance=0,previousBackground=null;
-  let previousYaw=0,eyeTarget=0,streetDistance=0;
+  let previousYaw=0,eyeTarget=0,streetDistance=0,shoulder=0;
   let previousFollow=false,photoKey='',gpuHeightFactor=1;
   const photoIds=new WeakMap();
   let photoSerial=0;
@@ -7028,6 +7042,7 @@
     }
     renderScale=perspective.resolutionControl();
     manualUntil=eyeDistance=eyeTarget=streetDistance=0;
+    shoulder=0;
     camera.initialized=false;
     gpuControls();
     resetFrameStats();
@@ -7259,12 +7274,14 @@
       const focal=Math.max(viewportHeight*.91,viewportWidth*.38);
       const target=focal/p.zoom;
       const t=1-Math.exp(-(calm?6:9)*clamp(dt,0,.1));
+      const walking=playerMode==='foot' && shoulderCamera.checked ? (calm ? .8 : 1) : 0;
+      shoulder=streetDistance?shoulder+(walking-shoulder)*t:walking;
       streetDistance=!streetDistance || Math.abs(target-streetDistance)<.001 ?
         target : flightMath.scale(streetDistance,target,t);
       p={...p,zoom:focal/streetDistance};
     }
     const cam=perspective.frame(p,viewportWidth,viewportHeight,gpuTerrain,
-      {limit:survey?null:cameraClearance,previous:eyeDistance,previousTarget:eyeTarget,dt,calm,fog:conditions.fogVisual});
+      {limit:survey?null:cameraClearance,shoulder:survey?p.shoulder:shoulder,previous:eyeDistance,previousTarget:eyeTarget,dt,calm,fog:conditions.fogVisual});
     if(!survey){eyeDistance=cam.length;eyeTarget=cam.targetLength;}
     const fast=compactTouch||graphics===graphicsProfiles.performance;
     const images={box:cam.box,network:!survey||!survey.trip,metersPerPixel:metersPerUnit/p.zoom};
@@ -7533,6 +7550,26 @@
         view.restore();
       }
       paintObjective(sceneFocus);
+      let aimed=false;
+      if(gpuVisible && walking && !aimPointer && !exploring && streetCombat?.weapon==='pistol' &&
+          driveView.tilt>40 && byId('showOutline').checked){
+        // A direction cue, never a target detector. Project it at chest
+        // height instead of rotating a flat arrow with the map.
+        const {x,y,angle}=pedestrian;
+        const point=driveView.screen({x:x+Math.cos(angle)*12,y:y+Math.sin(angle)*12},1.18);
+        if(point.visible && point.x>12 && point.x<viewportWidth-12 && point.y>12 && point.y<viewportHeight-12){
+          aimed=true;
+          view.save();
+          view.setTransform(ratio,0,0,ratio,ratio*point.x,ratio*point.y);
+          view.beginPath();
+          for(let side=0;side<4;side++){
+            view.moveTo(3.5,0);view.lineTo(8,0);view.rotate(Math.PI/2);
+          }
+          view.lineCap='round';view.lineWidth=3.5;view.strokeStyle='#091719bb';view.stroke();
+          view.lineWidth=1.6;view.strokeStyle=streetCombat.reloading||!streetCombat.rounds?'#ffa36e':'#f1fffa';view.stroke();
+          view.restore();
+        }
+      }
       if(aimTouch && playerMode==='foot'){
         const {x:sx,y:sy}=driveView.screen(sceneFocus);
         const hot=touch.has(aimTouch.id);
@@ -7541,8 +7578,10 @@
         view.lineWidth=2;
         view.strokeStyle=hot?'#ffab69':'#b8f5ed';
         view.beginPath();view.arc(aimTouch.x,aimTouch.y,32,0,tau);view.stroke();
-        view.translate(sx,sy);view.rotate(screenHeading(pedestrian.angle));
-        view.beginPath();view.arc(Math.min(96,viewportWidth*0.2),0,6,0,tau);view.stroke();
+        if(!aimed){
+          view.translate(sx,sy);view.rotate(screenHeading(pedestrian.angle));
+          view.beginPath();view.arc(Math.min(96,viewportWidth*0.2),0,6,0,tau);view.stroke();
+        }
         view.restore();
       }
       if (visionMode) {

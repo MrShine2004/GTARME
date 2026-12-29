@@ -87,6 +87,13 @@ async function main() {
             const ok=render(frame,actors);
             if(ok){
               const {camera}=frame;
+              if(frame.contact?.foot){
+                const self=camera.screen(camera);
+                streetProbe.shoulder=self.x/innerWidth;
+                const expected=Math.atan2(camera.basis[1],camera.basis[0])-Math.PI/2+.116;
+                const point=camera.screen({x:camera.x+8*Math.cos(expected),y:camera.y+8*Math.sin(expected)},1.18);
+                streetProbe.aim={x:point.x,y:point.y,expected,actual:frame.contact.angle};
+              }
               streetProbe.near=actors.filter(a=>a.type==='foot' && Math.hypot(a.x-camera.x,a.y-camera.y)<12)
                 .map(p=>[p.held||'fists',p.flashlightOn]);
               for(const a of actors){
@@ -137,6 +144,8 @@ async function main() {
       await both("streetProbe.near.some(([item])=>item==='pistol')");
       await evaluate("lightToggle.click()");
       await both("streetProbe.near.some(([item,light])=>item==='pistol' && light)");
+      await until(()=>evaluate("streetProbe.shoulder<.36 && streetProbe.shoulder>.3"),6000);
+      await sleep(600);
       await shot('combat-foot');
       await tap('touchFire');
       await both("streetProbe.attacks.includes('pistol') && streetProbe.traces>0");
@@ -150,6 +159,23 @@ async function main() {
         await both(`streetProbe.attacks.includes('${weapon}')`);
       }
       assert.deepEqual(await Promise.all([evaluate('streetProbe.traces'),peer('streetProbe.traces')]),counts);
+      await tap('touchSwap');
+      await both("streetProbe.near.some(([item])=>item==='pistol')");
+      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:82,y:367}]});
+      await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:263,y:367}]});
+      await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await sleep(500);
+      await shot('combat-orbit');
+      await metrics(1120,680);
+      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await until(()=>evaluate('streetProbe.aim.x>500'));
+      const {x,y,expected}=await evaluate('streetProbe.aim');
+      await command('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
+      await until(()=>evaluate(`Math.cos(streetProbe.aim.actual-(${expected}))>.9999`),6000);
+      await shot('combat-aim');
+      await evaluate("shoulderCamera.click()");
+      await until(()=>evaluate("Math.abs(streetProbe.shoulder-.5)<.004"),6000);
+      assert.equal(await evaluate("localStorage.getItem('hm-shoulder-camera')"),'off');
       for(const check of [peer,evaluate])assert.equal(await check("gpuWorld.getContext('webgl2').getError()"),0);
       assert.deepEqual(errors,[]);
       console.log('Two street clients: torch with pistol, shots, bat and fists, mobile swap and fire OK');

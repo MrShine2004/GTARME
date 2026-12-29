@@ -116,7 +116,12 @@
     const close=1-ramp(45,180,span);
     const z=terrain(x,y)+(p.lift||0);
     const pivot=h*(.5+.116*close*st*clamp(p.lift||0,0,1));
-    const dir=[s*st,c*st,ct];
+    // Offset the eye along camera-right, retaining the player's world
+    // origin for lighting, physics and shadows. The same boom is tested
+    // against obstacles. Retraction reduces the offset proportionally.
+    const side=clamp(options.shoulder||0,0,1)*ramp(40,74,tilt)*close*
+      Math.min(.95/d,.19*w/(d*p.zoom));
+    const dir=[s*st+c*side,c*st-s*side,ct];
     let length=d;
     if(options.limit && d<140) {
       const safe=options.limit({x,y,z},dir,d);
@@ -131,37 +136,45 @@
     }
     const zoom=p.zoom*d/length;
     const eye=dir.map(a=>a*length);
+    const shift=side*length;
     const radius=Math.max(360,span*.86+Math.min(190,span*.53));
     const near=length>210?Math.max(.3,length-radius-300):.09;
     const far=length+radius+300;
     const a=(far+near)/(far-near);
     const lens=[2*zoom/w,2*zoom/h,1/length,1-2*pivot/h];
-    const clip=[a-2*near*far/((far-near)*length),a/length,0,0];
+    const clip=[a-2*near*far/((far-near)*length),a/length,shift,0];
     const screen=(point,lift=0)=>{
       const dx=point.x-x,dy=point.y-y,dz=(point.z??terrain(point.x,point.y))+lift-z;
       const u=c*dx-s*dy,v=s*dx+c*dy;
       const k=1-(v*st+dz*ct)/length;
-      return {x:w/2+u*zoom/k,y:pivot+(v*ct-dz*st)*zoom/k,visible:k*length>=near,scale:zoom/k};
+      return {x:w/2+(u-shift)*zoom/k,y:pivot+(v*ct-dz*st)*zoom/k,visible:k*length>=near,scale:zoom/k};
     };
-    function world(px,py){
+    function world(px,py,lift=0){
       const u=(px-w/2)/zoom,v=(py-pivot)/zoom;
       // Direction from the eye through the pixel. Intersect the actual
       // height field, including slopes and a bounded sky-ray fallback.
-      const ax=u*c+v*ct*s-eye[0],ay=-u*s+v*ct*c-eye[1],az=-v*st-eye[2];
+      const ax=u*c+v*ct*s-s*st*length,ay=-u*s+v*ct*c-c*st*length,az=-v*st-eye[2];
       const at=t=>({x:x+eye[0]+t*ax,y:y+eye[1]+t*ay});
-      const end=1+radius/Math.max(1,Math.hypot(ax,ay));
-      if(az>=0)return at(end);
-      let t=clamp((-eye[2])/az,0,end);
+      const step=Math.max(1,Math.hypot(ax,ay)),end=1+radius/step;
+      const origin=lift-(p.lift||0)-eye[2];
+      if(az>=step*.6)return at(end);
+      let t=az<0?clamp(origin/az,0,end):1+12/step;
+      let previous=0,error=az>=0?terrain(x+eye[0],y+eye[1])+lift-z-eye[2]:NaN;
       for(let i=0;i<8;i++){
         const point=at(t);
-        const delta=terrain(point.x,point.y)-z-eye[2]-az*t;
-        if(Math.abs(delta)<.002)break;
-        t=clamp(t+delta/az,0,end);
+        const delta=terrain(point.x,point.y)+lift-z-eye[2]-az*t;
+        if(Math.abs(delta)<.00001)break;
+        const slope=(delta-error)/(t-previous);
+        const rate=Number.isFinite(slope)&&slope>.00001?slope:-az;
+        if(rate<=0)return at(end);
+        const next=clamp(t-delta/rate,0,end);
+        if(Math.abs(next-t)<1e-7)break;
+        previous=t;error=delta;t=next;
       }
       return at(t);
     }
     function sees(dx,dy,r) {
-      const u=c*dx-s*dy,v=s*dx+c*dy;
+      const u=c*dx-s*dy-shift,v=s*dx+c*dy;
       if(Math.hypot(dx,dy)>radius+r)return false;
       const depth=length-v*st;
       if(depth+r<near)return false;
@@ -182,7 +195,7 @@
     const bottomV=below*st+ct,bottomZ=Math.abs(below*ct-st);
     function seesBlock(b,clipFog=false){
       const dx=b.x-x,dy=b.y-y,dz=b.z-z;
-      const u=c*dx-s*dy,v=s*dx+c*dy,rv=as*b.rx+ac*b.ry;
+      const u=c*dx-s*dy-shift,v=s*dx+c*dy,rv=as*b.rx+ac*b.ry;
       const depth=length-v*st-dz*ct,rd=rv*st+b.rz*ct;
       if(depth+rd<near || depth-rd>far)return false;
       const q=depth*halfWidth+ct*halfWidth*b.rz;

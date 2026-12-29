@@ -34,7 +34,7 @@
       float up=-xy.y*basis.w+position.z*basis.z;
       float w=1.0+z*lens.z;
       float depth=clipPlane.x+z*clipPlane.y;
-      gl_Position=vec4(xy.x*lens.x,up*lens.y+lens.w*w,depth,w);
+      gl_Position=vec4((xy.x-clipPlane.z)*lens.x,up*lens.y+lens.w*w,depth,w);
       if(material.x>5.5 && material.x<6.5)gl_Position.xy+=material.yz*lens.xy*1.74;
       N=normal.xyz;albedo=color.rgb;mat=material;
       if(material.x==10. && season>0.){
