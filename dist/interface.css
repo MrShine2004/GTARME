@@ -569,3 +569,6 @@
 #cameraNorth:hover { border-color:#ffb579; }
 #cameraNorth[data-follow="on"] { border-color:#76e4ba; color:#9affd7; }
 .game[data-hud=focus] #cameraNorth { visibility:hidden; }
+
+#gpuWorld { pointer-events:none; z-index:0; }
+#gpuWorld[hidden] { display:none; }

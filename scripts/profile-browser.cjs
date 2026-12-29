@@ -325,6 +325,64 @@ async function measureSurvey(page, revision) {
   assert.deepEqual(page.errors,[]);
 }
 
+// Fixed daylight, resolution, heading and starting point. Record requestAnimationFrame
+// intervals separately from synchronous JS that submits a scene to the renderer.
+const gpuProbe = `
+  viewTime = () => Date.UTC(2026,5,19,5,45);
+  activeWeather = () => window.WeatherView.presets.clear;
+  const drawStreet = paintScene;
+  let sample = null;
+  paintScene = (...args) => {
+    const start = performance.now();
+    const scene = drawStreet(...args);
+    if (sample && sample.cpu.length<50) {
+      if (detailsLoading || (gpuVisible && gpu.stats?.waiting)) sample.warm = 0;
+      else if (++sample.warm>=32) {
+        if (sample.last) {
+          sample.times.push(lastFrame-sample.last);
+          sample.cpu.push(performance.now()-start);
+        }
+        sample.last = lastFrame;
+      }
+    }
+    return scene;
+  };
+  window.gpuProbe = {
+    start(enable,tilt) {
+      setGpu(enable);
+      if (enable!==gpuWanted) throw Error('WebGL 2 unavailable');
+      setFollow(false);
+      camera.yaw = -Math.PI/2-car.angle;
+      setTilt(tilt);
+      camera.initialized = false;
+      sample = {warm:0,times:[],cpu:[]};
+    },
+    read() {
+      if (sample.cpu.length<50) return null;
+      const stats = values => {
+        values.sort((a,b)=>a-b);
+        return {median:+values[24].toFixed(2),p95:+values[47].toFixed(2)};
+      };
+      return {drawMs:stats(sample.cpu),intervalsMs:stats(sample.times),
+        fps:+(50000/sample.times.reduce((a,b)=>a+b,0)).toFixed(2),
+        gpu:gpuVisible?gpu.stats:null};
+    }
+  };
+`;
+
+async function measureGpu(page) {
+  await page.command('Emulation.setDeviceMetricsOverride',{width:1080,height:640,deviceScaleFactor:1,mobile:false});
+  await page.evaluate(configure('worldDepth','models'));
+  await page.evaluate(configure('graphicsQuality','balanced'));
+  for(const [webgl,tilt] of [[false,35],[true,35],[true,78]]){
+    await page.evaluate(`gpuProbe.start(${webgl},${tilt})`);
+    const result = await until(()=>page.evaluate('gpuProbe.read()'),120000);
+    assert.equal(Boolean(result.gpu),webgl);
+    console.log(JSON.stringify({webgl,tilt,...result}));
+  }
+  assert.deepEqual(page.errors,[]);
+}
+
 async function main() {
   await mkdir('outputs', { recursive: true });
   const chrome = await launchChrome('1280,850');
@@ -392,6 +450,7 @@ async function main() {
         window.driveDebug = {`);
     }
     if (process.env.GTA_PROFILE_SURVEY) game = game.replace('window.driveDebug = {', orbitProbe+'window.driveDebug = {');
+    if (process.env.GTA_PROFILE_GPU) game = game.replace('window.driveDebug = {', gpuProbe+'window.driveDebug = {');
     const sources = new Map([['game.js', Buffer.from(game).toString('base64')]]);
     if (revision) {
       for (const asset of ['art.js', 'google-imagery.js', 'night-scene.js', 'motion-track.js', 'yandex-imagery.js', 'geo-chunks.js', 'driving-physics.js']) {
@@ -411,6 +470,10 @@ async function main() {
       });
     const start = Date.now();
     first = await openPage(chrome.port, origin, sources, 'Profile-1');
+    if (process.env.GTA_PROFILE_GPU) {
+      await measureGpu(first);
+      return;
+    }
     if (process.env.GTA_PROFILE_SURVEY) {
       await measureSurvey(first,revision);
       return;

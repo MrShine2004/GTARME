@@ -77,7 +77,7 @@
   function setFollow(value) {
     followCamera.checked=value;
     manualUntil=0;
-    storePreference('hm-camera-follow',value?'on':'off');
+    if(!gpuWanted)storePreference('hm-camera-follow',value?'on':'off');
     updateNorthButton();
   }
   followCamera.addEventListener('change',()=>setFollow(followCamera.checked));
@@ -91,7 +91,7 @@
   tiltInput.addEventListener('input',()=>setTilt(tiltInput.value));
   tiltInput.addEventListener('change', () => {
     setTilt(tiltInput.value);
-    storePreference('hm-camera-tilt', tiltInput.value);
+    storePreference(gpuWanted?'hm-gpu-tilt':'hm-camera-tilt', tiltInput.value);
   });
   tiltInput.disabled = depthSelect.value === 'flat';
   depthSelect.addEventListener('change', () => {
@@ -582,8 +582,8 @@
       spanX * factorX, spanY * factorY, x, y, spanX, spanY);
   }
 
-  function paintLand(ctx, x, y) {
-    const features = [...landIn(x, y, x + tileSize, y + tileSize)];
+  function paintLand(ctx, x, y, extent=tileSize) {
+    const features = [...landIn(x, y, x + extent, y + extent)];
     for (const layer of landLayers) {
       if (layer === 'boundary') continue;
       ctx.fillStyle = terrainPatterns[layer] || worldColors[layer];
@@ -605,9 +605,9 @@
           ctx.strokeStyle = '#d1bb8033';
           ctx.lineWidth = 0.24;
           ctx.beginPath();
-          for (let line = Math.floor((y - x - tileSize) / 5) * 5; line <= y - x + tileSize; line += 5) {
+          for (let line = Math.floor((y - x - extent) / 5) * 5; line <= y - x + extent; line += 5) {
             ctx.moveTo(x, x + line);
-            ctx.lineTo(x + tileSize, x + tileSize + line);
+            ctx.lineTo(x + extent, x + extent + line);
           }
           ctx.stroke();
           ctx.restore();
@@ -623,8 +623,8 @@
     ctx.save();
     const waves = new Path2D();
     for (let i = 0; i < 40; i++) {
-      const startX = x + random() * (tileSize - 16);
-      const startY = y + random() * (tileSize - 2) + 1;
+      const startX = x + random() * (extent - 16);
+      const startY = y + random() * (extent - 2) + 1;
       const length = 2 + random() * 13;
       if (dry(startX, startY) || dry(startX + length, startY - 0.6)) continue;
       waves.moveTo(startX, startY);
@@ -1038,6 +1038,7 @@
       }
     }
     groundWeather.invalidate(area);
+    gpu.invalidate(area);
   }
 
   const elevationGrid = window.WorldElevation.grid(window.ElevationData, geoGrid);
@@ -3563,6 +3564,19 @@
       camera.yaw=flightMath.followYaw(camera.yaw,focus.angle,cameraElapsed);
     }
     updateNorthButton();
+    if(gpuAllowed() && sun) {
+      const p=homePose();
+      const conditions=activeWeather();
+      const cam=gpuScene(p,cameraElapsed,lastFrame||performance.now(),sun,conditions,window.WeatherView.lighting(conditions,sun));
+      if(cam){
+        driveView=cam;
+        projection={scaleY:1,lift:0,rise:0};
+        projectTerrain=false;
+        gpuEffects(cam,dt);
+        return cam.box;
+      }
+    }
+    if(gpuVisible){gpu.hide();gpuVisible=false;eyeDistance=0;}
     // Apply height once. Only fall back to an average grade when the
     // browser cannot project a composited scene.
     const degrees = depthSelect.value === 'flat' ? 0 : Number(tiltInput.value);
@@ -3912,7 +3926,7 @@
     bandage: [['#ddd9c8', 0.36, -0.14, 0.27, 0.28]],
   };
 
-  function paintStreetPedestrians(bounds, dt, inSight) {
+  function paintStreetPedestrians(bounds, dt, inSight, drawActor=paintPedestrian) {
     const blend = 1 - Math.exp(-dt * 18);
     for (const person of streetPedestrians.values()) {
       const { draw } = person;
@@ -3923,7 +3937,7 @@
       draw.angle += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
       draw.step = (draw.step + Math.hypot(dx, dy) * 8) % tau;
       if (draw.x < bounds.left - 2 || draw.x > bounds.right + 2 || draw.y < bounds.top - 2 || draw.y > bounds.bottom + 2 || !inSight(draw)) continue;
-      paintPedestrian({ ...person, ...draw, moving: person.speed > 0.08,
+      drawActor({ ...person, ...draw, moving: person.speed > 0.08,
         gait: person.speed > 2.45 ? 'run' : 'walk' }, person.color);
     }
   }
@@ -5365,9 +5379,12 @@
   let survey=null;
   function homePose() {
     const actor=activeActor();
-    return {x:actor.x,y:actor.y,yaw:camera.yaw,tilt:depthSelect.value==='flat'?0:Number(tiltInput.value),
-      zoom:cameraTargetZoom(Math.min(viewportWidth,viewportHeight),actor.altitude||0,
-        actor===pedestrian?camera.walkingMode:camera.mode)};
+    const foot=actor===pedestrian,mode=foot?camera.walkingMode:camera.mode;
+    const base=cameraTargetZoom(Math.min(viewportWidth,viewportHeight),actor.altitude||0,mode);
+    const tilt=Number(tiltInput.value);
+    if(gpuAllowed())return {x:actor.x,y:actor.y,yaw:camera.yaw,tilt,lift:foot?1.18:1.04,
+      zoom:perspective.streetZoom(base,tilt,mode,viewportWidth,viewportHeight,foot)};
+    return {x:actor.x,y:actor.y,yaw:camera.yaw,tilt:depthSelect.value==='flat'?0:Math.min(60,tilt),zoom:base};
   }
   function fitSurvey(area) {
     return Math.min(viewportWidth/(area.right-area.left),viewportHeight/(area.bottom-area.top))*0.96;
@@ -5375,9 +5392,9 @@
   function canOrbit() { return !googleType() && !wantsYandex(); }
   function placeSurvey(target,animate=true) {
     const s=survey;
-    target.zoom=clamp(target.zoom,fitSurvey(s.area),48);
+    target.zoom=clamp(target.zoom,fitSurvey(s.area),gpuAllowed()?220:48);
     target.yaw=canOrbit()?flightMath.wrap(target.yaw):0;
-    if (depthSelect.value==='flat') target.tilt=0;
+    if (!gpuAllowed() && depthSelect.value==='flat') target.tilt=0;
     flightMath.limit(target,s.area);
     s.target=target;
     if(!animate || calmCamera.checked) Object.assign(s.pose,target);
@@ -5397,25 +5414,27 @@
     mapOpen=true;
     survey={area,pose,actors:new Map(),scope:'land',nextSend:0,started:performance.now(),
       trip,lastDraw:-Infinity,lastStatus:0};
-    placeSurvey({...pose,zoom,tilt:volumeEnabled()?(home.tilt||25):0});
+    placeSurvey({...pose,zoom,tilt:gpuAllowed()?home.tilt:volumeEnabled()?(home.tilt||25):0});
     surveyPanel.hidden=false;
     gameRoot.classList.add('surveying');
     surveyPanel.classList.toggle('in-flight',!!trip);
     byId('surveyTravel').hidden=!!(survivalWorld||battleUI.state||races.teleportLocked()||passenger||
       controlledVehicle()?.seats.some((id,i)=>i && id)||transportServices?.job||transportServices?.life?.goal||
       transportServices?.life?.towing||(streetGame()?.kind && !streetGame().end));
-    byId('surveyTilt').hidden=depthSelect.value==='flat';
+    byId('surveyTilt').hidden=!gpuAllowed() && depthSelect.value==='flat';
     byId('surveyBack').textContent=trip?'Пропустить':'К игроку';
     keys.clear();clearTouch(); touches.clear();
     surveySurface.focus();
   }
   function finishSurvey() {
     if(!survey)return;
+    if(gpuWanted)canvas.style.opacity='';
     survey=null;mapOpen=false;
     touches.clear();
     gameRoot.classList.remove('surveying');
     surveyPanel.hidden=true;
     Object.assign(camera,homePose());
+    if(gpuWanted)camera.initialized=false;
     terrainMesh.render(false);
     lastMap=0;
     canvas.focus();
@@ -5434,10 +5453,17 @@
     const a=activeActor();
     startSurvey(a,Math.max(viewportWidth,viewportHeight)/1350);
   }
+  function surveyOffset(p,x,y){
+    return gpuAllowed()?perspective.offset(p,viewportWidth,viewportHeight,x,y):flightMath.offset(p,x,y);
+  }
   function surveyZoom(factor,x=viewportWidth/2,y=viewportHeight/2) {
     if(!survey || survey.trip || survey.returning)return;
     const target={...survey.target};
-    flightMath.zoomAt(target,clamp(target.zoom*factor,fitSurvey(survey.area),48),x-viewportWidth/2,y-viewportHeight/2);
+    const dx=x-viewportWidth/2,dy=y-viewportHeight/2;
+    const before=surveyOffset(target,dx,dy);
+    target.zoom=clamp(target.zoom*factor,fitSurvey(survey.area),gpuAllowed()?220:48);
+    const after=surveyOffset(target,dx,dy);
+    target.x+=before.x-after.x;target.y+=before.y-after.y;
     placeSurvey(target);
   }
   function surveyQuery(now) {
@@ -5465,7 +5491,7 @@
     else if(e.code==='Equal'||e.code==='NumpadAdd')surveyZoom(1.6);
     else if(e.code==='Minus'||e.code==='NumpadSubtract')surveyZoom(0.625);
     else if(e.code.startsWith('Arrow')) {
-      const d=flightMath.offset(survey.target,(Number(e.code==='ArrowRight')-Number(e.code==='ArrowLeft'))*80,
+      const d=surveyOffset(survey.target,(Number(e.code==='ArrowRight')-Number(e.code==='ArrowLeft'))*80,
         (Number(e.code==='ArrowDown')-Number(e.code==='ArrowUp'))*80);
       placeSurvey({...survey.target,x:survey.target.x+d.x,y:survey.target.y+d.y});
     } else return true;
@@ -5492,17 +5518,18 @@
       const other=[...touches.values()].find(a=>a!==e);
       const vector=a=>[a.clientX-other.clientX,a.clientY-other.clientY];
       const u=vector(old),v=vector(e);
-      const anchor=a=>flightMath.offset(target,(a.clientX+other.clientX-viewportWidth)/2,(a.clientY+other.clientY-viewportHeight)/2);
+      const anchor=a=>surveyOffset(target,(a.clientX+other.clientX-viewportWidth)/2,(a.clientY+other.clientY-viewportHeight)/2);
       const before=anchor(old);
-      target.zoom=clamp(target.zoom*Math.max(10,Math.hypot(...v))/Math.max(10,Math.hypot(...u)),fitSurvey(survey.area),48);
+      target.zoom=clamp(target.zoom*Math.max(10,Math.hypot(...v))/Math.max(10,Math.hypot(...u)),fitSurvey(survey.area),gpuAllowed()?220:48);
       if(canOrbit()) target.yaw+=flightMath.wrap(Math.atan2(v[1],v[0])-Math.atan2(u[1],u[0]));
       const after=anchor(e);
       target.x+=before.x-after.x; target.y+=before.y-after.y;
     } else if(e.buttons===2) {
       target.yaw+=dx*0.006;target.tilt=clamp(target.tilt-dy*0.24,0,Number(tiltInput.max));
     } else {
-      const d=flightMath.offset(target,dx,dy);
-      target.x-=d.x;target.y-=d.y;
+      const from=surveyOffset(target,old.clientX-viewportWidth/2,old.clientY-viewportHeight/2);
+      const to=surveyOffset(target,e.clientX-viewportWidth/2,e.clientY-viewportHeight/2);
+      target.x+=from.x-to.x;target.y+=from.y-to.y;
     }
     placeSurvey(target,false);
   });
@@ -5511,7 +5538,7 @@
   byId('surveyNorth').addEventListener('click',()=>placeSurvey({...survey.target,yaw:0}));
   byId('surveyTilt').addEventListener('click',()=>{
     const tilt=survey.target.tilt;
-    placeSurvey({...survey.target,tilt:tilt<15?15:tilt<25?25:tilt<35?35:tilt<45 && canOrbit()?45:tilt<60 && canOrbit()?60:0});
+    placeSurvey({...survey.target,tilt:tilt<15?15:tilt<25?25:tilt<35?35:tilt<45 && canOrbit()?45:tilt<60 && canOrbit()?60:tilt<75 && gpuAllowed()?75:tilt<85 && gpuAllowed()?85:0});
   });
   byId('surveyBack').addEventListener('click',returnSurvey);
   byId('surveyHere').addEventListener('click',()=>{
@@ -5570,13 +5597,17 @@
     view.restore();
   }
 
-  function paintSurveyActors(now,p,box,dt) {
+  function paintSurveyActors(now,p,box,dt,collect) {
     const s=survey;
     headlamps.length=0;
     if(survivalWorld || battleUI.state || p.zoom<0.38 || s.trip)return;
     if(s.scope==='land' || now-s.received>1100) {
       const me=activeActor();
       if(playerHealth>0 && me.x>=box.left && me.x<=box.right && me.y>=box.top && me.y<=box.bottom) {
+        if(collect){
+          if(playerMode==='car'||playerMode==='foot')collect({...me,color:carColor,model:selectedCar,driver:true},playerMode);
+          return;
+        }
         if(playerMode==='car')paintVehicle(car,{color:carColor,model:selectedCar,headlights:!car.headlightsOff});
         if(playerMode==='foot' && p.zoom>=1.8)paintPedestrian({...pedestrian,flashlightOn},carColor);
       }
@@ -5589,6 +5620,7 @@
       d.angle+=Math.atan2(Math.sin(actor.angle-d.angle),Math.cos(actor.angle-d.angle))*k;
       if(d.x<box.left-6||d.y<box.top-6||d.x>box.right+6||d.y>box.bottom+6)continue;
       const a={...actor,...d};
+      if(collect){collect(a,a.type);continue;}
       if(a.type==='foot') {
         if(p.zoom>=1.8)paintPedestrian(a,a.color || '#c39770');
       } else if(a.type==='car') {
@@ -5620,7 +5652,7 @@
     const local=locations.locate(p.x,p.y)||s.area;
     const span=Math.max(W,H)/p.zoom;
     const far=span>18500 && local===locations.primary;
-    if(still && now-s.lastDraw < (p.zoom<0.4?170:s.scope==='land'?110:compactTouch?50:30))return;
+    if(still && !(gpuVisible && gpu.stats?.waiting) && now-s.lastDraw < (p.zoom<0.4?170:s.scope==='land'?110:compactTouch?50:30))return;
     if(span>5000 && now-s.lastDraw<32)return;
     const frameTime=Math.min(0.25,(now-s.lastDraw)/1000);
     s.lastDraw=now;
@@ -5628,13 +5660,57 @@
     const sun=window.WeatherView.daylight(viewTime(now,p),lat,lon);
     const conditions=activeWeather();
     const lighting=window.WeatherView.lighting(conditions,sun);
-    const direct=lighting.direct;
+    const spatial=gpuAllowed();
+    // Place the survey reticle on the ground, transitioning to shoulder
+    // height only during the first and last part of the flight.
+    const followLift=change?perspective.ramp(2780,3200,elapsed):1-perspective.ramp(0,320,now-s.started);
+    const gpuPose=spatial?{...p,lift:followLift*(1-perspective.ramp(45,180,span))*(s.pose.lift??1.04)}:null;
+    const gpuCam=spatial && span<2600 ? gpuScene(gpuPose,dt,now,sun,conditions,lighting) : null;
+    const blend=gpuCam?perspective.ramp(1900,2600,span):1;
+    if(!gpuCam && gpuVisible){gpu.hide();gpuVisible=false;}
+    if(blend>0)paintSurveyMap({s,p,a,now,frameTime,span,still,lat,sun,conditions,lighting,local,far,spatial});
+    // Keep the map and WebGL canvas aligned during the short cross-fade.
+    const markerScale=spatial?1:projection.scaleY;
+    if(spatial)canvas.style.opacity=blend>0&&blend<1?String(blend):'';
+    view.setTransform(ratio,0,0,ratio,0,0);
+    const scale=p.zoom;
+    const pin=gpuCam?gpuCam.screen(a):null;
+    const ax=pin?pin.x:W/2+((a.x-p.x)*Math.cos(p.yaw)-(a.y-p.y)*Math.sin(p.yaw))*scale;
+    const ay=pin?pin.y:H/2+((a.y-p.y)*Math.cos(p.yaw)+(a.x-p.x)*Math.sin(p.yaw))*scale*markerScale;
+    if(!change && pin?.visible!==false && !survivalWorld?.battle?.spectator && (p.zoom<5 || survivalWorld || playerMode==='transport' || passenger))paintPlayerMapMarker(view,ax,ay,a.angle+p.yaw,'#ffb665',7);
+    if(p.cloud>0) {
+      const glow=view.createRadialGradient(W*0.44,H*0.46,0,W*0.44,H*0.46,W*0.74);
+      glow.addColorStop(0,'#d7e3e7');glow.addColorStop(1,'#92aebd');
+      view.globalAlpha=p.cloud;view.fillStyle=glow;view.fillRect(0,0,W,H);
+      const bank=cloudTexture().bank;
+      const drift=elapsed/3200;
+      view.globalAlpha=p.cloud*0.86;
+      view.drawImage(bank,-W*0.42*drift,-0.23*H,1.48*W,1.58*H);
+      if(!compactTouch)view.drawImage(bank,-W*0.7*(1-drift),-H*0.45*drift,1.9*W,2*H);
+      view.globalAlpha=1;
+    }
+    recordFrame(now, still && now-s.lastMove>300 ? 'idle' : 'survey');
+    if(now-s.lastStatus>100||!s.lastStatus) {
+      s.lastStatus=now;
+      const elevation=groundHeight(p.x,p.y);
+      const width=W/scale*metersPerUnit;
+      const size=width>=1000?(width/1000).toFixed(width>10000?0:1)+' км':Math.round(width)+' м';
+      const scope=s.scope==='race'?'Заезд':s.scope==='live' && now-s.received<1100?'Наблюдение':'Местность';
+      byId('surveyName').textContent=change?'Перелёт':span<14000 && closestPlace(p.x,p.y,2400)?.name || local.name;
+      byId('surveyInfo').textContent=scope+' · '+size+(elevation!=null?' · '+Math.round(elevation)+' м н.у.м.':'');
+      byId('surveyCompass').style.transform='rotate('+p.yaw+'rad)';
+      byId('surveyTilt').textContent=Math.round(spatial?(gpuCam?.tilt||0):p.tilt)+'°';
+    }
+  }
+
+  function paintSurveyMap({s,p,a,now,frameTime,span,still,lat,sun,conditions,lighting,local,far,spatial}) {
+    const W=viewportWidth,H=viewportHeight,direct=lighting.direct;
     const factor=Number(heightFactor.value);
     const slope=(!canOrbit() && !terrainMesh.satellite && factor && p.tilt && span<1800)?groundGrade(p.x,p.y)?.y||0:0;
-    projection=window.WorldVolume.cameraProjection(p.tilt,slope*factor);
+    projection=window.WorldVolume.cameraProjection(spatial?0:p.tilt,slope*factor);
     camera.x=p.x;camera.y=p.y;camera.zoom=p.zoom;
     const z=p.zoom*ratio,sy=projection.scaleY;
-    const box=flightMath.bounds(p,W,H*Math.cos(p.tilt*Math.PI/180)/sy);
+    const box=flightMath.bounds(spatial?{...p,tilt:0}:p,W,spatial?H:H*Math.cos(p.tilt*Math.PI/180)/sy);
     const spanY=H/(p.zoom*sy);
     const plane={left:p.x-W/2/p.zoom,right:p.x+W/2/p.zoom,top:p.y-spanY/2,bottom:p.y+spanY/2};
     const c=Math.cos(p.yaw),sin=Math.sin(p.yaw);
@@ -5761,34 +5837,8 @@
       }
       view.restore();
     }
-    const ax=W/2+((a.x-p.x)*c-(a.y-p.y)*sin)*scale;
-    const ay=H/2+((a.y-p.y)*c+(a.x-p.x)*sin)*scale*sy;
-    if(!change && !survivalWorld?.battle?.spectator && (p.zoom<5 || survivalWorld || playerMode==='transport' || passenger))paintPlayerMapMarker(view,ax,ay,a.angle+p.yaw,'#ffb665',7);
-    if(p.cloud>0) {
-      const glow=view.createRadialGradient(W*0.44,H*0.46,0,W*0.44,H*0.46,W*0.74);
-      glow.addColorStop(0,'#d7e3e7');glow.addColorStop(1,'#92aebd');
-      view.globalAlpha=p.cloud;view.fillStyle=glow;view.fillRect(0,0,W,H);
-      const bank=cloudTexture().bank;
-      const drift=elapsed/3200;
-      view.globalAlpha=p.cloud*0.86;
-      view.drawImage(bank,-W*0.42*drift,-0.23*H,1.48*W,1.58*H);
-      if(!compactTouch)view.drawImage(bank,-W*0.7*(1-drift),-H*0.45*drift,1.9*W,2*H);
-      view.globalAlpha=1;
-    }
-    projectGround((depthSelect.value==='auto' || depthSelect.value==='terrain') && (online || !googleOnly) &&
+    projectGround(!spatial && (depthSelect.value==='auto' || depthSelect.value==='terrain') && (online || !googleOnly) &&
       p.tilt>0.1 && span<28000,plane,p,p.yaw,online,now);
-    recordFrame(now, still && now-s.lastMove>300 ? 'idle' : 'survey');
-    if(now-s.lastStatus>100||!s.lastStatus) {
-      s.lastStatus=now;
-      const elevation=groundHeight(p.x,p.y);
-      const width=W/scale*metersPerUnit;
-      const size=width>=1000?(width/1000).toFixed(width>10000?0:1)+' км':Math.round(width)+' м';
-      const scope=s.scope==='race'?'Заезд':s.scope==='live' && now-s.received<1100?'Наблюдение':'Местность';
-      byId('surveyName').textContent=change?'Перелёт':span<14000 && closestPlace(p.x,p.y,2400)?.name || local.name;
-      byId('surveyInfo').textContent=scope+' · '+size+(elevation!=null?' · '+Math.round(elevation)+' м н.у.м.':'');
-      byId('surveyCompass').style.transform='rotate('+p.yaw+'rad)';
-      byId('surveyTilt').textContent=Math.round(p.tilt)+'°';
-    }
   }
 
   function setMap(nextOpen) {
@@ -6047,6 +6097,7 @@
     tiltInput.max=local?'60':'35';
     setTilt(readPreference('hm-camera-tilt'));
     if(!local)camera.yaw=0;
+    if(gpuWanted)gpuControls();
     updateNorthButton();
     worldFallbackAt = performance.now() + 1800;
     drivingSatellite.reset();
@@ -6075,6 +6126,7 @@
       },
     });
     setupMultiplayer();
+    gpuToggle.disabled=googleOnly;
     setupSatelliteOverlays();
     const savedMode = readPreference('hm-drive-imagery');
     if (googleOnly) {
@@ -6715,6 +6767,237 @@
     return nearest;
   }
 
+  // GPU mode reads the same indexed geography as physics. It never requests a
+  // second simulation or expands the server's field of interest.
+  const perspective=window.Perspective;
+  let renderScale=perspective.resolutionControl();
+  const gpuToggle=byId('gpuCamera');
+  let gpuWanted=false,gpuVisible=false,eyeDistance=0,previousBackground=null;
+  let previousFollow=false,photoKey='',gpuHeightFactor=1;
+  const photoIds=new WeakMap();
+  let photoSerial=0;
+  const gpuTerrain=(x,y)=>(groundHeight(x,y)??0)*gpuHeightFactor/metersPerUnit;
+  const gpu=window.GpuWorld.create(canvas,{
+    mobile:compactTouch,height:gpuTerrain,tile:gpuTile,
+    get detail(){return graphics===graphicsProfiles.detail;},
+    failure(){
+      if(!gpuWanted)return;
+      setGpu(false);
+      showActivityNotice('WebGL 2 недоступен. Восстановлен обычный вид.');
+    }
+  });
+  function gpuSupported(){
+    return !googleOnly && !survivalWorld && !battleUI.state && !crossing &&
+      !races.teleportLocked() && !streetGame()?.kind &&
+      (playerMode==='car'||playerMode==='foot');
+  }
+  function gpuAllowed(){return gpuWanted && canOrbit() && gpuSupported();}
+  function gpuControls(){
+    tiltInput.max=canOrbit()?(gpuWanted?'85':'60'):'35';
+    tiltInput.disabled=!gpuWanted && depthSelect.value==='flat';
+    depthSelect.disabled=gpuWanted;
+    gpuToggle.checked=gpuWanted;
+    gpuToggle.disabled=googleOnly;
+    setTilt(gpuWanted?(readPreference('hm-gpu-tilt')??78):readPreference('hm-camera-tilt'));
+    updateNorthButton();
+  }
+  function setGpu(enable) {
+    if(enable && !gpuSupported()){
+      gpuToggle.checked=false;
+      showActivityNotice('Перспектива доступна на локальном фоне в поездке и исследовании.');
+      return;
+    }
+    if(enable && !gpu.available()){
+      gpuToggle.checked=false;
+      showActivityNotice('WebGL 2 недоступен. Восстановлен обычный вид.');
+      return;
+    }
+    if(enable===gpuWanted)return;
+    finishTilt({});
+    gpuWanted=enable;
+    if(enable){
+      previousFollow=followCamera.checked;
+      followCamera.checked=true;
+      if(!canOrbit()){
+        previousBackground=imageryMode;
+        imageryMode=imageryModeInput.value='vector';
+        syncImagerySettings();
+      }
+    }else{
+      gpu.release();
+      canvas.style.opacity='';
+      gpuVisible=false;
+      followCamera.checked=previousFollow;
+      if(previousBackground){
+        imageryMode=imageryModeInput.value=previousBackground;
+        previousBackground=null;
+        syncImagerySettings();
+      }
+    }
+    renderScale=perspective.resolutionControl();
+    manualUntil=eyeDistance=0;
+    camera.initialized=false;
+    gpuControls();
+    resetFrameStats();
+  }
+  gpuToggle.addEventListener('change',()=>setGpu(gpuToggle.checked));
+  function gpuTile(mesh,{x,y,size},frame,preview) {
+    const box={left:x,top:y,right:x+size,bottom:y+size};
+    const near=size===256;
+    const pixels=preview?96:near?(frame.fast?512:1024):frame.fast?256:512;
+    const image=document.createElement('canvas');
+    image.width=image.height=pixels;
+    const pen=image.getContext('2d',{alpha:false}),scale=pixels/size;
+    pen.setTransform(scale,0,0,scale,-x*scale,-y*scale);
+    pen.fillStyle=locations.locate(x+size/2,y+size/2)?.ground==='sand'?'#b5a078':terrainPatterns.ground;
+    pen.fillRect(x,y,size,size);
+    paintRaster(pen,landCover,x,y,x+size,y+size);
+    if(preview) {
+      for(const layer of frame.photos)paintRaster(pen,layer,x,y,x+size,y+size);
+      return image;
+    }
+    const oldSeed=seed;
+    seed=170581+Math.abs(tileKey(columnAt(x),rowAt(y)))*12227;
+    paintLand(pen,x,y,size);
+    seed=oldSeed;
+    for(const layer of frame.photos)paintRaster(pen,layer,x,y,x+size,y+size);
+    if(!frame.photos.length || satelliteOverlays.roads)paintRoadTile(pen,{segments:lineworkIn(box)});
+    const owns=b=>b.x>=x && b.x<x+size && b.y>=y && b.y<y+size;
+    if(!frame.photos.length || satelliteOverlays.buildings)for(const b of localBuildings(box)){
+      if(!owns(b))continue;
+      const shade=b.color||roofs[Math.abs(b.variant||0)%roofs.length];
+      mesh.building(lightRings(b),buildingSides(b),buildingMetres(b)/metersPerUnit,gpuTerrain,shade,b.variant,near);
+    }
+    if(near){
+      const props=new Set();
+      useTiles(x,y,x+size,y+size,t=>{for(const p of t.props)if(owns(p))props.add(p);},false);
+      for(const p of props)mesh.actor(p,gpuTerrain,true);
+      if(!frame.photos.length || satelliteOverlays.trees){
+        for(let i=columnAt(x);i<=columnAt(x+size-.001);i++)for(let j=rowAt(y);j<=rowAt(y+size-.001);j++){
+          for(const tree of treesForTile(i,j)){
+            if(!owns(tree))continue;
+            mesh.tree(tree.x,tree.y,gpuTerrain(tree.x,tree.y),tree.size,tree.variant);
+          }
+        }
+      }
+    }
+    return image;
+  }
+  function cameraClearance(target,dir,length) {
+    const x=target.x+dir[0]*length,y=target.y+dir[1]*length;
+    const nearby=localBuildings({left:Math.min(x,target.x)-1,right:Math.max(x,target.x)+1,
+      top:Math.min(y,target.y)-1,bottom:Math.max(y,target.y)+1});
+    const houses=[];
+    for(const b of nearby) {
+      let high=-Infinity;
+      for(const e of buildingSides(b))high=Math.max(high,gpuTerrain(e.x,e.y));
+      houses.push({rings:lightRings(b),top:high+buildingMetres(b)/metersPerUnit});
+    }
+    const trees=visibleTrees({left:Math.min(x,target.x)-6,right:Math.max(x,target.x)+6,
+      top:Math.min(y,target.y)-6,bottom:Math.max(y,target.y)+6},photoKey!=='');
+    return perspective.limitEye(target,dir,length,gpuTerrain,houses,window.DriveGeography.rayBuilding,trees);
+  }
+  function gpuActors(cam,dt,now) {
+    const list=[];
+    function add(p,color,model,foot=false,lights=false,brake=false) {
+      if(!p||!Number.isFinite(p.x+p.y)||!cam.sees(p.x-cam.x,p.y-cam.y,7))return;
+      const spec=carModels[model]||carModels.vaz;
+      const type=foot?'foot':p.transport||p.type||'car';
+      list.push({x:p.x,y:p.y,angle:p.angle||0,type,altitude:p.altitude,
+        color:color||p.color||window.WorldActors.types[type]?.color,
+        length:spec.lengthM/metersPerUnit,width:spec.widthM/metersPerUnit,tall:/suv/i.test(spec.bodyStyle),
+        stride:foot?walkCycle(p):0,lights,brake});
+    }
+    const person=(p,color)=>add(p,color,null,true);
+    if(survey){
+      paintSurveyActors(now,survey.pose,cam.box,dt,(p,type)=>add(p,p.color,p.model,type==='foot',p.driver&&!p.headlightsOff));
+      return list;
+    }
+    const focus=activeActor(),inSight=updateVisibility(focus)?worldSight.contains:allVisible;
+    for(const v of traffic.vehicles)if(inSight(v))add(v,v.color,v.model,false,true);
+    worldActors.draw(view,cam.box,dt,inSight,null,(v,npc)=>{
+      if(npc)person(v,window.WorldActors.types[v.type].color);
+      else add(v,v.color,v.model,false,v.npcDriver&&!v.headlightsOff);
+    });
+    if(!exploring){
+      paintStreetPedestrians(cam.box,dt,inSight,person);
+      for(const p of ammoSupplyMap?.points||[]){
+        if(Math.abs(p.x-cam.x)<=cam.radius && Math.abs(p.y-cam.y)<=cam.radius && inSight(p))
+          list.push({type:'crate',x:p.x,y:p.y});
+      }
+    }
+    for(const npc of npcReactions)if(inSight(npc))person(npc,'#bd9c7f');
+    const time=worldClock.now(now);
+    for(const player of multiplayerPlayers.values()){
+      if(player.marker||player.health===0||player.mode==='passenger')continue;
+      const pose=player.drawPose||player;
+      if(player.track)player.track.sample(player.playback.sample(time),pose);
+      if(!inSight(pose))continue;
+      add({...player,...pose},player.color,player.model,player.mode==='foot',!player.headlightsOff);
+    }
+    if(!ownedVehicle?.driver || ownedVehicle.driver===multiplayerId) {
+      if(personalCar)add(personalCar.pose,personalCar.color,personalCar.model);
+      else if(playerMode==='foot')add(car,carColor,selectedCar);
+    }
+    // When pinned against a wall, keep the near plane out of the player's
+    // model. The exterior returns as soon as the camera has backed away.
+    const clearance=playerMode==='foot' ? .63 : 2.55;
+    if(playerHealth>0 && cam.length>clearance)add(focus,carColor,selectedCar,playerMode==='foot',!focus.headlightsOff,action('brake'));
+    return list;
+  }
+  function gpuScene(p,dt,now,sun,conditions,lighting) {
+    gpuHeightFactor=Number(heightFactor.value);
+    const cam=perspective.frame(p,viewportWidth,viewportHeight,gpuTerrain,
+      {limit:survey?null:cameraClearance,previous:survey?0:eyeDistance,dt,fog:conditions.fogVisual});
+    if(!survey)eyeDistance=cam.length;
+    const fast=compactTouch||graphics===graphicsProfiles.performance;
+    const images={box:cam.box,network:!survey||!survey.trip,metersPerPixel:metersPerUnit/p.zoom};
+    if(imageryMode==='archive')localImagery.update([images]);
+    const photos=imageryMode==='archive'?localImagery.ready(images):[];
+    const key=photos.map(layer=>{
+      if(!photoIds.has(layer.image))photoIds.set(layer.image,++photoSerial);
+      return photoIds.get(layer.image);
+    }).join(',');
+    if(key!==photoKey){photoKey=key;gpu.invalidate();}
+    const style=[fast,gpuHeightFactor,imageryMode,satelliteOverlays.buildings,satelliteOverlays.roads,satelliteOverlays.trees].join('/');
+    const focus=activeActor();
+    const scale=graphics===graphicsProfiles.detail?1:Math.min(fast ? .8 : 1,renderScale(dt,!survey && !document.hidden));
+    const frame={camera:cam,height:Math.max(1,Math.round(canvas.height*scale)),width:Math.max(1,Math.round(canvas.width*scale)),
+      daylight:sun,lighting,scale,
+      lamp:!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?focus:null,
+      fast,style,photos,span:cam.span};
+    if(!gpu.render(frame,gpuActors(cam,dt,now)))return null;
+    gpuVisible=true;
+    terrainMesh.render(false);
+    view.setTransform(1,0,0,1,0,0);
+    view.clearRect(0,0,canvas.width,canvas.height);
+    return cam;
+  }
+  function gpuEffects(cam,dt) {
+    view.save();view.setTransform(ratio,0,0,ratio,0,0);
+    for(let i=particles.length-1;i>=0;i--){
+      const p=particles[i];p.life-=dt;
+      if(p.life<=0){particles.splice(i,1);continue;}
+      p.x+=p.dx*dt;p.y+=p.dy*dt;p.radius+=dt*1.7;
+      const pos=cam.screen(p,p.radius*.6);
+      if(!pos.visible)continue;
+      view.fillStyle='rgba(209,191,150,'+p.life*.4+')';
+      view.beginPath();view.arc(pos.x,pos.y,p.radius*cam.zoom,0,tau);view.fill();
+    }
+    for(let i=visibleShots.length-1;i>=0;i--){
+      const shot=visibleShots[i];shot.life-=dt;
+      if(shot.life<=0){visibleShots.splice(i,1);continue;}
+      if(!exploring&&!worldSight.contains(shot))continue;
+      const point=t=>cam.screen({x:shot.x+Math.cos(shot.angle)*t,y:shot.y+Math.sin(shot.angle)*t},1);
+      const a=point(0),b=point(shot.length);
+      if(a.visible&&b.visible){
+        view.strokeStyle='#ffdc94';view.lineWidth=1.5;
+        view.beginPath();view.moveTo(a.x,a.y);view.lineTo(b.x,b.y);view.stroke();
+      }
+    }
+    view.restore();
+  }
+
   const showFrameStats = byId('showFrameStats'), frameStats = byId('frameStats');
   const meter = window.FrameMeter.create();
   showFrameStats.checked = readPreference('hm-frame-stats') === 'on';
@@ -6736,6 +7019,7 @@
     } else if (sample) {
       frameStats.textContent = sample.fps+' FPS · P95 '+sample.p95+' мс'+(mode==='idle'?' · покой':'');
     }
+    if(sample!==undefined && gpuVisible && gpu.stats)frameStats.textContent+=' · 3D '+Math.round(gpu.stats.triangles/1000)+' тыс. △ · '+gpu.stats.mb+' МБ · '+Math.round(gpu.stats.scale*100)+'%';
     frameStats.hidden = false;
   }
 
@@ -6764,7 +7048,10 @@
     const reach = clamp(19 + speed * 0.38, 19, 52);
     const localBox = { left: focus.x - reach, top: focus.y - reach, right: focus.x + reach, bottom: focus.y + reach };
     const scan=survey?.pose;
+    const scanSpan=scan?Math.max(viewportWidth,viewportHeight)/scan.zoom:0;
+    const radius=clamp(scanSpan*.8,420,1600);
     const remoteBox=scan && !survey.trip && !survey.returning && scan.zoom>0.15 ?
+      gpuAllowed()?{left:scan.x-radius,right:scan.x+radius,top:scan.y-radius,bottom:scan.y+radius}:
       flightMath.bounds(scan,Math.min(viewportWidth,3200*scan.zoom),Math.min(viewportHeight,3200*scan.zoom)) : null;
     const mapDetails = remoteBox || (mapOpen && !survey && overviewImageryView && (overviewArea !== locations.primary || overviewImageryView.metersPerPixel <= 8) ? overviewImageryView.box : null);
     if (pendingMapPoint && !pendingDeparture && detailAround(pendingMapPoint.clicked, pendingMapPoint.radius)) {
@@ -6864,6 +7151,7 @@
       const moon = sun.night > 0 ? window.WeatherView.moonlight(worldTime, lat, lon).intensity : 0;
       atmosphere.paint(view, { width: viewportWidth, height: viewportHeight, ratio, dt }, conditions, sun,
         Number(weatherEffects.value) / 100, graphics.particles * (calmCamera.checked ? 0.35 : 1), moon, (ctx, darkness, fixtures, urbanGlow) => {
+          if(gpuVisible)return;
           headlamps.sort((a, b) => distance(a.x, a.y, sceneFocus.x, sceneFocus.y) - distance(b.x, b.y, sceneFocus.x, sceneFocus.y));
           const localHour = Number(timeLabel.textContent.slice(0, 2));
           const outage=survivalWorld?.outage;
@@ -6880,7 +7168,7 @@
       const self = survivalWorld?.self;
       const walking = playerMode === 'foot' && !passenger && !self?.vehicle && !self?.airborne &&
         (self?.health ?? playerHealth) > 0;
-      if (walking && byId('showOutline').checked && camera.zoom < 16) {
+      if (walking && byId('showOutline').checked && (gpuVisible?driveView.zoom:camera.zoom) < 16) {
         const {x,y}=driveView.screen(sceneFocus);
         view.save();
         view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
@@ -6892,7 +7180,7 @@
         view.beginPath(); view.moveTo(15,0); view.lineTo(8,-4); view.lineTo(8,4); view.closePath();
         view.fillStyle='#ffbd73'; view.fill(); view.strokeStyle='#0c1920'; view.stroke();
         view.restore();
-      } else if (!walking && sun.night>0.1 && byId('showOutline').checked && !visionMode) {
+      } else if (!gpuVisible && !walking && sun.night>0.1 && byId('showOutline').checked && !visionMode) {
         const scale=camera.zoom;
         const {x,y}=driveView.screen(sceneFocus);
         const span=playerMode==='car'?2.65:1;
@@ -6931,7 +7219,7 @@
       }
     }
 
-    projectGround(projectTerrain && !mapOpen,driveView.plane,camera,camera.yaw,drivingSatellite.active || googleDriving.active,now);
+    if(!gpuVisible)projectGround(projectTerrain && !mapOpen,driveView.plane,camera,camera.yaw,drivingSatellite.active || googleDriving.active,now);
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
@@ -7090,6 +7378,9 @@
       if (event.code === 'KeyL') toggleDriveControl('headlights');
       if (event.code === 'KeyK') toggleDriveControl('engine');
     }
+    if(!mapOpen && !settingsOpen && inventoryPanel.hidden && !event.repeat && event.code==='KeyP') {
+      event.preventDefault();setGpu(!gpuWanted);return;
+    }
     if(!mapOpen && !settingsOpen && inventoryPanel.hidden && canOrbit() && !event.repeat) {
       if(event.code==='Home') { event.preventDefault();faceNorth();return; }
       if(event.code==='KeyY') {
@@ -7236,7 +7527,7 @@
     canvas.classList.remove('tilting');
     if(drag.moved) {
       manualUntil=performance.now()+2000;
-      if(!tiltInput.disabled)storePreference('hm-camera-tilt',tiltInput.value);
+      if(!tiltInput.disabled)storePreference(gpuWanted?'hm-gpu-tilt':'hm-camera-tilt',tiltInput.value);
     } else if(drag.touch && event.type==='pointerup' && playerMode==='foot' &&
         !mapOpen && !settingsOpen && !gameMenu.open && inventoryPanel.hidden) {
       // Defer a touchscreen tap until we know it wasn't a camera drag.
@@ -7756,6 +8047,10 @@
     }
   });
   imageryModeInput.addEventListener('change', () => {
+    if(gpuWanted && !['vector','archive'].includes(imageryModeInput.value)){
+      previousBackground=null;
+      setGpu(false);
+    }
     imageryMode = imageryModeInput.value;
     storePreference(googleOnly ? 'hm-drive-google-imagery' : 'hm-drive-imagery', imageryMode);
     syncImagerySettings();

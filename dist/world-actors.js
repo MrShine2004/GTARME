@@ -783,8 +783,8 @@
       ctx.restore();
     }
 
-    function draw(ctx, view, dt = 0, inSight = () => true, atHeight) {
-      for (const site of runways) drawRunway(ctx, site, view);
+    function draw(ctx, view, dt = 0, inSight = () => true, atHeight, collect) {
+      if(!collect) for (const site of runways) drawRunway(ctx, site, view);
       for (const site of interactiveSites()) {
         if (active?.id === site.id || !within(site, view, 45)) continue;
         if (!site.shared) prepareSite(site);
@@ -800,6 +800,10 @@
           item = { ...site, ...draw };
         }
         if ((isNpc(site.type) || site.npcDriver) && !inSight(item)) continue;
+        if(collect){
+          if(!isNpc(site.type)||!site.shared)collect(item,isNpc(site.type));
+          continue;
+        }
         if (isNpc(site.type)) {
           if (!site.shared) {
             if (drawGuide) drawGuide(item,types[site.type].color);
@@ -813,7 +817,7 @@
         }
         if (nearby?.id===site.id || !site.traffic && !site.npcDriver) drawSiteLabel(ctx, item);
       }
-      if (active && within(active, view, 18)) {
+      if (!collect && active && within(active, view, 18)) {
         if (active.type === 'van') vanLights?.(active);
         drawTransport(ctx, active, true, atHeight, gradeAt);
       }

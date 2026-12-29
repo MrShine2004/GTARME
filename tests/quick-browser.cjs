@@ -83,6 +83,58 @@ async function main() {
       console.log('Live weather in game',await evaluate("weatherStatus.textContent"));
     }
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if (process.env.QUICK_GPU) {
+      const key=async code=>{
+        for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,code,key:code.slice(3).toLowerCase()});
+      };
+      const ready="gpuCamera.checked && window.gpuWorld && !gpuWorld.hidden";
+      const checkGL=async()=>{
+        const status=await evaluate(`(()=>{
+          const gl=gpuWorld.getContext('webgl2');
+          return [gl.isContextLost(),gl.getError(),gl.drawingBufferWidth,gl.drawingBufferHeight];
+        })()`);
+        assert.deepEqual(status.slice(0,2),[false,0]);
+        assert(status[2]>0 && status[3]>0);
+      };
+      const original=await evaluate('[cameraTilt.value,followCamera.checked,imageryMode.value]');
+      await key('KeyP');
+      await until(()=>evaluate(ready));
+      await checkGL();
+      assert.equal(await evaluate('cameraTilt.max'),'85');
+      await metrics(1080,640);
+      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await command('Input.dispatchMouseEvent',{type:'mousePressed',x:405,y:414,button:'right',buttons:2,clickCount:1});
+      await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:550,y:118,button:'right',buttons:2});
+      await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:550,y:118,button:'right',clickCount:1});
+      await until(()=>evaluate("cameraTilt.value==='85'"));
+      await key('KeyM');
+      await until(()=>evaluate("!surveyPanel.hidden && surveyInfo.textContent.includes('км')"));
+      await evaluate("for(let i=0;i<5;i++)surveyOut.click()");
+      await until(()=>evaluate('gpuWorld.hidden && !surveyPanel.hidden'));
+      await key('KeyM');
+      await until(()=>evaluate(ready+' && surveyPanel.hidden'));
+      await checkGL();
+      // Verify gameplay keeps advancing in the new renderer.
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:'w',code:'KeyW'});
+      await until(()=>evaluate("Number(speedValue.textContent)>0"),15000);
+      await command('Input.dispatchKeyEvent',{type:'keyUp',key:'w',code:'KeyW'});
+      await checkGL();
+      await key('KeyP');
+      await until(()=>evaluate('gpuWorld.hidden && !gpuCamera.checked'));
+      assert.deepEqual(await evaluate('[cameraTilt.value,followCamera.checked,imageryMode.value]'),original);
+      await key('KeyP');
+      await until(()=>evaluate(ready));
+      await checkGL();
+      const lost=await evaluate(`(()=>{
+        const ext=gpuWorld.getContext('webgl2').getExtension('WEBGL_lose_context');
+        if(ext)ext.loseContext();
+        return !!ext;
+      })()`);
+      if(lost)await until(()=>evaluate("gpuWorld.hidden && !gpuCamera.checked && cameraTilt.max==='60'"));
+      assert.equal(errors.length,0);
+      console.log('GPU camera, resize, 85 degrees, M, region, return, toggle OK. Context loss tested:',lost);
+      return;
+    }
     if(process.env.QUICK_SURVEY) {
       const key=async(code,modifiers=0)=>{
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:code.slice(3).toLowerCase(),code,modifiers});
