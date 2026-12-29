@@ -4,12 +4,18 @@
   const alwaysVisible = () => true;
   const tracerDuration = 160;
 
-  function paintTracer(ctx, point, length, progress) {
+  function tracerSegment(length, progress) {
     if (!(length > 0) || progress < 0 || progress > 1) return;
-    const cos = Math.cos(point.angle), sin = Math.sin(point.angle);
     const muzzle = Math.min(0.65, length * 0.45);
     const head = muzzle + (length - muzzle) * progress;
     const tail = Math.max(muzzle, head - 3.2);
+    return {tail,head};
+  }
+  function paintTracer(ctx, point, length, progress) {
+    const segment=tracerSegment(length,progress);
+    if(!segment)return;
+    const {head,tail}=segment;
+    const cos = Math.cos(point.angle), sin = Math.sin(point.angle);
     ctx.beginPath();
     ctx.moveTo(point.x + cos * tail, point.y + sin * tail);
     ctx.lineTo(point.x + cos * head, point.y + sin * head);
@@ -299,5 +305,5 @@
     ctx.restore();
   }
 
-  window.SurvivalView = { exterior, paintModifications, paintStoreSurface, paintTracer };
+  window.SurvivalView = { exterior, paintModifications, paintStoreSurface, paintTracer, tracerSegment };
 })();

@@ -111,6 +111,7 @@ test('HTTP weapons share ammo, injuries, reactions and witness calls across clie
   const [fired] = response.shots.filter(({ weapon }) => weapon === 'pistol');
   assert(fired && fired.length < 28);
   assert.equal(fired.sound, 'pistol');
+  assert.equal(fired.sourceId, shooter.id);
   assert.equal(response.combat.rounds, 7);
   assert.equal((await fire(shot.point, 1)).combat.rounds, 7, 'duplicate fire leaves ammo untouched');
   const injured = response.pedestrians.find(({ id }) => id === shot.target.id);

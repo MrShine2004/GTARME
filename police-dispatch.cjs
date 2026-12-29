@@ -246,7 +246,7 @@ class PoliceDispatch {
     call.nextShot = now + 2100;
     wanted.nextShot = now + (wanted.level === 5 ? 950 : wanted.level === 4 ? 1350 : 2100);
     const angle = Math.atan2(suspect.y - from.y, suspect.x - from.x);
-    this.onAttack({ x: from.x, y: from.y, angle }, call.offender, suspect, now, 'pistol');
+    this.onAttack({ id:from.id, x: from.x, y: from.y, angle }, call.offender, suspect, now, 'pistol');
   }
 
   follow(call, unit, suspect, now, level = 1) {
@@ -377,6 +377,7 @@ class PoliceDispatch {
     const available = live && suspect.mode === 'foot';
     const visible = available && distance(unit, suspect) <= searchLimit && gap <= seeRange &&
       this.area.wall(officer.x, officer.y, angle, gap) === null;
+    officer.held = visible && wanted.level >= 4 ? 'pistol' : null;
     if (!visible) {
       call.nearSince = null;
       officer.phase = 'searching';
@@ -413,7 +414,7 @@ class PoliceDispatch {
   hit(officer, offender, shot, now, damage = 1) {
     if (!officer.health) return;
     officer.health = Math.max(0, officer.health - damage);
-    if (officer.health === 0) Object.assign(officer, { phase: 'down', speed: 0 });
+    if (officer.health === 0) Object.assign(officer, { phase: 'down', speed: 0, held: null });
     this.report(officer.id, shot, now, offender);
     if (!officer.health) {
       const wanted = this.wanted.get(offender);

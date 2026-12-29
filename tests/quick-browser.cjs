@@ -76,6 +76,31 @@ async function main() {
           Object.defineProperty(window,'YandexImagery',{value:api});
         }});`});
     await metrics(390,844);
+    // Observe both real renderers. Record transient draws between CDP polls.
+    const combatProbe=`
+      window.streetProbe={attacks:[],traces:0};
+      Object.defineProperty(window,'GpuWorld',{configurable:true,set(api){
+        const create=api.create;
+        api.create=(...args)=>{
+          const gpu=create(...args), render=gpu.render;
+          gpu.render=(frame,actors)=>{
+            const ok=render(frame,actors);
+            if(ok){
+              const {camera}=frame;
+              streetProbe.near=actors.filter(a=>a.type==='foot' && Math.hypot(a.x-camera.x,a.y-camera.y)<12)
+                .map(p=>[p.held||'fists',p.flashlightOn]);
+              for(const a of actors){
+                if(a.type==='trace')streetProbe.traces++;
+                if(a.attack && !streetProbe.attacks.includes(a.attack.weapon))streetProbe.attacks.push(a.attack.weapon);
+              }
+            }
+            return ok;
+          };
+          return gpu;
+        };
+        Object.defineProperty(window,'GpuWorld',{value:api});
+      }});`;
+    if(process.env.QUICK_COMBAT)await command('Page.addScriptToEvaluateOnNewDocument',{source:combatProbe});
     await command('Page.navigate',{url});
     await until(()=>evaluate("document.querySelector('#multiplayerStatus.is-online')!==null"));
     if (process.env.QUICK_WEATHER) {
@@ -83,6 +108,53 @@ async function main() {
       console.log('Live weather in game',await evaluate("weatherStatus.textContent"));
     }
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if(process.env.QUICK_COMBAT){
+      const {targetId}=await command('Target.createTarget',{url:'about:blank',newWindow:true});
+      const {sessionId}=await command('Target.attachToTarget',{targetId,flatten:true});
+      await command('Page.enable',{},sessionId);
+      await command('Runtime.enable',{},sessionId);
+      await command('Page.addScriptToEvaluateOnNewDocument',{source:combatProbe},sessionId);
+      await command('Page.navigate',{url},sessionId);
+      const peer=expr=>evaluate(expr,sessionId);
+      await until(()=>peer("document.querySelector('#multiplayerStatus.is-online')!==null"));
+      assert.notEqual(await peer("sessionStorage.getItem('hm-drive-player-id')"),await evaluate("sessionStorage.getItem('hm-drive-player-id')"));
+      for(const check of [peer,evaluate]){
+        await check("if(!gpuCamera.checked)viewButton.click()");
+        await until(()=>check('window.gpuWorld && !gpuWorld.hidden'));
+      }
+      const both=async expr=>{
+        try{await until(async()=>await evaluate(expr) && await peer(expr),12000);}
+        catch(error){console.log(expr,await evaluate('streetProbe'),await peer('streetProbe'));throw error;}
+      };
+      const tap=async id=>{
+        const point=await evaluate(`(()=>{const b=document.getElementById('${id}').getBoundingClientRect();
+          return {x:b.x+b.width/2,y:b.y+b.height/2};})()`);
+        assert(point.x>0 && point.x<390 && point.y>0 && point.y<844,id+' is visible on mobile');
+        await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+        await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      };
+      await evaluate('vehicleToggle.click()');
+      await both("streetProbe.near.some(([item])=>item==='pistol')");
+      await evaluate("lightToggle.click()");
+      await both("streetProbe.near.some(([item,light])=>item==='pistol' && light)");
+      await shot('combat-foot');
+      await tap('touchFire');
+      await both("streetProbe.attacks.includes('pistol') && streetProbe.traces>0");
+      await sleep(350);
+      const counts=await Promise.all([evaluate('streetProbe.traces'),peer('streetProbe.traces')]);
+      for(const weapon of ['bat','fists']){
+        await tap('touchSwap');
+        await both(`streetProbe.near.some(([item])=>item==='${weapon}')`);
+        await sleep(650);
+        await tap('touchFire');
+        await both(`streetProbe.attacks.includes('${weapon}')`);
+      }
+      assert.deepEqual(await Promise.all([evaluate('streetProbe.traces'),peer('streetProbe.traces')]),counts);
+      for(const check of [peer,evaluate])assert.equal(await check("gpuWorld.getContext('webgl2').getError()"),0);
+      assert.deepEqual(errors,[]);
+      console.log('Two street clients: torch with pistol, shots, bat and fists, mobile swap and fire OK');
+      return;
+    }
     if(process.env.QUICK_FULLSCREEN){
       await command('Page.bringToFront');
       const state=async on=>{

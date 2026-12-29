@@ -367,7 +367,17 @@
       const {x,y,angle=0,color='#547892'}=obj;
       const pedestrian=obj.type==='foot',h=terrain(x,y)+(obj.altitude||0);
       const c=Math.cos(angle),s=Math.sin(angle);
-      const pitch=pedestrian?0:(terrain(x+c,y+s)-terrain(x-c,y-s))/2;
+      if(obj.type==='trace'){
+        const l=obj.length;
+        if(!(l>0))return;
+        const rise=terrain(x+l*c,y+l*s)-h;
+        const p=(u,v,z)=>[x+u*c-v*s,y+u*s+v*c,h+1.31+z+rise*(u/l)];
+        this.body((u,v,z)=>p(u+l/2,v,z),l,.042,-.021,.042,'#ffd382',4);
+        const tip=Math.min(l,.27);
+        this.body((u,v,z)=>p(u+l-tip/2,v,z),tip,.061,-.03,.06,'#fff2c6',4);
+        return;
+      }
+      const pitch=pedestrian&&!obj.down?0:(terrain(x+c,y+s)-terrain(x-c,y-s))/2;
       const roll=pedestrian?0:(terrain(x-s,y+c)-terrain(x+s,y-c))/2;
       const local=(dx=0,dy=0)=>(u,v,z)=>[x+(u+dx)*c-(v+dy)*s,y+(u+dx)*s+(v+dy)*c,h+z+(u+dx)*pitch+(v+dy)*roll];
       const body=local();
@@ -422,6 +432,12 @@
         return;
       }
       if(pedestrian) {
+        if(obj.down){
+          this.body(local(.29),.72,.47,.02,.28,color,0,[.92,.88,0]);
+          this.body(local(.77),.28,.25,.02,.24,'#aa8064');
+          for(const side of [-1,1])this.body(local(-.46,side*.146),.83,.173,.01,.16,'#334354');
+          return;
+        }
         if(far){this.body(body,0.42,0.48,0,1.7,color);return;}
         const stride=obj.stride||0;
         const bob=.035*Math.abs(stride)/.29,skin='#d3a27b';
@@ -443,6 +459,17 @@
         band(temple,hair,'#43332b');
         band(hair,ring(.03,1.77,0,0),'#362925');
         this.body(local(-.045),.14,.17,1.54+bob,.113,'#43332b');
+        const uniform=obj.role==='police'||obj.role==='security',worker=obj.role==='worker';
+        if(uniform||worker){
+          const cap=worker?'#e4ad43':obj.role==='police'?'#243552':'#333f42';
+          this.body(local(.029),.293,.266,1.681+bob,.125,cap,0,[.84,.92,0]);
+          this.body(local(.17),.16,.228,1.69+bob,.026,cap);
+          this.body(local(.01),.31,.45,.96+bob,.065,worker?'#fbd375':'#192737');
+          if(uniform)this.body(local(.166,-.089),.034,.074,1.27+bob,.086,'#d7bc71');
+        }
+        const weapon=obj.held==='pistol'||obj.held==='bat'?obj.held:null;
+        const progress=obj.attack?.weapon===(weapon||'fists')?obj.attack.progress:null;
+        const punch=!weapon && progress!=null;
         for(const side of [-1,1]) {
           const step=side*stride,lift=Math.max(0,step)*.33;
           const knee=step*.5+lift+.023,elbow=.015-step*.48,hand=.076-step*.86;
@@ -450,8 +477,37 @@
           this.body(local(step,leg),.126,.119,.08+lift,.36-lift*.58,'#314055',0,[1.32,1.2,knee-step]);
           this.body(local(knee,leg),.166,.149,.44+lift*.42,.4+bob-lift*.42,'#39495b',0,[1.22,1.18,-knee]);
           this.body(local(step+.055,leg),.271,.145,lift,.113,'#222831',0,[.84,.85,-.02]);
-          if(side===1 && obj.flashlightOn){
-            // Hold the lamp steady in the right hand while the left swings.
+          if(side===1 && (weapon||punch)){
+            const gun=weapon==='pistol',swing=progress==null?0:Math.sin(progress*Math.PI);
+            const kick=gun && progress!=null?(1-progress)**3:0;
+            const hx=gun ? .518-kick*.08 : .29+.37*swing;
+            const hz=(gun?1.217+kick*.08:1.021+.17*swing)+bob;
+            const hy=gun ? .046 : .179;
+            // Shift the forearm across the chest so the barrel is on the
+            // gameplay centre line, even with a torch in the other hand.
+            const elbow=gun ? .256 : .11+.17*swing;
+            this.body(local(elbow,arm),.144,.136,1.037+bob,.34,color,0,[1.15,1.08,.015-elbow]);
+            const forearm=(u,v,z)=>{
+              const t=u+.5;
+              return body(elbow+t*(hx-elbow),arm+t*(hy-arm)+v,1.091+bob+t*(hz-1.091-bob)+z);
+            };
+            this.body(forearm,1,.115,-.056,.112,color);
+            this.body(local(hx,hy),.127,.11,hz-.062,.124,skin);
+            if(gun){
+              this.body(local(hx,hy),.073,.063,hz-.088,.19,'#19252c',0,[1,1,.024]);
+              this.body(local(hx+.06,hy),.237,.072,hz+.052,.078,'#29323d');
+              this.body(local(hx+.058,hy),.219,.068,hz+.125,.019,'#77838b');
+              if(kick>.39)this.body(local(hx+.238,hy),.113,.104,hz+.04,.105,'#ffb44d',4);
+            }else if(weapon==='bat'){
+              const a=progress==null ? .32 : .32+1.54*swing;
+              const sin=Math.sin(a),cos=Math.cos(a);
+              const bat=(u,v,z)=>body(hx+sin*z+cos*u,hy+v,hz+cos*z-sin*u);
+              this.body(bat,.044,.044,-.13,.32,'#553c2c');
+              this.body(bat,.047,.047,.19,.51,'#cd995d',0,[1.63,1.63,0]);
+            }
+            continue;
+          }
+          if(side===(weapon||punch?-1:1) && obj.flashlightOn){
             this.body(local(.19,arm),.143,.136,1.076+bob,.308,color,0,[1.15,1.13,-.17]);
             this.body(local(.35,arm),.32,.119,1.078+bob,.126,color,0,[.94,1.02,.022]);
             this.body(local(.524,arm),.11,.101,1.102+bob,.113,skin);

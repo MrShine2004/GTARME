@@ -3691,6 +3691,9 @@
   let satelliteScene = false;
   function paintScene(dt, sun, direct = 0, cameraElapsed = dt) {
     visibleNames.length = 0;
+    for(let i=visibleShots.length-1;i>=0;i--){
+      if((visibleShots[i].life-=dt)<=0)visibleShots.splice(i,1);
+    }
     headlamps.length = 0;
     headlightStrength = sun ? clamp(sun.night * 1.05 + (1 - direct) * 0.20, 0, 1) : 0;
     const center = Math.min(viewportWidth, viewportHeight);
@@ -3914,11 +3917,6 @@
     }
     for (let index = visibleShots.length - 1; index >= 0; index--) {
       const shot = visibleShots[index];
-      shot.life -= dt;
-      if (shot.life <= 0) {
-        visibleShots.splice(index, 1);
-        continue;
-      }
       if (!inSight(shot)) continue;
       if (!shot.melee) {
         window.SurvivalView.paintTracer(view, shot, shot.length, 1 - shot.life / 0.16);
@@ -5757,7 +5755,7 @@
       const me=activeActor();
       if(playerHealth>0 && me.x>=box.left && me.x<=box.right && me.y>=box.top && me.y<=box.bottom) {
         if(collect){
-          if(playerMode==='car'||playerMode==='foot')collect({...me,color:carColor,model:selectedCar,driver:true,flashlightOn},playerMode);
+          if(playerMode==='car'||playerMode==='foot')collect({...me,color:carColor,model:selectedCar,driver:true,flashlightOn,held:streetCombat?.weapon},playerMode);
           return;
         }
         if(playerMode==='car')paintVehicle(car,{color:carColor,model:selectedCar,headlights:!car.headlightsOff});
@@ -7156,7 +7154,9 @@
     return canopyWind;
   }
   const suspension={pitch:0,roll:0};
+  const streetAttacks=new Map();
   function gpuActors(cam,dt,now,pose) {
+    streetAttacks.clear();
     headlamps.length=0;
     function sharedBeam(p,type) {
       if(headlightStrength<=.08 || cam.span>325 || Math.abs(cam.x-p.x)>105 || Math.abs(cam.y-p.y)>105)return;
@@ -7177,13 +7177,18 @@
       const track=p.drawPose||p.draw||p;
       const rolling=type==='car' && (p===car || p.driver || p.mode==='car' || p.speed || p.npcDriver)
         && cam.span<=360 && (p.x-cam.x)**2+(p.y-cam.y)**2<=58**2;
+      const down=foot && (p.phase==='down'||p.health===0);
+      const item=foot && !down && (p===pedestrian?streetCombat?.weapon:p.held);
+      const held=item==='pistol'||item==='bat'?item:null;
+      const attack=foot && !down && streetAttacks.get(p===pedestrian?multiplayerId:p.id);
       list.push({x:position.x,y:position.y,angle:position.angle||0,type,altitude:p.altitude,
         color:color||p.color||window.WorldActors.types[type]?.color,
         bodyStyle:spec.bodyStyle,wheelbase:spec.wheelbaseM/metersPerUnit,
         length:spec.lengthM/metersPerUnit,width:spec.widthM/metersPerUnit,tall:/suv/i.test(spec.bodyStyle),
         steering:p.steering||0,rollAngle:rolling?window.GpuGeometry.wheelPhase(track,position,now):0,
         dive:p===car?suspension.pitch:0,lean:p===car?suspension.roll:0,
-        stride:foot?walkCycle(p):0,flashlightOn:foot && (p===pedestrian?flashlightOn:!!p.flashlightOn),lights,brake});
+        stride:foot&&!down?walkCycle(p):0,role:p.role,down,held,attack,
+        flashlightOn:foot && !down && (p===pedestrian?flashlightOn:!!p.flashlightOn),lights,brake});
     }
     const person=(p,color)=>add(p,color,null,true);
     if(survey){
@@ -7194,6 +7199,19 @@
       return list;
     }
     const focus=activeActor(),inSight=updateVisibility(focus)?worldSight.contains:allVisible;
+    // Both views consume the same authoritative reach and animation clock.
+    // Geometry is depth-tested with actors and walls, unlike an overlay line.
+    for(const shot of visibleShots){
+      if(!inSight(shot))continue;
+      const progress=1-shot.life/.16;
+      if(shot.sourceId)streetAttacks.set(shot.sourceId,{weapon:shot.weapon,progress});
+      if(shot.melee)continue;
+      const part=window.SurvivalView.tracerSegment(shot.length,progress);
+      if(!part || part.head<=part.tail)continue;
+      const {x,y,angle}=shot;
+      list.push({type:'trace',x:x+Math.cos(angle)*part.tail,y:y+Math.sin(angle)*part.tail,
+        angle,length:part.head-part.tail});
+    }
     for(const v of traffic.vehicles)if(inSight(v))add(v,v.color,v.model,false,true);
     worldActors.draw(view,cam.box,dt,inSight,null,(v,npc)=>{
       if(npc)person(v,window.WorldActors.types[v.type].color);
@@ -7295,17 +7313,6 @@
       if(!pos.visible)continue;
       view.fillStyle='rgba(209,191,150,'+p.life*.4+')';
       view.beginPath();view.arc(pos.x,pos.y,p.radius*cam.zoom,0,tau);view.fill();
-    }
-    for(let i=visibleShots.length-1;i>=0;i--){
-      const shot=visibleShots[i];shot.life-=dt;
-      if(shot.life<=0){visibleShots.splice(i,1);continue;}
-      if(!exploring&&!worldSight.contains(shot))continue;
-      const point=t=>cam.screen({x:shot.x+Math.cos(shot.angle)*t,y:shot.y+Math.sin(shot.angle)*t},1);
-      const a=point(0),b=point(shot.length);
-      if(a.visible&&b.visible){
-        view.strokeStyle='#ffdc94';view.lineWidth=1.5;
-        view.beginPath();view.moveTo(a.x,a.y);view.lineTo(b.x,b.y);view.stroke();
-      }
     }
     view.restore();
   }

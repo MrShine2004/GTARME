@@ -278,6 +278,46 @@ test('a switched-on torch follows the right hand and facing, without adding dist
   assert.deepEqual(actor(0,true,true),actor(0,false,true));
 });
 
+test('street pedestrians hold their equipment, swing or recoil, and stay down when incapacitated',()=>{
+  const person=props=>{
+    const mesh=new Mesh(0,0);
+    mesh.actor({type:'foot',x:0,y:0,...props},flat);
+    assert(mesh.data.every(Number.isFinite));
+    return mesh.data;
+  };
+  const flash=data=>data.filter((_,i)=>i%stride===9 && data[i]===4).length;
+  const pistol=person({held:'pistol'});
+  const bat=person({held:'bat'});
+  assert.notDeepEqual(pistol,bat);
+  assert.equal(flash(pistol),0);
+  assert(flash(person({held:'pistol',flashlightOn:true}))>0);
+  assert(flash(person({held:'pistol',attack:{weapon:'pistol',progress:.1}}))>0);
+  for(const weapon of ['bat','fists']){
+    const strike=person({held:weapon,attack:{weapon,progress:.5}});
+    assert.notDeepEqual(strike,person({held:weapon}));
+    assert.equal(flash(strike),0);
+  }
+  const down=person({role:'police',down:true,held:'pistol',flashlightOn:true});
+  assert.equal(flash(down),0);
+  assert(down.every((v,i)=>i%stride!==2 || v<=.31));
+  assert.notDeepEqual(person({role:'police'}),person({role:'civilian'}));
+});
+
+test('3D tracer geometry follows the grade and ends at the server-clipped point',()=>{
+  for(const length of [.035,2.4]){
+    const mesh=new Mesh(0,0);
+    mesh.actor({x:0,y:0,type:'trace',length,angle:Math.PI/2},(_,y)=>.2*y);
+    let end=0;
+    for(let i=0;i<mesh.data.length;i+=stride){
+      const y=mesh.data[i+1],z=mesh.data[i+2];
+      assert(y>=-1e-8 && y<=length+1e-8);
+      assert(Math.abs(z-1.31-.2*y)<.04);
+      end=Math.max(y,end);
+    }
+    close(end,length);
+  }
+});
+
 test('wheel UVs rotate without moving tyre contact and both sides face outwards',()=>{
   const shell=phase=>{
     const mesh=new Mesh(0,0);

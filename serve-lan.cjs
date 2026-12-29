@@ -299,7 +299,7 @@ function npcAttack(actor, offender, player, now, weapon) {
   const spec = weaponItems[weapon].weapon;
   receiveCombatHit(player, spec.ammo && inVehicle(player) ? spec.damage * cabinDamage : spec.damage, now);
   combatEffect(actor, now, { length: Math.hypot(player.x - actor.x, player.y - actor.y),
-    weapon, sound: weapon, melee: !spec.ammo });
+    sourceId: actor.id, weapon, sound: weapon, melee: !spec.ammo });
 }
 
 const cabinDamage = 0.65;
@@ -357,7 +357,7 @@ function acceptCombat(data, shooter, now) {
       direct = civilianHit.target;
     } else if (playerHit.target && receiveCombatHit(playerHit.target, weapon.damage * (occupied?.target ? cabinDamage : 1), now)) shooter.score++;
     combatEffect({ ...origin, angle }, now, { length: driverHit.reach, weapon: item, melee: !weapon.ammo,
-      projectile: weapon.projectile, sound: index === 0 ? item : null });
+      sourceId: data.id, projectile: weapon.projectile, sound: index === 0 ? item : null });
   }
   civilians.witness(data.id, origin, now, direct, weapon.ammo ? weapon.noise : direct ? 8 : 0);
 }
@@ -720,7 +720,7 @@ function surveySnapshot(data, viewer, now) {
     if (result.actors.length >= 80 || !near(a)) return;
     result.actors.push({id, x:a.x, y:a.y, angle:a.angle, type, color:a.color, model:a.model,
       altitude:a.altitude, speed:a.speed, driver:Boolean(a.driver), headlightsOff:a.headlightsOff,
-      flashlightOn:a.flashlightOn, name:a.name});
+      flashlightOn:a.flashlightOn, held:a.held || (!viewer.exploring && a.combat?.weapon) || undefined, name:a.name});
   }
   for (const [id,p] of players) {
     if (!!p.exploring!==!!viewer.exploring || !p.health || survival.membership.has(id) ||
