@@ -203,6 +203,32 @@ async function main() {
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
       return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true),coast:await pass(false,true)};
     })()`);
+    const steps=await evaluate(`(async()=>{
+      const c=new OfflineAudioContext(2,48000*2,48000), m=GameAudio.create(c);
+      const update=()=>m.update({dt:.05,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,surface:'snow'});
+      const start=c.createBufferSource.bind(c);
+      let heard=0;
+      c.createBufferSource=()=>{
+        const node=start(),run=node.start.bind(node);
+        node.start=(...args)=>{if(!node.loop && decoded.has(node.buffer))heard++;run(...args)};
+        return node;
+      };
+      const decode=c.decodeAudioData.bind(c),decoded=new Set();
+      c.decodeAudioData=async bytes=>{const b=await decode(bytes);decoded.add(b);return b;};
+      update();
+      for(let i=0;i<60 && decoded.size<5;i++)await new Promise(r=>setTimeout(r,60));
+      const left=c.suspend(.18),right=c.suspend(1.13),out=c.startRendering();
+      await left;m.footstep('snow',false,.65,-.87);await c.resume();
+      await right;m.footstep('snow',true,.65,.87);await c.resume();
+      const audio=await out;
+      return {heard,energy:[0,1].map(i=>{
+        const samples=audio.getChannelData(i);
+        return [0,48000].map(a=>samples.subarray(a,a+48000).reduce((sum,v)=>sum+v*v,0));
+      })};
+    })()`);
+    assert.equal(steps.heard,2);
+    assert(steps.energy[0][0]>steps.energy[1][0]*3 && steps.energy[0][1]*3<steps.energy[1][1]);
+    console.log('Recorded footsteps, left/right energy',steps.energy);
     // Render through the actual master filter, panner and waveshaper.
     // Keep this deterministic with respect to network and decoding times.
     const extra=await evaluate(`(async()=>{

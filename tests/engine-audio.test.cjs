@@ -4,6 +4,33 @@ const assert = require('node:assert/strict');
 const {catalog,models} = require('../dist/car-models.js');
 const {transmission,engineState} = require('../dist/driving-physics.js');
 const dt=1/30;
+test('footfalls follow visible displacement, hearing range and camera yaw, with bounded crowd cost',()=>{
+  const window={};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync('dist/game-audio.js','utf8'),{window});
+  const {begin,observe,beats}=window.GameAudio.createFootfalls();
+  const listener={x:0,y:0};
+  const crowd=[-4,9,2,6,25].map(x=>({x,y:0}));
+  function walk(ms,distance,angle=0,gait='walk'){
+    begin(listener,1,angle,ms);
+    for(const p of crowd){p.y+=distance;observe(p,gait);}
+  }
+  walk(0,0);
+  walk(100,.65);
+  assert.equal(beats.length,0);
+  walk(200,.65);
+  assert.equal(beats.length,2);
+  assert.equal(beats[0].x,2);assert.equal(beats[1].x,-4);
+  assert(beats[0].level>beats[1].level && beats[0].pan>0 && beats[1].pan<0);
+  walk(300,0);assert.equal(beats.length,0);
+  walk(400,-.65,Math.PI);walk(500,-.65,Math.PI);
+  assert(beats[0].pan<0 && beats[1].pan>0);
+  walk(600,.65,0,'crouch');
+  assert.equal(beats.length,1);assert(beats[0].level<.1);
+  walk(700,7);assert.equal(beats.length,0);
+  walk(1300,-1.3);assert.equal(beats.length,0);
+  begin(listener,1,0,1400);
+  walk(1500,-1.27);assert.equal(beats.length,0);
+});
 
 test('all production cars use transmission RPM, including R and neutral',()=>{
   for(const id of catalog){

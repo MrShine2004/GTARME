@@ -548,6 +548,16 @@ async function main() {
           Object.defineProperty(window,'NightScene',{value:api});
         }});
         Object.defineProperty(window,'GameAudio',{configurable:true,set(api){
+          const mix=api.create;
+          api.create=(...args)=>{
+            const audio=mix(...args), step=audio.footstep;
+            audio.footstep=(...args)=>{
+              probe.lastStep=args;
+              probe.steps=(probe.steps||0)+1;
+              step(...args);
+            };
+            return audio;
+          };
           const pick=api.nearbyMotor;
           api.nearbyMotor=(...args)=>{
             const list=Array.from(args[2]||[]);
@@ -630,6 +640,17 @@ async function main() {
       await evaluate("lightToggle.click()");
       await peerLight(0);
       assert.equal(await read("probe.handLamp"),false);
+      assert.equal(await read('probe.steps||0'),0);
+      await command('Input.dispatchKeyEvent',{type:'keyDown',key:'w',code:'KeyW'});
+      try { await until(()=>read('probe.steps || probe.gap>4.5'),5000); }
+      finally { await command('Input.dispatchKeyEvent',{type:'keyUp',key:'w',code:'KeyW'}); }
+      await until(()=>read('probe.steps>0'),4000);
+      const [surface,,level,pan]=await read('probe.lastStep');
+      assert(surface && level>0 && level<.25 && Math.abs(pan)<=1);
+      await sleep(350);
+      const stopped=await read('probe.steps');
+      await sleep(350);
+      assert.equal(await read('probe.steps'),stopped);
       await evaluate("vehicleToggle.click()");
       await until(async()=> (await read('probe')).players.some(p=>p[0]===first && p[1]==='car'),8000);
       await command('Input.dispatchKeyEvent',{type:'keyDown',key:'w',code:'KeyW'});

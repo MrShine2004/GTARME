@@ -116,6 +116,51 @@
     return Math.max(-1,Math.min(1,(dx*Math.cos(yaw)-dy*Math.sin(yaw))/Math.max(3,distance)));
   }
 
+  function stepLength(gait){
+    return gait==='crouch' ? .61 : gait==='slow' ? .76 : gait==='sprint'||gait==='run' ? 1.69 : 1.22;
+  }
+  // Use stable interpolated poses as keys. No network event for every step,
+  // and no permanent history for actors that have left the area.
+  function createFootfalls(){
+    const tracks=new WeakMap(),beats=[];
+    let frame=0,listener,unit,yaw,now;
+    function begin(origin,metres,angle,stamp){
+      listener=origin;unit=metres;yaw=angle;now=stamp;frame++;
+      beats.length=0;
+    }
+    function observe(pose,gait){
+      const {x,y}=pose;
+      const dx=(x-listener.x)*unit,dy=(y-listener.y)*unit;
+      if(dx*dx+dy*dy>=18*18)return;
+      let state=tracks.get(pose);
+      if(!state){
+        tracks.set(pose,{x,y,frame,now,phase:0});
+        return;
+      }
+      if(frame===state.frame)return;
+      const dt=(now-state.now)/1000,travel=Math.hypot(x-state.x,y-state.y)*unit;
+      const skip=frame!==state.frame+1 || dt<=0 || dt>.24 || travel>Math.min(2,.2+dt*11);
+      state.x=x;state.y=y;state.now=now;state.frame=frame;
+      if(skip){state.phase=0;return;}
+      if(travel<.1*dt)return;
+      const pace=gait||(travel>5.6*dt?'run':'walk');
+      const fast=pace==='sprint'||pace==='run';
+      state.phase+=travel/stepLength(pace);
+      if(state.phase<1)return;
+      state.phase%=1;
+      const quiet=pace==='slow'||pace==='crouch';
+      const distance=Math.hypot(dx,dy),range=fast?18:quiet?5:12;
+      const level=(quiet ? .2 : .72)*limit(1-distance/range)**2;
+      if(level<.024 || (beats.length===2 && level<=beats[1].level))return;
+      const beat={x,y,level,fast,pan:.88*screenPan(dx,dy,yaw,distance)};
+      if(!beats.length || level>beats[0].level){
+        if(beats.length)beats[1]=beats[0];
+        beats[0]=beat;
+      }else beats[1]=beat;
+    }
+    return {begin,observe,beats};
+  }
+
   // Crossfade the end of a decoded bed into its own beginning once, keeping
   // the first attack on the initial pass. Never modify a one-shot sample.
   function smoothLoop(buffer,seconds) {
@@ -379,13 +424,23 @@
       voice.source.stop(now + duration + 0.01);
     }
 
-    function footstep(surface, fast) {
+    let footBudget=2,budgetAt=0;
+    function spatialStep(surface,fast,gain,pan){
+      // Reserve voices for the listener, weapons and collisions, even
+      // when a large group moves in step.
+      footBudget=Math.min(2,footBudget+10*(context.currentTime-budgetAt));
+      budgetAt=context.currentTime;
+      if(gain<=0 || footBudget<1 || voices>=7)return;
+      footBudget--;
+      footstep(surface,fast,gain,pan);
+    }
+    function footstep(surface, fast, gain=1, pan=0) {
       const [frequency, volume] = surfaces[surface];
       const variants = steps[surface];
       const name = variants[stepIndex++ % variants.length];
       const level = surface === 'floor' ? 0.076 : 0.13;
-      if (hit(name, level * (fast ? 1.2 : 0.78), 0, fast ? 1.07 : 1)) return;
-      transient(0, frequency, surface === 'snow' ? 0.17 : 0.12, volume * (fast ? 1.25 : 0.85));
+      if (hit(name, level * (fast ? 1.2 : 0.78)*gain, pan, fast ? 1.07 : 1)) return;
+      transient(0, frequency, surface === 'snow' ? 0.17 : 0.12, volume * (fast ? 1.25 : 0.85)*gain,null,pan);
     }
 
     function play(kind, level = 1, bearing=0) {
@@ -578,12 +633,12 @@
         }
       }
       if (!type && footSpeed > 0.18 && volume > 0) {
-        const length = gait === 'crouch' ? 0.61 : gait === 'slow' ? 0.76 : gait === 'sprint' ? 1.69 : 1.22;
+        const length = stepLength(gait);
         stride += dt * footSpeed / length;
-        if (stride >= 1) { stride %= 1; footstep(surface, gait === 'sprint'); }
+        if (stride >= 1) { stride %= 1; footstep(surface, gait === 'sprint',gait==='crouch' ? .32 : gait==='slow' ? .55 : 1); }
       } else stride = 0;
     }
-    return { context, update, play, silence: () => aim(master.gain, 0, 0.045) };
+    return { context, update, play, footstep:spatialStep, silence: () => aim(master.gain, 0, 0.045) };
   }
 
   function engineTone(revs,load,cut){
@@ -616,5 +671,5 @@
     return /dirt|gravel|sand|unpaved/.test(material) ? 'gravel' : 'grass';
   }
 
-  window.GameAudio = { create, engineTone, tyreSound, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
+  window.GameAudio = { create, createFootfalls, engineTone, tyreSound, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
 })();

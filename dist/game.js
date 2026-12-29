@@ -1324,6 +1324,7 @@
   let audio = null;
   let muted = readPreference('hm-drive-muted') === 'on';
   let soundPosition = null;
+  const footsteps=window.GameAudio.createFootfalls();
   let soundWalking = 0, lastMotor;
   let soundElapsed = 0;
   let engineSound = {};
@@ -6624,6 +6625,39 @@
     return soundscape;
   }
 
+  function footSurface(x,y){
+    return window.GameAudio.surface(surfaceAt(x,y),groundWeather.at(x,y),false);
+  }
+  function streetFootsteps(listener,self,type){
+    const room=self?.inside && survivalWorld.buildings.find(b=>b.id===self.inside);
+    // Inside a building the server uses local, rotated coordinates.
+    const origin=room?survivorMotion.get(self.id):listener;
+    if(!origin)return;
+    footsteps.begin(origin,metersPerUnit,camera.yaw+(room?window.RoomGeometry.rotation(room):0),lastFrame);
+    if(self){
+      for(const group of [survivalWorld.team,survivalWorld.zombies]){
+        for(const actor of group){
+          if(actor.id===self.id || actor.health===0 || actor.vehicle || actor.airborne ||
+              actor.downed || (actor.inside||null)!==(self.inside||null))continue;
+          const pose=survivorMotion.get(actor.id);
+          if(pose)footsteps.observe(pose,actor.gait);
+        }
+      }
+    }else{
+      for(const p of multiplayerPlayers.values()){
+        if(p.mode==='foot' && p.health>0 && !p.marker && p.drawPose)footsteps.observe(p.drawPose);
+      }
+      if(!exploring)for(const p of streetPedestrians.values()){
+        if(p.health>0 && p.phase!=='down')footsteps.observe(p.draw,p.speed>2.45?'run':'walk');
+      }
+    }
+    const cabin=type==='car'||type==='van'||type==='tractor';
+    for(const beat of footsteps.beats){
+      const behindWall=!room && !exploring && !self && !worldSight.contains(beat);
+      const gain=beat.level*(cabin ? .27 : 1)*(behindWall ? .28 : 1);
+      if(gain>.012)audio.footstep(room?'floor':footSurface(beat.x,beat.y),beat.fast,gain,beat.pan);
+    }
+  }
   function updateSound(elapsed, actor) {
     soundElapsed += elapsed;
     // Audio parameters already glide between updates. Keep their automation off the display refresh rate.
@@ -6648,23 +6682,28 @@
       }, dt);
     } else if (engineSound.model) engineSound = {};
     if (audio?.context.state !== 'running') return;
-    const travel = soundPosition ? distance(actor.x, actor.y, soundPosition.x, soundPosition.y) * metersPerUnit : 0;
-    soundPosition = { x: actor.x, y: actor.y };
-    soundWalking += ((travel < 2 ? travel / Math.max(dt, 0.001) : 0) - soundWalking) * (1 - Math.exp(-dt * 12));
-    const audible = !muted && !mapOpen && !settingsOpen && !gameMenu.open && !document.hidden;
+    const audible = !muted && !mapOpen && !settingsOpen && !gameMenu.open && !document.hidden && Number(audioVolume.value)>0;
+    const walking=audible && !type && !crossing && !self?.airborne && !self?.downed && (self?.health??playerHealth)>0;
+    const travel=walking && soundPosition?distance(actor.x,actor.y,soundPosition.x,soundPosition.y)*metersPerUnit:0;
+    if(walking && travel<2 && dt<.24){
+      soundWalking+=(travel/dt-soundWalking)*(1-Math.exp(-dt*12));
+      soundPosition??={};soundPosition.x=actor.x;soundPosition.y=actor.y;
+    }else{soundPosition=null;soundWalking=0;}
     const remote = audible && !indoor && window.GameAudio.nearbyMotor(actor, metersPerUnit,
       self ? null : multiplayerPlayers.values(), self ? survivalWorld.vehicles : networkTraffic || traffic.vehicles,
       lastMotor, self?.vehicle || passenger?.id || sharedVehicleId, self ? survivalPoses : null, self ? null : fleetById,camera.yaw);
     lastMotor = remote?.id;
     audio.update({ dt, type, speed, model, lateralSpeed:actor.tyreSlip??Math.abs(actor.drift || 0)*metersPerUnit, engineState: engineSound.model ? engineSound : null, engineOff: actor.engineOff, throttle: action('up'), footSpeed: (self?.health ?? playerHealth) === 0 ? 0 : soundWalking,
       gait: self?.gait === 'run' || !self && action('nitro') ? 'sprint' : self?.gait || 'walk', indoor,
-      surface: window.GameAudio.surface(surfaceAt(actor.x, actor.y), groundWeather.at(actor.x, actor.y), indoor),
+      surface: indoor?'floor':footSurface(actor.x,actor.y),
       scene:audible && !indoor && !(actor.altitude>4) && Number(natureVolume.value)>0 ? ambientScene(actor,lastFrame) : null,
       vehicleLevel:Number(vehicleVolume.value)/100,natureLevel:Number(natureVolume.value)/100,softPeaks:softPeaks.checked,
       shotLevel:Number(byId('shotVolume').value)/100,
       rain: activeWeather().rainVisual || 0, rainLevel: Number(byId('rainVolume').value)/100,
       windSpeed: activeWeather().windSpeed || 0, windLevel: Number(windVolume.value) / 100, remote,
       volume: audible ? Number(audioVolume.value) / 100 : 0 });
+    if(audible && !crossing && !(actor.altitude>3) && !self?.airborne && (self?.health??playerHealth)>0)
+      streetFootsteps(actor,self,type);
   }
 
   const welcomeKey = compactTouch ? 'hm-touch-welcome' : 'hm-desktop-welcome';
