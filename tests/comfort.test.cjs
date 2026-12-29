@@ -155,6 +155,12 @@ test('centre stripes follow the terrain, keep phase and belong to just one tile'
   for(const parts of [[segment],sections]){
     assert.deepEqual([...sample(0,parts),...sample(16,parts)],[0,6,12,18,24,30]);
   }
+  const residential={...road,width:6,kind:'residential'};
+  assert.deepEqual(sample(0,[{...segment,road:residential}]),[0,6,12]);
+  for(const oneway of [true,1,'yes',-1,'-1'])
+    assert.deepEqual(sample(0,[{...segment,road:{...road,oneway}}]),[]);
+  for(const fields of [{width:5.5},{kind:'service'}])
+    assert.deepEqual(sample(0,[{...segment,road:{...residential,...fields}}]),[]);
   assert.deepEqual(sample(0,[{...segment,road:{...road,paving:'dirt'}}]),[]);
 });
 

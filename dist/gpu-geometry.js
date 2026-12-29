@@ -121,9 +121,11 @@
         this.vertex([x,y,z+.024],[0,0,1],'#ede8d1',11,u,v);
       };
       for(const {road,x,y,dx,dy,length,startAt} of segments){
-        if(road.paving!=='asphalt'||road.width<6.5||!length)continue;
+        const twoWay=road.width>=6 && /^(primary|secondary|tertiary|residential|unclassified)$/.test(road.kind);
+        if(road.paving!=='asphalt' || (!twoWay && road.width<6.5) || !length ||
+           /^(yes|true|1|-1)$/.test(road.oneway))continue;
         const ux=dx/length,uy=dy/length;
-        const crossX=-uy*.098,crossY=ux*.098;
+        const crossX=-uy*.078,crossY=ux*.078;
         // Bound very long roads to this tile. Use chainage for a continuous
         // pattern across feature vertices and the dash midpoint for ownership.
         const centre=(this.x+size/2-x)*ux+(this.y+size/2-y)*uy;

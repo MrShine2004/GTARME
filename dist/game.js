@@ -795,16 +795,29 @@
       asphalt: terrainPatterns.asphalt, gravel: terrainPatterns.gravel, dirt: terrainPatterns.dirt, stone: terrainPatterns.stone,
       grass: terrainPatterns.ground, sand: '#a19267', mud: '#55463a',
     };
-    for (const { width: roadWidth, paving, lines } of narrowFirst) {
-      if(mask){
-        // Red marks the carriageway, green the worn strips. Keep the
-        // mask independent of the current season and road texture.
-        mask.strokeStyle='#f00';mask.lineWidth=roadWidth;mask.stroke(lines);
-        if(roadWidth>2.5){
-          mask.strokeStyle='#ff0';mask.lineWidth=roadWidth*.72;mask.stroke(lines);
-          mask.strokeStyle='#f00';mask.lineWidth=roadWidth*.32;mask.stroke(lines);
+    if(mask){
+      // A filtered distance ramp in the red channel lets the GPU place a
+      // crisp kerb even at low resolution. Paint every verge before any
+      // interior, otherwise intersecting streets would be edged across.
+      // Green identifies paved verges. Blue is reserved for water.
+      const paved=narrowFirst.filter(g=>g.paving==='asphalt' && g.width>=5);
+      for(const [extra,ink] of [[3.3,'#25ff00'],[1.9,'#52ff00'],[.65,'#80ff00'],
+        [-.65,'#aeff00'],[-1.95,'#dfff00'],[-3.4,'#ffff00']]){
+        mask.strokeStyle=ink;
+        for(const {width,lines} of paved){
+          mask.lineWidth=width+extra;mask.stroke(lines);
         }
       }
+      for(const {width,paving,lines} of narrowFirst){
+        if(paving==='asphalt' && width>=5)continue;
+        mask.strokeStyle='#950000';mask.lineWidth=width;mask.stroke(lines);
+        if(width>2.5){
+          mask.strokeStyle='#ca0000';mask.lineWidth=width*.72;mask.stroke(lines);
+          mask.strokeStyle='#f00';mask.lineWidth=width*.32;mask.stroke(lines);
+        }
+      }
+    }
+    for (const { width: roadWidth, paving, lines } of narrowFirst) {
       ctx.strokeStyle = textures[paving] || textures.asphalt;
       ctx.lineWidth = roadWidth;
       ctx.stroke(lines);

@@ -119,19 +119,39 @@
       if((mat.x>.5 && mat.x<1.5) || mat.x>10.5){
         vec4 terrain=texture(base,uv);
         surface=terrain.rgb;
-        if(mat.x>10.5)surface=mix(surface,albedo,.88*(1.-smoothstep(42.,110.,dist)));
         vec3 zone=texture(surfaceMap,uv).rgb;
         water=zone.b;
+        float road=smoothstep(.42,.59,zone.r);
+        float wheel=smoothstep(.55,.78,zone.r)*(1.-smoothstep(.84,1.,zone.r));
+        // Detail stays in tile space and fades out before it aliases.
+        float closeRoad=1.-smoothstep(24.,68.,dist);
+        float aa=clamp(.65*fwidth(zone.r),.016,.26);
+        if(zone.g>.08 && closeRoad>0.){
+          float verge=zone.r;
+          float grit=texture(skyNoise,uv*32.).r-.5;
+          float patches=texture(skyNoise,uv*4.).r-.5;
+          vec3 asphalt=vec3(.332,.351,.367)+.073*grit+.048*patches-.025*wheel;
+          // Warm concrete, light top, dark gutter, faded edge paint.
+          vec3 path=vec3(.608,.591,.534)+.092*grit+.065*patches;
+          float lip=1.-smoothstep(.014,.019+aa,abs(verge-.454));
+          float drain=1.-smoothstep(.019,.028+aa,abs(verge-.51));
+          float paint=1.-smoothstep(.008,.015+aa,abs(verge-.592));
+          vec3 lane=mix(path,asphalt,smoothstep(.48-aa,.48+aa,verge));
+          lane+=.131*lip-.128*drain;
+          lane=mix(lane,vec3(.84,.818,.742),paint*(.52+.28*grit)*(1.-smoothstep(.023,.08,aa)));
+          surface=mix(surface,lane,closeRoad*smoothstep(.08,.30,verge)*smoothstep(.08,.8,zone.g));
+        }
+        if(mat.x>10.5)surface=mix(surface,albedo,.80*(1.-smoothstep(42.,110.,dist)));
         // Repeat an integer number of noise periods per tile so that
         // patches stay in place as the camera moves across tile edges.
         if(any(greaterThan(weather,vec4(0.)))){
           float grain=texture(skyNoise,uv).r;
           float snow=clamp(weather.y*1.35+.32*weather.y*(grain-.5),0.,1.);
-          float tracks=clamp(1.-.33*zone.r-.52*zone.g,0.,1.);
+          float tracks=clamp(1.-.33*road-.52*wheel,0.,1.);
           float cover=snow*tracks*(1.-water);
           float wet=weather.x*(.72+.28*grain);
-          sheen=zone.r*max(wet,weather.z*.84)*(1.-cover);
-          surface*=1.-wet*(.08+.24*zone.r);
+          sheen=road*max(wet,weather.z*.84)*(1.-cover);
+          surface*=1.-wet*(.08+.24*road);
           surface=mix(surface,vec3(.78,.844,.9)*(.93+.1*grain),cover);
           surface=mix(surface,vec3(.56,.71,.79),weather.w*water);
         }
@@ -149,10 +169,7 @@
         }
         normal=normalize(cross(dFdx(position),dFdy(position)));
         if(normal.z<0.)normal=-normal;
-        #ifndef MOBILE
-        // Fade subpixel grit before it starts to shimmer in motion.
-        if(dist<45.) surface*=1.+.043*(1.-smoothstep(8.,45.,dist))*(hash(floor(uv*2048.))-.5);
-        #endif
+
       }else if(mat.x>1.5 && mat.x<2.5 && dist<460.){
         vec2 cell=uv;
         vec2 pane=fract(cell);
@@ -442,6 +459,8 @@
         gl.generateMipmap(tex);
         gl.texParameteri(tex,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
         gl.texParameteri(tex,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(tex,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+        if(filter)gl.texParameterf(tex,filter.TEXTURE_MAX_ANISOTROPY_EXT,2);
         tile.bytes+=mask.width*mask.height*5.34;
       }
     }
