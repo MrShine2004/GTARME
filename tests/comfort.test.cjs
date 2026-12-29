@@ -157,3 +157,14 @@ test('centre stripes follow the terrain, keep phase and belong to just one tile'
   }
   assert.deepEqual(sample(0,[{...segment,road:{...road,paving:'dirt'}}]),[]);
 });
+
+test('engine tone opens under load and has no pitch jump at idle or during shifts',()=>{
+  const tone=window.GameAudio.engineTone;
+  const idle=tone(0,0,false);
+  assert(tone(.001,0,false).rate-idle.rate<.01);
+  const loaded=tone(.6,1,false),coast=tone(.6,0,false);
+  assert(loaded.cutoff>coast.cutoff && coast.cutoff>idle.cutoff);
+  assert.equal(loaded.rate,coast.rate);
+  assert.equal(tone(.6,1,true).cutoff,coast.cutoff);
+  assert(tone(1,1,false).rate<2.3);
+});

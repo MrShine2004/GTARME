@@ -584,7 +584,7 @@ game.receiveSurvival(null);
 game.setSurvivalForControls({ gait: 'walk' });
 assert.equal(game.survivalPace(), 'walk', 'leaving survival clears toggled crouch');
 const gains = [];
-const param = () => ({ value: 0, setTargetAtTime(value) { this.value = value; },
+const param = () => ({ value: 0, calls: 0, setTargetAtTime(value) { this.value = value; this.calls++; },
   setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
 const audioNode = () => ({ connect(node) { return node; }, start() {}, stop() {}, frequency: param(), Q: param() });
 const tones = [], filters = [];
@@ -604,6 +604,13 @@ const soundFrame = { dt: 1 / 60, volume: 1, speed: 8, footSpeed: 0, windSpeed: 1
 mixer.update({ ...soundFrame, type: 'car' });
 assert(gains[1].value > 0, 'car has an active engine voice');
 const cabinCutoff = filters[0].frequency.value;
+const volumeCalls=gains[0].calls;
+for(let i=0;i<30;i++)mixer.update({...soundFrame,type:'car'});
+assert.equal(gains[0].calls,volumeCalls,'steady volume does not schedule redundant Web Audio automation');
+mixer.silence();
+assert.equal(gains[0].value,0);
+mixer.update({...soundFrame,type:'car'});
+assert(gains[0].value>0,'unmuting restores automation');
 const passing = (id,distanceM) => {
   mixer.update({ ...soundFrame, type:null, speed:0, dt:0.1,
     remote:{ type:'van', id, distanceM, speed:14, level:0.2, pan:0.5 } });

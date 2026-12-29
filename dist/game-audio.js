@@ -244,7 +244,17 @@
     const loopStarts=new WeakMap();
     let stride = 0, time = 0, shotMix=0.8, enclosed=false;
     let lastReport=-Infinity, lastReflection=-Infinity;
-    const aim = (parameter, value, decay = 0.12) => parameter.setTargetAtTime(value, context.currentTime, decay);
+    // A scheduled exponential continues on its own. Do not enqueue
+    // identical events on every tick for stationary or muted sources.
+    const targets=new WeakMap();
+    function aim(parameter,value,decay=.12){
+      const last=targets.get(parameter);
+      if(last && last.value===value && last.decay===decay)return;
+      parameter.setTargetAtTime(value,context.currentTime,decay);
+      if(last){last.value=value;last.decay=decay;}
+      else targets.set(parameter,{value,decay});
+    }
+    let engineFilter;
 
     // Never replay a late event. The existing synth covers cold and failed loads.
     const cache = new Map(), pending = [], loops = new Map();
@@ -296,7 +306,7 @@
       }
       return cache.get(name);
     }
-    function voice(buffer, loop, bearing) {
+    function voice(buffer, loop, bearing, output=master) {
       const source = context.createBufferSource(), gain = context.createGain();
       const pan = (loop || Math.abs(bearing)>0.02) && context.createStereoPanner?.();
       source.buffer = buffer;
@@ -304,8 +314,8 @@
       source.connect(gain);
       if (pan) {
         pan.pan.value = Math.max(-1, Math.min(1, bearing));
-        gain.connect(pan).connect(master);
-      } else gain.connect(master);
+        gain.connect(pan).connect(output);
+      } else gain.connect(output);
       source.onended = () => {
         source.disconnect(); gain.disconnect();
         if (pan) pan.disconnect();
@@ -325,7 +335,7 @@
       v.source.start();
       return true;
     }
-    function bed(name, level, rate=1, bearing=0, slot=name) {
+    function bed(name, level, rate=1, bearing=0, slot=name, output=master) {
       let v = loops.get(slot);
       if (level < 0.0003) {
         if (v) {
@@ -340,7 +350,7 @@
         if (!buffer) return false;
         if(!loopStarts.has(buffer))loopStarts.set(buffer,smoothLoop(buffer,
           name==='wind'||name==='rain' ? .23 : name==='road' ? .085 : .028));
-        v = voice(buffer, true, bearing);
+        v = voice(buffer, true, bearing, output);
         v.source.loopStart=loopStarts.get(buffer);
         v.gain.gain.value = 0;
         v.source.playbackRate.value = rate;
@@ -500,7 +510,18 @@
       const cutting = Boolean(drive?.cut > 0 && !distant);
       if (cutting && !lastCut && volume && speed > 2) hit('latch',vehicles*(0.032 + demand*0.018),0,0.72);
       lastCut = cutting;
-      const shift = drive?.cut > 0 ? 0.63 : 1;
+      const shift = drive?.cut > 0 ? .72 : 1;
+      // Both engine recordings share one filter. Opening the throttle
+      // brings back upper harmonics without turning up tyres or rain.
+      const tone=drive && engineTone(revs,demand,drive.cut>0);
+      if(car && volume && !engineFilter){
+        engineFilter=context.createBiquadFilter();
+        engineFilter.type='lowpass';
+        engineFilter.Q.value=-3;
+        engineFilter.connect(master);
+      }
+      if(engineFilter)aim(engineFilter.frequency,Math.min(context.sampleRate*.46,
+        tone && !distant ? tone.cutoff : 18000),.11);
       const power = drive ? limit(revs * 1.8 + demand * 0.32) * (0.22 + demand * 0.78) : 0;
       // Keep the loaded loop through shifts and small throttle fluctuations.
       const threshold = activePower && drive && activePower === car[1] ? 0.012 : 0.045;
@@ -508,10 +529,10 @@
       if (activePower && activePower !== nextPower) bed(activePower, 0);
       activePower = nextPower;
       const loaded = activePower && bed(activePower, engine * shift * power * (activePower === 'rev' ? 1.4 : 2.45),
-        (0.61 + revs * 0.84) * car[2] * doppler, bearing);
+        (0.61 + revs * 0.84) * car[2] * doppler, bearing,activePower,engineFilter);
       const captured = activeMotor && (car ?
         bed(activeMotor, engine * car[3] * shift * (0.86 + demand * 0.44 - (loaded ? power * 0.62 : 0)),
-          car[2] * (0.92 + 1.55 * Math.sqrt(revs)) * doppler, bearing) :
+          car[2] * (tone ? tone.rate : .92+1.55*Math.sqrt(revs)) * doppler, bearing,activeMotor,engineFilter) :
         bed(activeMotor, engine * spec[3], (spec[1] + spec[2] * (revs + load)) * doppler, bearing));
       aim(motor.gain.gain, captured ? 0 : engine);
       aim(harmonic.gain.gain, captured ? 0 : engine * 0.24);
@@ -565,6 +586,12 @@
     return { context, update, play, silence: () => aim(master.gain, 0, 0.045) };
   }
 
+  function engineTone(revs,load,cut){
+    const r=limit(revs),demand=cut ? 0 : limit(load);
+    // Finite slope at idle, less whine near the limiter.
+    return {rate:.92+1.62*(Math.sqrt(r+.04)-.2),cutoff:1150+1450*r+2180*demand};
+  }
+
   // Scrub starts as the front tyres begin sliding. Gate low-speed
   // steering noise and keep spray separate from the falling rain.
   function tyreSound(speed, lateral, surface) {
@@ -589,5 +616,5 @@
     return /dirt|gravel|sand|unpaved/.test(material) ? 'gravel' : 'grass';
   }
 
-  window.GameAudio = { create, tyreSound, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
+  window.GameAudio = { create, engineTone, tyreSound, surface, nearbyMotor, screenPan, smoothLoop, surroundings, peakCurve, motorized: (type) => Boolean(profiles[type]) };
 })();

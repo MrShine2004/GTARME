@@ -7,7 +7,7 @@
   'use strict';
   const tau=Math.PI*2;
   const stride=12;
-  const colors=new Map();
+  const colors=new Map(),shells=new Map();
   function rgb(hex) {
     if(Array.isArray(hex))return hex;
     if(colors.has(hex))return colors.get(hex);
@@ -37,6 +37,26 @@
         if(v-y>1e-6)emit(x,a,v,b,y,b);
       }
     }
+  }
+
+  // Cosmetic suspension only. No changes to the camera, contact points
+  // or vehicle physics. Slopes are vertical displacement per local metre.
+  function suspension(state,car,dt,metres,calm){
+    const ease=1-Math.exp(-Math.max(0,dt)*9);
+    const pitch=calm?0:Math.min(.022,Math.max(-.026,(car.accel||0)*.0038));
+    const roll=calm?0:Math.min(.044,Math.max(-.044,(car.yawRate||0)*(car.speed||0)*metres*.005));
+    state.pitch+=(pitch-state.pitch)*ease;
+    state.roll+=(roll-state.roll)*ease;
+  }
+
+  function gableEnds(edges){
+    let shortest=0;
+    for(let i=0;i<4;i++){
+      const a=edges[i],b=edges[(i+1)%4];
+      if(a.length<4 || a.length>38 || Math.abs(a.dx*b.dx+a.dy*b.dy)>.12*a.length*b.length)return null;
+      if(a.length<edges[shortest].length)shortest=i;
+    }
+    return edges[shortest].length<=17 ? [edges[shortest],edges[(shortest+2)%4]] : null;
   }
 
   class Mesh {
@@ -121,18 +141,24 @@
       }
       this.shadowStart=this.data.length/stride;
     }
-    building(rings,edges,height,terrain,color,variant,detail) {
+    building(rings,edges,height,terrain,color,variant,detail,kind) {
       if(!edges.length)return;
       let low=Infinity,high=-Infinity;
       for(const e of edges){
         const h=terrain(e.x,e.y);
         low=Math.min(low,h);high=Math.max(high,h);
       }
-      const z=high+height,foot=low-0.65;
-      const wall=['#dec9ac','#c2c5bc','#c99175','#e0d9bf','#c6b096','#e9d4ae'][Math.abs(variant|0)%6];
+      // Preserve the collision envelope. Fit a ridge only inside simple,
+      // nearly rectangular low-rise footprints with no inner courtyards.
+      const peak=high+height,foot=low-.65;
+      const ends=detail && rings.length===1 && edges.length===4 && height>=3.55 && height<=9 &&
+        high-low<1.6 && !['industrial','church','garage'].includes(kind) && gableEnds(edges);
+      const rise=ends ? Math.min(height*.245,ends[0].length*.19,2) : 0;
+      const z=peak-rise;
+      const wall=['#e6c6a5','#b6c4be','#c98461','#ebdec0','#a4bbcd','#e0b07e','#d1b3ac','#b6b495'][Math.abs(variant|0)%8];
       // Tile whole storeys between the foundation and the eaves, so the
       // roofline never cuts the top windows in half on a sloping street.
-      const floors=Math.max(1,Math.round(height/3.15));
+      const floors=Math.max(1,Math.round((height-rise)/3.15));
       for(const {x,y,u,v,length} of edges){
         const bays=length<2.2?0:Math.max(1,Math.round(length/3.45));
         // Vary window patterns across buildings without a new attribute.
@@ -141,6 +167,17 @@
         this.face([x,y,foot],[u,v,foot],[u,v,z],[x,y,z],wall,detail?2:0,bays,floors);
         const offset=Math.abs(Math.round(x*13+y*7))%79;
         if(detail)for(let i=first+10;i<this.data.length;i+=stride)this.data[i]+=offset;
+      }
+      if(ends){
+        const end=e=>{
+          const a=[e.x,e.y,z],b=[e.u,e.v,z],c=[(e.x+e.u)*.5,(e.y+e.v)*.5,peak];
+          this.face(a,b,c,null,wall);
+          return [a,b,c];
+        };
+        const [a,b,p]=end(ends[0]),[c,d,q]=end(ends[1]);
+        this.face(b,c,q,p,color,3,Math.hypot(b[0]-c[0],b[1]-c[1]));
+        this.face(d,a,p,q,color,3,Math.hypot(d[0]-a[0],d[1]-a[1]));
+        return;
       }
       const n=[0,0,1];
       roof(rings,(x,y,u,v,r,s)=>{
@@ -204,6 +241,76 @@
         }
         band(a,b,crown);band(b,c,crown);band(c,top,crown);
       }
+    }
+    // Build the rigid shell in local coordinates. Lights are small separate
+    // faces on the body, while steering and wheel spin remain independent.
+    shell(l,w,style,color,lights,brake) {
+      const suv=/suv/i.test(style),classic=/classic|upright|samara/i.test(style);
+      const hatch=/hatch|samara/i.test(style),lift=style==='liftback';
+      const rear=suv?-.464:hatch?-.433:lift?-.41:classic?-.31:-.345;
+      const rearTop=rear+(suv ? .048:hatch ? .092:classic ? .074:lift ? .19:.142);
+      const front=classic ? .232:.264,frontTop=classic ? .121:.078;
+      const waist=suv?1.07:classic ? .891:.928,top=waist+(suv ? .613:classic ? .497:.478);
+      const local=(dx=0,dy=0)=>(u,v,z)=>[u+dx,v+dy,z];
+      const hull=(a,b,z)=>{
+        const X=l*a*.5,Y=w*b*.5;
+        return [[-X,-Y*.84],[-X+.14,-Y],[X-.19,-Y],[X,-Y*.8],
+          [X,Y*.8],[X-.19,Y],[-X+.14,Y],[-X,Y*.84]].map(([u,v])=>[u,v,z]);
+      };
+      const panels=(low,high,paint,kind)=>{
+        for(let i=0;i<8;i++){
+          const j=(i+1)%8;
+          this.face(low[i],low[j],high[j],high[i],paint,kind);
+        }
+      };
+      const sill=hull(.949,.935,suv ? .258:.195),bumper=hull(1,1,suv ? .475:.395);
+      const flank=hull(.99,1,waist-.131),belt=hull(.94,.948,waist);
+      panels(sill,bumper,'#212b33',0);panels(bumper,flank,color,7);panels(flank,belt,color,7);
+      this.face(belt[1],belt[2],belt[5],belt[6],color,7);
+      this.face(belt[0],belt[1],belt[6],belt[7],color,7);
+      this.face(belt[2],belt[3],belt[4],belt[5],color,7);
+      const roofLength=(frontTop-rearTop)*l,mid=(frontTop+rearTop)*l/2;
+      const glass=(u,v,t)=>[
+        l*((rear+(rearTop-rear)*t)*(1-u)+(front+(frontTop-front)*t)*u),
+        v*w*(.466-t*(classic ? .047:.072)),waist+(top-waist)*t
+      ];
+      // Adjacent faces share exact edges. Pillars never fight a coplanar window.
+      for(const side of [-1,1]){
+        const splits=[0,.117,.491,.55,.932,1];
+        for(let i=0;i<5;i++){
+          let a=splits[i],b=splits[i+1];
+          if(side>0)[a,b]=[b,a];
+          const pane=i%2===1;
+          this.face(glass(a,side,0),glass(b,side,0),glass(b,side,1),glass(a,side,1),
+            pane?'#273c4d':i===2?'#18232b':color,pane?8:i===2?0:7);
+        }
+        const u=side<0?0:1;
+        for(const [a,b] of [[-1,-.9],[-.9,.9],[.9,1]]){
+          const pane=a===-.9;
+          this.face(glass(u,a*side,0),glass(u,b*side,0),glass(u,b*side,1),glass(u,a*side,1),
+            pane?'#253848':color,pane?8:7);
+        }
+        this.body(local(l*front*.74,side*w*.516),.188,.192,waist+.052,.093,'#202e39',0,[.84,.93,0]);
+        for(const u of [.38,.64]){
+          if(style==='shortSuv' && u<.5)continue;
+          this.body(local(l*(rear+(front-rear)*u),side*w*.49),.158,.032,waist-.117,.029,'#343c42');
+        }
+        if(suv)this.body(local(mid,side*w*.333),roofLength*.9,.061,top+.033,.056,'#263039');
+        this.body(local(l*.493,side*w*.317),.087,w*.219,waist-.307,.142,'#fff3c7',lights?4:0);
+        const z=waist-.316;
+        this.body(local(-l*.493,side*w*.319),.084,w*.246,z,.17,'#661f24');
+        this.body(local(-l*.505,side*w*.333),.031,w*.193,z+.055,.087,brake?'#ff6043':'#ad251b',brake||lights?4:0);
+        this.body(local(-l*.505,side*w*.254),.031,w*.05,z+.012,.044,'#e1cfb1');
+      }
+      this.body(local(mid),roofLength+.044,w*(classic ? .85:.804),top-.01,.071,color,7,[.94,.945,0]);
+      this.body(local(rear*l),.062,w*.877,waist+.002,.038,'#253139');
+      this.body(local(rearTop*l-.036),.077,.46,top-.036,.034,brake?'#ff4426':'#651c19',brake?4:0);
+      if(hatch||lift)this.body(local(rearTop*l-.04),.16,w*.817,top+.027,.042,color,7);
+      this.body(local(-l*.495),.108,w*.91,bumper[0][2]-.064,.095,'#283139');
+      this.body(local(-l*.495),.07,w*.376,waist-.37,.205,'#18212b');
+      this.body(local(-l*.503),.05,.464,waist-.338,.14,'#e0e0d9');
+      this.body(local(-l*.51),.019,.31,waist-.296,.045,'#58616c');
+      this.body(local(l*.495),.047,w*.41,waist-.344,.166,'#1c2630');
     }
     actor(obj,terrain,far=false) {
       const {x,y,angle=0,color='#547892'}=obj;
@@ -298,52 +405,35 @@
         }
         return;
       }
-      const l=obj.length||4.45,w=obj.width||1.82,tall=obj.tall?1.32:1;
-      if(far){this.body(body,l,w,0.1,1.28*tall,color,0,[0.83,0.89,0]);return;}
-      // Taper the sills and bevel the corners. The belt line catches
-      // light separately from the vertical panels when the car turns.
-      const hull=(a,b,z)=>{
-        const X=l*a*.5,Y=w*b*.5;
-        return [[-X,-Y*.84],[-X+.14,-Y],[X-.19,-Y],[X,-Y*.8],
-          [X,Y*.8],[X-.19,Y],[-X+.14,Y],[-X,Y*.84]].map(([u,v])=>body(u,v,z));
-      };
-      const panels=(low,high,paint,kind)=>{
-        for(let i=0;i<8;i++){
-          const j=(i+1)%8;
-          this.face(low[i],low[j],high[j],high[i],paint,kind);
-        }
-      };
-      const sill=hull(.97,.96,.2),bumper=hull(1,1,.41),
-        flank=hull(.987,1,.39+.39*tall),belt=hull(.931,.942,.39+.53*tall);
-      panels(sill,bumper,'#303a3f',0);panels(bumper,flank,color,7);panels(flank,belt,color,7);
-      this.face(belt[1],belt[2],belt[5],belt[6],color,7);
-      this.face(belt[0],belt[1],belt[6],belt[7],color,7);
-      this.face(belt[2],belt[3],belt[4],belt[5],color,7);
-      this.body(local(-0.19),l*0.66,w*0.94,0.39+0.53*tall,0.51*tall,'#294051',8,[0.64,0.83,-0.07]);
-      this.body(local(-0.26),l*0.44,w*0.804,0.39+1.03*tall,0.075,color,7,[.94,.945,0]);
-      // Rear pillars follow the sloping hatch.
-      for(const sign of [-1,1]){
-        const glass=(u,z)=>body(-.19-.33*l+(.33*l*.36-.07)*z-.006,
-          sign*w*.47*(1-.17*z)*u,.39+(.53+.51*z)*tall);
-        this.face(glass(.879,0),glass(1,0),glass(1,1),glass(.879,1),color,7);
+      const l=obj.length||4.45,w=obj.width||1.82;
+      const style=obj.bodyStyle||(obj.tall?'suv':'hatch');
+      if(far){
+        this.body(body,l,w,.16,obj.tall?1.34:1.13,color,0,[.83,.89,0]);
+        return;
       }
-      // Centre brake light and dark rubber seal across the hatch.
-      this.body(local(-.19-.33*l),.062,w*.877,.399+.53*tall,.038,'#253139');
-      this.body(local(-.27-.211*l),.056,.51,.356+1.04*tall,.039,obj.brake?'#ff3e1f':'#651c19',obj.brake?4:0);
-      this.body(local(-l*.496),.10,w*.965,.29,.115,'#414b51',7);
-      this.body(local(-l*.493),.06,w*.843,.753,.037,'#858887',7);
-      this.body(local(-l*.49),.09,w*.39,.48,.24,'#161c24');
-      this.body(local(-l*.499),.058,.46,.514,.143,'#d8e0df');
-      this.body(local(-l*.504),.024,.32,.558,.046,'#626c75');
+      const key=[style,l,w,color,+!!obj.lights,+!!obj.brake].join('/');
+      let shape=shells.get(key);
+      if(!shape){
+        const mesh=new Mesh(0,0);
+        mesh.shell(l,w,style,color,obj.lights,obj.brake);
+        shape=new Float32Array(mesh.data);
+        if(shells.size>=32)shells.delete(shells.keys().next().value);
+        shells.set(key,shape);
+      }
+      const dx=x-this.x,dy=y-this.y;
+      const bodyPitch=pitch+(obj.dive||0),bodyRoll=roll+(obj.lean||0);
+      for(let i=0;i<shape.length;i+=stride){
+        const u=shape[i],v=shape[i+1],nz=shape[i+5];
+        const nx=shape[i+3]-bodyPitch*nz,ny=shape[i+4]-bodyRoll*nz;
+        const inv=1/Math.sqrt(nx*nx+ny*ny+nz*nz||1);
+        this.data.push(dx+u*c-v*s,dy+u*s+v*c,h+shape[i+2]+u*bodyPitch+v*bodyRoll,
+          (nx*c-ny*s)*inv,(ny*c+nx*s)*inv,nz*inv,
+          shape[i+6],shape[i+7],shape[i+8],shape[i+9],shape[i+10],shape[i+11]);
+      }
+      const axle=(obj.wheelbase||l*.63)/2;
       for(const side of [-1,1]){
-        this.body(local(-0.18,side*w*0.418),0.105,0.16,0.4+0.53*tall,0.53*tall,color);
-        this.body(local(l*0.18,side*w*0.525),0.2,0.22,0.98,0.12,color);
-        this.body(local(l*0.493,side*w*0.324),0.085,w*0.217,0.57,0.156,'#fff3c7',obj.lights?4:0);
-        this.body(local(-l*.493,side*w*.318),.089,w*.25,.508,.19,obj.brake?'#ff5140':'#bf3328',obj.brake||obj.lights?4:0);
-        this.body(local(-l*.505,side*w*.235),.038,w*.055,.535,.101,'#dfbaa5');
-        this.body(local(-.83,side*w*.399),.105,.14,.4+.53*tall,.5*tall,color,7,[1,.86,.13]);
         for(const end of [-1,1]){
-          const wheel=local(end*l*0.32,side*w*0.478);
+          const wheel=local(end*axle,side*w*.47);
           const turn=end>0 ? obj.steering||0 : 0,cs=Math.cos(turn),sn=Math.sin(turn);
           const point=(a,r,d)=>{
             const u=r*Math.sin(a),v=side*d;
@@ -361,5 +451,66 @@
 
     }
   }
-  return {Mesh,stride,roof,rgb};
+  // Sort triangles once during tile construction. A long wall crossing a
+  // block edge stays whole: bounds include the three vertices, not only
+  // their centroid. Ground and casters stay in separate contiguous ranges.
+  function packTile(mesh,groundEnd,opaque,size) {
+    const data=mesh.data,count=data.length/stride;
+    const buffer=new ArrayBuffer(count*32);
+    const floats=new Float32Array(buffer),normal=new Int8Array(buffer),rgb=new Uint8ClampedArray(buffer);
+    const blocks=[];
+    let write=0;
+    function pack(from) {
+      for(let k=0;k<3;k++,from+=stride,write++){
+        const f=write*8,b=write*32;
+        for(let j=0;j<3;j++){
+          floats[f+j]=data[from+j];
+          normal[b+12+j]=Math.round(data[from+3+j]*127);
+          rgb[b+16+j]=data[from+6+j]*255;
+          floats[f+5+j]=data[from+9+j];
+        }
+      }
+    }
+    function partition(first,end) {
+      const n=end-first>600 ? 4 : 1;
+      const bins=new Array(n*n);
+      const cell=sum=>Math.max(0,Math.min(n-1,Math.floor(sum*n/(size*3))));
+      for(let i=first*stride;i<end*stride;i+=stride*3){
+        const j=i+stride,k=j+stride;
+        const id=n===1?0:cell(data[i]+data[j]+data[k])+n*cell(data[i+1]+data[j+1]+data[k+1]);
+        (bins[id]??=[]).push(i);
+      }
+      for(const bin of bins){
+        if(!bin)continue;
+        let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+        const start=write;
+        for(const i of bin){
+          for(let k=i;k<i+stride*3;k+=stride){
+            x0=Math.min(x0,data[k]);x1=Math.max(x1,data[k]);
+            y0=Math.min(y0,data[k+1]);y1=Math.max(y1,data[k+1]);
+            z0=Math.min(z0,data[k+2]);z1=Math.max(z1,data[k+2]);
+          }
+          pack(i);
+        }
+        blocks.push({start,end:write,x:mesh.x+(x0+x1)/2,y:mesh.y+(y0+y1)/2,z:(z0+z1)/2,
+          rx:(x1-x0)/2+.05,ry:(y1-y0)/2+.05,rz:(z1-z0)/2+.05});
+      }
+    }
+    partition(0,groundEnd);
+    partition(groundEnd,opaque);
+    // Lamp halos have a separate additive pass. Keep them at the end.
+    for(let i=opaque;i<count;i+=3)pack(i*stride);
+    return {buffer,blocks};
+  }
+
+  // Test the light's orthographic volume independently of camera visibility.
+  function casts(b,x,y,z,m) {
+    const dx=b.x-x,dy=b.y-y,dz=b.z-z;
+    for(let i=0;i<3;i++){
+      const centre=dx*m[i]+dy*m[i+3]+dz*m[i+6];
+      if(Math.abs(centre)>1+b.rx*Math.abs(m[i])+b.ry*Math.abs(m[i+3])+b.rz*Math.abs(m[i+6]))return false;
+    }
+    return true;
+  }
+  return {Mesh,stride,roof,rgb,packTile,casts,suspension};
 });

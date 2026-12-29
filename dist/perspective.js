@@ -145,10 +145,23 @@
       const height=Math.max(pivot,h-pivot)/(zoom*length);
       return Math.abs(v*ct)<=height*depth+r*(1+height)+75;
     }
+    // Bound a static block in the same basis as the vertex shader. Use
+    // the nearest and furthest possible depth, including roofs on hills.
+    const halfWidth=w/(2*zoom*length),above=pivot/(zoom*length),below=(h-pivot)/(zoom*length);
+    const ac=Math.abs(c),as=Math.abs(s);
+    function seesBlock(b){
+      const dx=b.x-x,dy=b.y-y,dz=b.z-z;
+      const u=c*dx-s*dy,v=s*dx+c*dy,rv=as*b.rx+ac*b.ry;
+      const depth=length-v*st-dz*ct,rd=rv*st+b.rz*ct;
+      const back=depth+rd;
+      if(back<near || depth-rd>far || Math.abs(u)>back*halfWidth+ac*b.rx+as*b.ry)return false;
+      const up=dz*st-v*ct,ru=rv*ct+b.rz*st;
+      return up-ru<=back*above && up+ru>=-back*below;
+    }
     const fogScale=1-.5*clamp(options.fog||0,0,1);
     // Do not fog out the entire city when transitioning to a map.
     const fogEnd=Math.max(length+radius*.55,Math.hypot(length,radius)*fogScale+Math.min(length,radius)*.32);
-    return {x,y,z,eye,span,radius,length,targetLength:d,zoom,tilt,screen,world,sees,clip,lens,basis:[c,-s,st,ct],
+    return {x,y,z,eye,span,radius,length,targetLength:d,zoom,tilt,screen,world,sees,seesBlock,clip,lens,basis:[c,-s,st,ct],
       fogStart:Math.max(length+10,fogEnd*.29),fogEnd:Math.max(length+40,fogEnd),
       box:{left:x-radius,right:x+radius,top:y-radius,bottom:y+radius}};
   }

@@ -772,12 +772,22 @@
     }
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    if(mask){
+      // A light stone verge and kerb. Paint all of them before the
+      // carriageways so crossings stay open.
+      for(const {width,paving,lines} of groups.values()){
+        if(paving!=='asphalt'||width<5)continue;
+        ctx.strokeStyle='#4f5144';ctx.lineWidth=width+3.46;ctx.stroke(lines);
+        ctx.strokeStyle='#ada798';ctx.lineWidth=width+3.18;ctx.stroke(lines);
+        ctx.strokeStyle='#928f83';ctx.lineWidth=width+1.6;ctx.stroke(lines);
+      }
+    }
     for (const { width: roadWidth, lines } of groups.values()) {
       ctx.strokeStyle = '#333f35';
-      ctx.lineWidth = roadWidth + 1.8;
+      ctx.lineWidth = roadWidth + (mask ? .84 : 1.8);
       ctx.stroke(lines);
-      ctx.strokeStyle = '#827f72';
-      ctx.lineWidth = roadWidth + 1.05;
+      ctx.strokeStyle = mask ? '#ccc7b4' : '#827f72';
+      ctx.lineWidth = roadWidth + (mask ? .5 : 1.05);
       ctx.stroke(lines);
     }
     const narrowFirst = [...groups.values()].sort((a, b) => a.width - b.width);
@@ -6988,10 +6998,10 @@
     canvas.focus();
   });
   gpuToggle.addEventListener('change',()=>setGpu(gpuToggle.checked));
-  function gpuTile(mesh,{x,y,size},frame,preview) {
+  function gpuTile(mesh,{x,y,size},frame,preview,coarse) {
     const box={left:x,top:y,right:x+size,bottom:y+size};
     const near=size===256;
-    const pixels=preview?96:near?(frame.fast?512:1024):frame.fast?256:512;
+    const pixels=preview?96:near&&!coarse?(frame.fast?512:1024):frame.fast?256:512;
     const image=document.createElement('canvas');
     image.width=image.height=pixels;
     const pen=image.getContext('2d',{alpha:near && !preview}),scale=pixels/size;
@@ -7011,7 +7021,7 @@
     let mask=null;
     if(near){
       const cover=mesh.surfaceMask=document.createElement('canvas');
-      cover.width=cover.height=frame.fast?128:256;
+      cover.width=cover.height=frame.fast||coarse?128:256;
       mask=cover.getContext('2d',{alpha:false});
       const k=cover.width/size;
       mask.setTransform(k,0,0,k,-x*k,-y*k);
@@ -7025,13 +7035,14 @@
     if(!frame.photos.length || satelliteOverlays.roads){
       const segments=lineworkIn(box);
       paintRoadTile(pen,{segments},mask);
-      if(near)mesh.roadMarkings(segments);
+      if(near && !mesh.surfaceOnly)mesh.roadMarkings(segments);
     }
     const owns=b=>b.x>=x && b.x<x+size && b.y>=y && b.y<y+size;
-    if(!frame.photos.length || satelliteOverlays.buildings)for(const b of localBuildings(box)){
+    if(!mesh.surfaceOnly && (!frame.photos.length || satelliteOverlays.buildings))for(const b of localBuildings(box)){
       if(!owns(b))continue;
-      const shade=b.color||roofs[Math.abs(b.variant||0)%roofs.length];
-      mesh.building(lightRings(b),buildingSides(b),buildingMetres(b)/metersPerUnit,gpuTerrain,shade,b.variant,near);
+      const variant=Math.abs(Math.round(b.x*13+b.y*29)+(b.variant||0));
+      const shade=b.color||roofs[variant%roofs.length];
+      mesh.building(lightRings(b),buildingSides(b),buildingMetres(b)/metersPerUnit,gpuTerrain,shade,variant,near,b.kind);
     }
     if(near){
       // Store a smooth lamp footprint in the terrain texture's otherwise
@@ -7042,7 +7053,7 @@
       pen.globalCompositeOperation='destination-out';
       for(const lamp of lamps){
         const {x:lx,y:ly}=lamp;
-        if(owns(lamp))mesh.lamp(lx,ly,gpuTerrain(lx,ly),frame.fast);
+        if(!mesh.surfaceOnly && owns(lamp))mesh.lamp(lx,ly,gpuTerrain(lx,ly),frame.fast);
         const r=Math.min(22/metersPerUnit,lamp.range*.61);
         const light=pen.createRadialGradient(lx,ly,0,lx,ly,r);
         const power=.46+.32*(lamp.power??.86);
@@ -7053,6 +7064,7 @@
         pen.fillStyle=light;pen.fillRect(lx-r,ly-r,2*r,2*r);
       }
       pen.restore();
+      if(mesh.surfaceOnly)return image;
       const props=new Set();
       useTiles(x,y,x+size,y+size,t=>{for(const p of t.props)if(owns(p))props.add(p);},false);
       for(const p of props)mesh.actor(p,gpuTerrain,true);
@@ -7082,8 +7094,12 @@
     return perspective.limitEye(target,dir,length,gpuTerrain,houses,window.DriveGeography.rayBuilding,trees);
   }
   let wheelRoll=0;
+  const suspension={pitch:0,roll:0};
   function gpuActors(cam,dt,now) {
-    if(!survey && playerMode==='car')wheelRoll=(wheelRoll+car.speed*dt/.34)%tau;
+    if(!survey && playerMode==='car'){
+      wheelRoll=(wheelRoll+car.speed*dt/.34)%tau;
+      window.GpuGeometry.suspension(suspension,car,dt,metersPerUnit,calmCamera.checked);
+    }else suspension.pitch=suspension.roll=0;
     const list=[];
     function add(p,color,model,foot=false,lights=false,brake=false) {
       if(!p||!Number.isFinite(p.x+p.y)||!cam.sees(p.x-cam.x,p.y-cam.y,7))return;
@@ -7091,8 +7107,10 @@
       const type=foot?'foot':p.transport||p.type||'car';
       list.push({x:p.x,y:p.y,angle:p.angle||0,type,altitude:p.altitude,
         color:color||p.color||window.WorldActors.types[type]?.color,
+        bodyStyle:spec.bodyStyle,wheelbase:spec.wheelbaseM/metersPerUnit,
         length:spec.lengthM/metersPerUnit,width:spec.widthM/metersPerUnit,tall:/suv/i.test(spec.bodyStyle),
         steering:p.steering||0,rollAngle:p===car?wheelRoll:0,
+        dive:p===car?suspension.pitch:0,lean:p===car?suspension.roll:0,
         stride:foot?walkCycle(p):0,lights,brake});
     }
     const person=(p,color)=>add(p,color,null,true);

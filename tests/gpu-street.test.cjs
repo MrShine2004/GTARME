@@ -1,0 +1,193 @@
+'use strict';
+
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {Mesh,stride,packTile,casts}=require('../dist/gpu-geometry.js');
+const {frame,streetZoom}=require('../dist/perspective.js');
+const {edges}=require('../dist/scene-light.js');
+const {models}=require('../dist/car-models.js');
+const flat=()=>0;
+const close=(a,b,tol=1e-5)=>assert(Math.abs(a-b)<tol,`${a} vs ${b}`);
+
+test('static blocks keep all triangles, the caster boundary, packed normals, UVs and trailing halos',()=>{
+  const mesh=new Mesh(300000,90000);
+  mesh.ground(256,24,(x,y)=>.05*x+.02*y);
+  const start=mesh.data.length/stride;
+  for(let i=0;i<24;i++)mesh.tree(mesh.x+i*10,mesh.y+15,27,3,i);
+  mesh.lamp(mesh.x+20,mesh.y+31,20);
+  const opaque=mesh.data.length/stride;
+  mesh.appendHalos();
+  const {buffer,blocks}=packTile(mesh,start,opaque,256);
+  const floats=new Float32Array(buffer),signed=new Int8Array(buffer),bytes=new Uint8Array(buffer);
+  assert.equal(buffer.byteLength,mesh.data.length/stride*32);
+  assert(blocks.length>2 && blocks.length<=32);
+  let next=0;
+  for(const block of blocks){
+    assert.equal(block.start,next);
+    assert(block.end<=start||block.start>=start);
+    assert.equal((block.end-block.start)%3,0);
+    for(let i=block.start;i<block.end;i++){
+      assert(Math.abs(floats[i*8]+mesh.x-block.x)<=block.rx);
+      assert(Math.abs(floats[i*8+1]+mesh.y-block.y)<=block.ry);
+      assert(Math.abs(floats[i*8+2]-block.z)<=block.rz);
+    }
+    next=block.end;
+  }
+  assert.equal(next,opaque);
+  const before=[],after=[];
+  for(let i=0;i<mesh.data.length/stride;i++){
+    const src=mesh.data.slice(i*stride,(i+1)*stride);
+    const dst=[...floats.slice(i*8,i*8+3),...floats.slice(i*8+5,i*8+8)];
+    before.push(new Float32Array([...src.slice(0,3),...src.slice(9)]).join());
+    after.push(dst.join());
+    assert.equal(dst[3]===6,i>=opaque);
+    if(i>=opaque){
+      for(let j=0;j<3;j++){
+        close(signed[i*32+12+j]/127,src[3+j],.004);
+        close(bytes[i*32+16+j]/255,src[6+j],.002);
+      }
+    }
+  }
+  assert.deepEqual(after.sort(),before.sort());
+});
+
+test('camera culling keeps every projected corner and does not determine shadow visibility',()=>{
+  const x=300000,y=90000;
+  for(const [w,h] of [[1080,640],[390,844]])for(const tilt of [0,35,78,85])for(const yaw of [-2.7,-1,0,1.3,3.14]){
+    const cam=frame({x,y,tilt,yaw,lift:1,zoom:streetZoom(6,tilt,3,w,h,false)},w,h,flat);
+    for(let i=-210;i<=210;i+=35)for(let j=-210;j<=210;j+=35){
+      const b={x:x+i,y:y+j,z:13,rx:14,ry:22,rz:18};
+      if(cam.seesBlock(b))continue;
+      for(const dx of [-14,14])for(const dy of [-22,22])for(const dz of [-18,18]){
+        const p=cam.screen({x:b.x+dx,y:b.y+dy,z:b.z+dz});
+        assert(!(p.visible && p.x>=0 && p.x<=w && p.y>=0 && p.y<=h));
+      }
+    }
+  }
+  const behind={x,y:y+30,z:4,rx:4,ry:4,rz:6};
+  assert(!frame({x,y,tilt:78,yaw:0,zoom:55},1080,640,flat).seesBlock(behind));
+  const light=[.02,0,0,0,.02,0,0,0,.02];
+  assert(casts(behind,x,y,0,light));
+  assert(!casts({...behind,y:y+70},x,y,0,light));
+});
+
+test('pitched roofs preserve the height envelope, both windings and flat industrial roofs',()=>{
+  const ring=[[0,0],[12,0],[12,8],[0,8]];
+  for(const outline of [ring,ring.toReversed()])for(const kind of ['house','industrial']){
+    const m=new Mesh(0,0);
+    m.building([outline],edges([outline]),6.85,flat,'#765432',1,true,kind);
+    const roof=[];
+    for(let i=0;i<m.data.length;i+=stride){
+      assert(m.data[i+2]<=6.85);
+      if(m.data[i+9]!==3)continue;
+      assert(m.data[i+5]>0);
+      roof.push(m.data[i+2]);
+    }
+    assert.equal(Math.max(...roof),6.85);
+    assert.equal(Math.min(...roof)<6.85,kind==='house');
+  }
+});
+
+test('body style changes the silhouette and cached shells follow slope, colour, brake and steering',()=>{
+  function vertices(model,fields={},height=flat){
+    const m=new Mesh(300000,90000);
+    m.actor({x:m.x,y:m.y,type:'car',length:model.lengthM,width:model.widthM,bodyStyle:model.bodyStyle,
+      wheelbase:model.wheelbaseM,...fields},height);
+    assert.equal(m.data.length%(stride*3),0);
+    assert(m.data.every(Number.isFinite));
+    return m.data;
+  }
+  for(const model of Object.values(models)){
+    const a=vertices(model);
+    assert.deepEqual(vertices(model),a);
+    assert.notDeepEqual(vertices(model,{brake:true}),a);
+  }
+  const car=models.camry,base=vertices(car);
+  assert.notDeepEqual(vertices(car,{bodyStyle:'shortSuv'}),base);
+  assert.notDeepEqual(vertices(car,{color:'#e4b22e'}),base);
+  assert.notDeepEqual(vertices(car,{steering:.2}),base);
+  const slope=vertices(car,{},x=>(x-300000)*.08);
+  for(let i=0;i<base.length;i+=stride)close(slope[i+2],base[i+2]+base[i]*.08);
+});
+
+test('visual suspension settles independently of refresh rate and keeps wheels on the road',()=>{
+  const {suspension}=require('../dist/gpu-geometry.js');
+  const car={speed:20,yawRate:.6,accel:-6};
+  const sample=hz=>{
+    const s={pitch:0,roll:0};
+    for(let i=0;i<hz;i++)suspension(s,car,1/hz,1,false);
+    return s;
+  };
+  const state=sample(30);
+  close(state.pitch,sample(120).pitch);
+  close(state.roll,sample(120).roll);
+  assert(state.pitch<0 && state.pitch>=-.026 && state.roll>0 && state.roll<=.044);
+  const a=new Mesh(0,0),b=new Mesh(0,0);
+  a.actor({x:0,y:0,type:'car'},flat);
+  b.actor({x:0,y:0,type:'car',dive:state.pitch,lean:state.roll},flat);
+  let wheels=0;
+  for(let i=0;i<a.data.length;i+=stride){
+    if(a.data[i+2]>.1)continue;
+    wheels++;
+    close(a.data[i+2],b.data[i+2]);
+  }
+  assert(wheels>0);
+  suspension(state,car,1,1,true);
+  close(state.pitch,0);close(state.roll,0);
+});
+
+test('street texture upgrades reuse geometry, account for memory once and clean up GL resources',()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const allocations=new Set(),draws=[];
+  let uploads=0,painted=0;
+  const gl=new Proxy({
+    FRAMEBUFFER_COMPLETE:1,checkFramebufferStatus:()=>1,
+    getProgramParameter:()=>true,getShaderParameter:()=>true,getExtension:()=>null,
+    bufferData(){uploads++;},
+    drawArrays(mode,start,count){draws.push(count/3);},
+  },{
+    get(target,k){
+      if(k in target)return target[k];
+      if(/^create(Buffer|VertexArray|Texture|Framebuffer)$/.test(k))return ()=>{
+        const id={};allocations.add(id);return id;
+      };
+      if(/^delete(Buffer|VertexArray|Texture|Framebuffer)$/.test(k))return id=>assert(allocations.delete(id));
+      return ()=>{};
+    }
+  });
+  const canvas={before(){}},window={GpuGeometry:require('../dist/gpu-geometry.js')};
+  const document={createElement:()=>({addEventListener(){},setAttribute(){},getContext:()=>gl})};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../dist/gpu-world.js'),'utf8'),{window,document,performance:{now:()=>1}});
+  const renderer=window.GpuWorld.create(canvas,{mobile:true,height:flat,failure(){assert.fail('GL failure');},
+    tile(mesh,cell,frame,preview,coarse){
+      assert(!preview);
+      if(mesh.surfaceOnly)painted++;
+      else mesh.tree(cell.x+64,cell.y+64,0,3,1);
+      mesh.surfaceMask={width:128,height:128};
+      return {width:coarse?256:512,height:coarse?256:512};
+    }
+  });
+  const draw=x=>{
+    const camera=frame({x,y:128,yaw:0,tilt:78,zoom:30},500,300,flat);
+    camera.radius=200;
+    // Keep only tile [256,512) x [0,256) and the moving vehicle.
+    camera.sees=(dx,dy,r)=>r<10 || (x+dx===384 && dy===0);
+    const f={camera,height:300,width:500,daylight:{altitude:0,east:0,north:1,night:0,twilight:0},
+      span:20,lighting:{direct:0,fixtures:0},scale:1,fast:true};
+    draws.length=0;
+    assert(renderer.render(f,[{x,y:128,type:'car'}]));
+    assert.equal(renderer.stats.triangles+1,draws.reduce((a,b)=>a+b,0)); // sky
+    return renderer.stats.mb;
+  };
+  const coarse=draw(128),initial=uploads;
+  const sharp=draw(180);
+  assert(sharp>coarse);
+  for(const x of [128,180,159,161])assert.equal(draw(x),sharp);
+  assert.equal(uploads,initial);
+  assert.equal(painted,1);
+  renderer.invalidate();
+  draw(180);
+  assert.equal(uploads,initial+1);
+  renderer.release();
+  assert.equal(allocations.size,0);
+});

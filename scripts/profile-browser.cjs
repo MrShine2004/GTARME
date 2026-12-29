@@ -348,9 +348,12 @@ const gpuProbe = `
     return scene;
   };
   window.gpuProbe = {
-    start(enable,tilt) {
+    start(enable,tilt,street) {
+      if(street)driveDebug.restart(0,0);
       setGpu(enable);
       if (enable!==gpuWanted) throw Error('WebGL 2 unavailable');
+      // Keep the pixel budget identical across revisions, even on software GL.
+      if(street)renderScale=()=>.625;
       setFollow(false);
       camera.yaw = -Math.PI/2-car.angle;
       setTilt(tilt);
@@ -371,12 +374,14 @@ const gpuProbe = `
 `;
 
 async function measureGpu(page) {
-  await page.command('Emulation.setDeviceMetricsOverride',{width:1080,height:640,deviceScaleFactor:1,mobile:false});
+  const street=process.env.GTA_PROFILE_GPU==='street';
+  if(!process.env.GTA_PROFILE_TOUCH)
+    await page.command('Emulation.setDeviceMetricsOverride',{width:1080,height:640,deviceScaleFactor:1,mobile:false});
   await page.evaluate(configure('worldDepth','models'));
   await page.evaluate(configure('graphicsQuality','balanced'));
-  for(const [webgl,tilt] of [[false,35],[true,35],[true,78]]){
-    await page.evaluate(`gpuProbe.start(${webgl},${tilt})`);
-    const result = await until(()=>page.evaluate('gpuProbe.read()'),120000);
+  for(const [webgl,tilt] of street?[[true,78]]:[[false,35],[true,35],[true,78]]){
+    await page.evaluate(`gpuProbe.start(${webgl},${tilt},${street})`);
+    const result = await until(()=>page.evaluate('gpuProbe.read()'),street?300000:120000);
     assert.equal(Boolean(result.gpu),webgl);
     console.log(JSON.stringify({webgl,tilt,...result}));
   }
@@ -454,6 +459,11 @@ async function main() {
     const sources = new Map([['game.js', Buffer.from(game).toString('base64')]]);
     if (revision) {
       for (const asset of ['art.js', 'google-imagery.js', 'night-scene.js', 'motion-track.js', 'yandex-imagery.js', 'geo-chunks.js', 'driving-physics.js']) {
+        sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
+      }
+    }
+    if (revision && process.env.GTA_PROFILE_GPU) {
+      for (const asset of ['gpu-world.js','gpu-geometry.js','perspective.js','survey-camera.js','world-actors.js']) {
         sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
       }
     }
