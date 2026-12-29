@@ -463,9 +463,17 @@ test('local festivities use the actual calendar, regional motifs and live-time s
   const local = (id,date,live=true) => at(Date.parse(date),[layout.primary,...layout.regions].find(r=>r.id===id),live);
   for (const location of [layout.primary,...layout.regions]) {
     assert(local(location.id,'2026-12-24T11:00Z').colors.length>=3,location.id);
+    assert(local(location.id,'2026-12-24T11:00Z').firColors.length>=3,location.id);
     assert.equal(local(location.id,'2026-12-24T11:00Z',false),null);
   }
   assert.equal(local('volga','2026-12-14T01:00Z').shape,'tree');
+  assert.equal(local('volga','2026-12-09T20:59Z'),null);
+  assert.equal(local('volga','2026-12-09T21:00Z').firTheme,'fir');
+  assert.equal(local('volga','2027-01-14T20:59Z').firTheme,'fir');
+  assert.equal(local('volga','2027-01-14T21:00Z'),null);
+  assert.equal(local('paris','2027-01-07T22:59Z').firTheme,'gold');
+  assert.equal(local('paris','2027-01-07T23:00Z'),null);
+  assert.equal(local('volga','2027-02-14T11:00Z').firColors,undefined);
   assert.equal(local('sydney','2026-12-09T15:00Z').kind,'summer');
   assert.equal(local('new-york','2026-12-09T15:00Z'),null);
   assert.equal(local('kyoto','2027-04-04T12:00Z').kind,'sakura');

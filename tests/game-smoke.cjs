@@ -193,9 +193,9 @@ const drawTree = treeArt.drawTree, drawTreeShadow = treeArt.drawTreeShadow, draw
 const tree = { x: car.x + 3.9, y: car.y, size: 4.5, variant: 0 };
 game.placeTestTree(tree);
 const mark = (key, detail) => paintCalls.push({ key, detail });
-treeArt.drawTree = (ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale) => {
+treeArt.drawTree = (ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale, ...extras) => {
   if (x === tree.x && y === tree.y) mark('crown', opacity);
-  drawTree(ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale);
+  return drawTree(ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale, ...extras);
 };
 treeArt.drawTreeShadow = (...args) => {
   if (args[1] === tree.x && args[2] === tree.y) mark('tree-shadow');

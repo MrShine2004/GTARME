@@ -877,7 +877,9 @@
 
   const crownHeight = (tree) => 1.7 + tree.size * metersPerUnit * 2.6;
 
+  const firLights=[];
   function paintOverhead(trees, airborne, focus, focusAltitude) {
+    firLights.length=0;
     if (!trees.length && !airborne.length) return;
     const season = matchClimate && matchClimate.season!=='live' ? matchClimate.season : exploring && explorationSeason.value !== 'live' ? explorationSeason.value :
       window.WeatherView.seasonAt(viewTime(lastFrame || performance.now(), focus), geoGrid.toGeo(focus.x, focus.y).lat);
@@ -928,10 +930,17 @@
       const conifer = rise && Math.abs(Math.trunc(tree.variant))%3===0;
       if (conifer) {
         // Reuse the same cached crown at two elevations, broad lower branches first.
-        art.drawTree(view, tree.x, tree.y-rise*0.57, tree.size, tree.variant, season, snow,
-          graphics.treeDetail, opacity*0.94, camera.zoom*ratio);
+        const mask=art.drawTree(view, tree.x, tree.y-rise*0.57, tree.size, tree.variant, season, snow,
+          graphics.treeDetail, opacity*0.94, camera.zoom*ratio, festival, true);
+        const shift=rise*.57/projection.scaleY;
+        if(mask)firLights.push({mask,x:tree.x-s*shift,y:tree.y-c*shift,r:tree.size*art.crownMargin,opacity,sy:projection.scaleY});
       }
-      art.drawTree(view, tree.x, tree.y-rise, conifer ? tree.size*0.66 : tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
+      const size=conifer ? tree.size*.66 : tree.size;
+      const mask=art.drawTree(view, tree.x, tree.y-rise, size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio, festival);
+      if(mask) {
+        const shift=rise/projection.scaleY;
+        firLights.push({mask,x:tree.x-s*shift,y:tree.y-c*shift,r:size*art.crownMargin,opacity,sy:rise?projection.scaleY:0});
+      }
       if (rise) view.restore();
     }
     while (next < airborne.length) airborne[next++].paint();
@@ -5790,8 +5799,10 @@
     paintSurveyActors(now,p,box,frameTime);
     paintRaisedBuildings(city,sun,direct);
     view.restore();
+    firLights.length=0;
     if(trees.length) {
       const season=window.WeatherView.seasonAt(viewTime(now,p),lat);
+      const localTheme=localFestival(p,now);
       view.save();
       view.globalAlpha*=opacity;
       for(const tree of trees) {
@@ -5801,12 +5812,14 @@
           view.strokeStyle='#49372c';view.lineWidth=tree.size*0.16;
           view.beginPath();view.moveTo(tree.x,tree.y);view.lineTo(x,y);view.stroke();
         }
+        let mask;
         if(h) {
           view.save();
           view.translate(x,y);view.rotate(-p.yaw);view.scale(1,1/sy);
-          art.drawTree(view,0,0,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z);
+          mask=art.drawTree(view,0,0,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z,localTheme);
           view.restore();
-        } else art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z);
+        } else mask=art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z,localTheme);
+        if(mask)firLights.push({mask,x,y,r:tree.size*art.crownMargin,opacity,sy:h?sy:0});
       }
       view.restore();
     }
@@ -5819,7 +5832,7 @@
       headlamps.sort((a,b)=>distance(a.x,a.y,p.x,p.y)-distance(b.x,b.y,p.x,p.y));
       view.save();
       view.globalAlpha=lightDetail;
-      nightScene.paint(view,{worldSpace:true,yaw:p.yaw,box,width:(box.right-box.left)*z,height:(box.bottom-box.top)*z,
+      nightScene.paint(view,{worldSpace:true,firLights,yaw:p.yaw,box,width:(box.right-box.left)*z,height:(box.bottom-box.top)*z,
         revision:'survey|'+geometryRevision,lightLimit:Math.min(700,graphics.lightLimit),facadeLift:0},
         lighting.darkness*0.73,lighting.fixtures*power,conditions,headlamps,
         Number(window.WeatherView.formatTime(viewTime(now,p),local.timeZone).slice(0,2))<5,lighting.urbanGlow*power);
@@ -7029,6 +7042,7 @@
     const scale=graphics===graphicsProfiles.detail?1:Math.min(fast ? .8 : 1,renderScale(dt,!survey && !document.hidden));
     const frame={camera:cam,height:Math.max(1,Math.round(canvas.height*scale)),width:Math.max(1,Math.round(canvas.width*scale)),
       daylight:sun,lighting,scale,clouds:conditions.cloudVisual||0,
+      firColors:(survey ? localFestival(p,now) : festival)?.firColors,
       contact:!survey && playerHealth>0 && !(focus.altitude>1) ? {angle:focus.angle,foot:playerMode==='foot'} : null,
       lamp:!survey && (playerMode==='foot'?flashlightOn:!focus.headlightsOff)?focus:null,
       fast,style,photos,span:cam.span};
@@ -7223,7 +7237,7 @@
           const outage=survivalWorld?.outage;
           const raisedLights = projection.lift && camera.zoom>=1.65 &&
             !survivalWorld?.self.inside && !(satelliteScene && !satelliteOverlays.buildings);
-          nightScene.paint(ctx, { cameraView:driveView, yaw:camera.yaw, zoom:camera.zoom, cssWidth:viewportWidth, cssHeight:viewportHeight,
+          nightScene.paint(ctx, { cameraView:driveView, firLights, yaw:camera.yaw, zoom:camera.zoom, cssWidth:viewportWidth, cssHeight:viewportHeight,
             facadeLift:raisedLights ? projection.lift/metersPerUnit : 0, generator:survivalWorld?.power ? survivalWorld.shelter : null, box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${festival?.kind || ""}|${holidayLights()?.total || 0}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),

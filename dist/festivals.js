@@ -26,18 +26,20 @@
     navruz: ['Навруз','flower','#69f391','#ff8693','#ffe8a3'],
     lights: ['Фестиваль огней','star','#71ebff','#ffbf48','#ff8adc'],
   };
-  function choose(id, d, now, zone) {
+  function newYear(id,d) {
+    if (d<1210 && d>(id==='volga'?114:107)) return null;
+    if (['sydney','rio','cape-town'].includes(id)) return 'summer';
+    if (id==='kyoto' || id==='giza') return 'lantern';
+    if (['paris','rome','singapore'].includes(id)) return 'gold';
+    return 'fir';
+  }
+  function choose(id, d, now, zone, winterTheme) {
     if (id === 'singapore') {
       const lunar = monthDay(now,zone,'chinese');
       if (lunar >= 101 && lunar <= 115) return 'lunar';
     }
     if (id === 'giza' && Math.floor(monthDay(now,zone,'islamic-civil') / 100) === 9) return 'ramadan';
-    if (d >= 1210 || d <= (id === 'volga' ? 114 : 107)) {
-      if (['sydney','rio','cape-town'].includes(id)) return 'summer';
-      if (id === 'kyoto' || id === 'giza') return 'lantern';
-      if (['paris','rome','singapore'].includes(id)) return 'gold';
-      return 'fir';
-    }
+    if (winterTheme) return winterTheme;
     if (id === 'kyoto' && d >= 325 && d <= 410) return 'sakura';
     if (id === 'samarkand' && d >= 318 && d <= 324) return 'navruz';
     if (id === 'rio' && d >= 201 && d <= 310) {
@@ -63,9 +65,15 @@
     const key = id + timeZone;
     if (cache.get(key)?.minute === minute) return cache.get(key).theme;
     const day = monthDay(now,timeZone);
-    const kind = choose(id,day,now,timeZone);
+    const winterTheme = newYear(id,day);
+    const kind = choose(id,day,now,timeZone,winterTheme);
     const [label, shape, ...colors] = styles[kind] || [];
     const theme = kind ? {kind,label,shape,colors,day, key:id+'-'+kind+'-'+day} : null;
+    // Keep tree lights even if a different local festival takes priority on facades.
+    if(winterTheme) {
+      theme.firTheme=winterTheme;
+      theme.firColors=styles[winterTheme].slice(2);
+    }
     cache.set(key,{minute,theme});
     return theme;
   }

@@ -161,12 +161,13 @@
   const crownPixels = 112;
   const crownMargin = 1.24;
 
-  function drawTreeSprite(ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale) {
-
+  function drawTreeSprite(ctx, x, y, size, variant, season, snow, detail, opacity, pixelScale, festival, lower=false) {
+    const trim = Math.trunc(variant)%3===0 && festival?.firColors;
     const snowLevel = snow <= 0.12 ? 0 : Math.min(0.8, Math.max(0.125, Math.round(snow * 20) / 20));
     const broad = size > 6;
     const bare = snow > 0.38;
-    const key = `${Math.abs(Math.trunc(variant))%30}:${season}:${snowLevel}:${bare}:${broad}:${detail}`;
+    const key = `${Math.abs(Math.trunc(variant))%30}:${season}:${snowLevel}:${bare}:${broad}:${detail}`+
+      (trim ? ':'+festival.firTheme+':'+Number(lower) : '');
     let sprite = crowns.get(key);
     if (!sprite) {
       sprite = document.createElement('canvas');
@@ -176,7 +177,14 @@
       const scale = crownPixels / (radius * 2 * crownMargin);
       art.setTransform(scale, 0, 0, scale, crownPixels / 2, crownPixels / 2);
       // Retain the threshold for bare deciduous crowns independently of snow colour.
-      drawTree(art, 0, 0, radius, variant, season, snowLevel, detail, 1, bare);
+      let light;
+      if(trim){
+        sprite.lights=document.createElement('canvas');
+        sprite.lights.width=sprite.lights.height=crownPixels;
+        light=sprite.lights.getContext('2d');
+        light.setTransform(scale*radius,0,0,scale*radius,crownPixels/2,crownPixels/2);
+      }
+      drawTree(art, 0, 0, radius, variant, season, snowLevel, detail, 1, bare, trim, lower, light);
       if (crowns.size >= 96) crowns.delete(crowns.keys().next().value);
       crowns.set(key, sprite);
     }
@@ -187,6 +195,7 @@
     }
     ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
     if (opacity < 0.999) ctx.restore();
+    return sprite.lights;
   }
 
   // A pair of irregular crown masks replaces per-tree geometry in dense
@@ -233,7 +242,42 @@
     ctx.restore();
   }
 
-  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1, opacity = 1, heavySnow = snow > 0.38) {
+  // Draw only when baking a crown. Each string follows actual branch tips,
+  // and higher boughs can obscure ornaments on the tier below.
+  function dressTier(ctx, tips, colors, phase, detail, lights) {
+    ctx.strokeStyle='#ffda82b0';
+    ctx.lineWidth=.016;
+    ctx.beginPath();
+    let [x,y]=tips.at(-1);
+    ctx.moveTo(x,y);
+    for(const [u,v] of tips) {
+      ctx.quadraticCurveTo((x+u)*.46,(y+v)*.46+.085,u,v);
+      x=u;y=v;
+    }
+    ctx.stroke();
+    for(let i=0;i<tips.length;i++){
+      const [u,v]=tips[i], color=colors[(phase+i)%colors.length];
+      const ball=(i+phase)%3===0;
+      const r=ball ? .073 : .049;
+      const mask=lights.createRadialGradient(u,v,.07,u,v,.24);
+      mask.addColorStop(0,ball?'#0009':'#000');
+      mask.addColorStop(1,'#0000');
+      oval(lights,u,v,.24,.24,mask);
+      if(!ball){
+        const halo=ctx.createRadialGradient(u,v,0,u,v,.19);
+        halo.addColorStop(0,'#fffada');
+        halo.addColorStop(.28,color+'ba');
+        halo.addColorStop(1,color+'00');
+        oval(ctx,u,v,.19,.19,halo);
+      } else {
+        oval(ctx,u,v+.014,r+.016,r+.016,'#102520ae');
+      }
+      oval(ctx,u,v,r,r,color);
+      if(detail || !ball)oval(ctx,u-r*.24,v-r*.29,r*.48,r*.48,'#fffbe6');
+    }
+  }
+
+  function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1, opacity = 1, heavySnow = snow > 0.38, trim, lower, lights) {
     const style = Math.abs(Math.trunc(variant));
     const evergreen = style % 3 === 0;
     const bare = !evergreen && (season === 'winter' || heavySnow);
@@ -262,6 +306,7 @@
         const radius = 0.96 - 0.159*tier;
         const cy = 0.12-tier*0.105;
         const count = detail===2 ? 15 : 10;
+        const tips = trim && (tier===0 || (tier===2 && !lower)) ? [] : null;
         for (let branch=0;branch<count;branch++) {
           const direction = branch*Math.PI*2/count + style + tier*0.53;
           const dx=Math.cos(direction), dy=Math.sin(direction);
@@ -269,6 +314,7 @@
           const length=radius*(0.93+0.10*Math.sin(style+branch*49+tier*18));
           const tipX=dx*length, tipY=cy+dy*length;
           const pixel = (t,side) => [tipX*t-dy*spread*side,cy+dy*length*t+dx*spread*side];
+          if(tips && (tier===0 || branch%2===0)) tips.push(pixel(.91,0));
           const lit = (dx+dy<0 ? light : middle);
           tuft([[0,cy],pixel(0.62,1),[tipX,tipY],pixel(0.61,-1)],dark);
           tuft([[0,cy],pixel(0.65,-0.85),pixel(0.96,0),pixel(0.62,0.21)],lit);
@@ -280,6 +326,17 @@
             ctx.restore();
           }
         }
+        if(tips) dressTier(ctx,tips,trim,Math.floor(style/3)+tier+Number(lower),detail,lights);
+      }
+      if(trim && !lower) {
+        // A single metallic star on the top shoot, including in the tilted view.
+        ctx.translate(0,-.36);
+        oval(lights,0,-.36,.18,.18,'#000c');
+        const point=i=>{
+          const a=i*Math.PI/5, r=i%2 ? .077 : .174;
+          return [Math.sin(a)*r,-Math.cos(a)*r];
+        };
+        for(let i=0;i<10;i++)tuft([[0,0],point(i),point(i+1)],i%2?'#ffb33f':'#fff4af');
       }
       ctx.restore();
       return;
@@ -543,5 +600,5 @@
     ctx.restore();
   }
 
-  window.CityArt = { drawBuilding, drawTreeShadow, drawTree: drawTreeSprite, drawCar };
+  window.CityArt = { drawBuilding, drawTreeShadow, drawTree: drawTreeSprite, crownMargin, drawCar };
 })();

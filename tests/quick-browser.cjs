@@ -83,6 +83,56 @@ async function main() {
       console.log('Live weather in game',await evaluate("weatherStatus.textContent"));
     }
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if(process.env.QUICK_FIRS){
+      await evaluate(`(()=>{
+        const at=Festivals.at, tree=CityArt.drawTree;
+        window.firTest={date:${process.env.QUICK_FIRS==='live'?'null':"Date.parse('2026-12-28T17:00Z')"},seen:0,plain:0};
+        Festivals.at=(now,...args)=>at(firTest.date??now,...args);
+        CityArt.drawTree=(...args)=>{
+          if(args[4]%3===0)firTest[args[10]?.firColors?'seen':'plain']++;
+          return tree(...args);
+        };
+        const gl=WebGL2RenderingContext.prototype, send=gl.uniform3fv;
+        gl.uniform3fv=function(loc,value,...args){
+          if(value.length===12)firTest.palette=Array.from(value);
+          return send.call(this,loc,value,...args);
+        };
+      })()`);
+      await until(()=>evaluate("firTest.seen>0"),10000);
+      assert.equal(await evaluate("firTest.plain"),0);
+      await shot('fir-mobile');
+      await metrics(1180,720);
+      await evaluate("cameraTilt.value='32';cameraTilt.dispatchEvent(new Event('input'))");
+      await sleep(1600);
+      await shot('fir-tilt');
+      await evaluate("for(let i=0;i<4;i++)zoomInButton.click()");
+      await sleep(1600);
+      await shot('fir-close');
+      await evaluate("for(let i=0;i<4;i++)zoomOutButton.click()");
+      const mapKey=async()=>{
+        for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,code:'KeyM',key:'m'});
+      };
+      await mapKey();
+      await until(()=>evaluate("!surveyPanel.hidden"));
+      await evaluate("firTest.seen=0;for(let i=0;i<5;i++)surveyIn.click()");
+      await until(()=>evaluate("firTest.seen>0 && !surveyPanel.hidden"));
+      await sleep(1400);
+      await shot('fir-survey');
+      await mapKey();
+      await until(()=>evaluate("surveyPanel.hidden"));
+      await evaluate("gpuCamera.click()");
+      await until(()=>evaluate("!gpuWorld.hidden && firTest.palette?.[0]>0"),15000);
+      await sleep(3200);
+      await shot('fir-street');
+      await evaluate("firTest.date=Date.parse('2027-01-16T17:00Z')");
+      await until(()=>evaluate('firTest.palette.every(v=>v===0)'),5000);
+      assert.equal(await evaluate("gpuWorld.getContext('webgl2').getError()"),0);
+      await evaluate("gpuCamera.click()");
+      await until(()=>evaluate('firTest.plain>0'),5000);
+      assert.deepEqual(errors,[]);
+      console.log('Decorated and plain crowns, WebGL palette switch OK',await evaluate('firTest'));
+      return;
+    }
     if (process.env.QUICK_GPU) {
       const key=async code=>{
         for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,code,key:code.slice(3).toLowerCase()});

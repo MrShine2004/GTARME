@@ -77,6 +77,7 @@
     uniform sampler2D base;
     uniform sampler2DShadow occlusion;
     uniform vec4 haze, lamp, contact;
+    uniform vec3 fir[4];
     uniform vec3 eye;
     out vec4 result;
     ${lighting}
@@ -166,7 +167,21 @@
       vec3 pools=pavement*vec3(1.42,1.025,.58);
       vec3 shaded=surface*(ambient+direct+vec3(1.12,1.035,.86)*beam+pools);
       shaded*=1.-.53*occluded;
-      if(mat.x>6.5){
+      if(mat.x>8.5 && fir[0].r>0.){
+        // A hanging wire follows each crown tier. Filter subpixel bulbs
+        // into a dim strand rather than sparkling at a distance.
+        float u=(fract(uv.x)-.5)/max(.1,1.-uv.y);
+        float v=(uv.y-.115-.42*u*u)*1.6;
+        float px=clamp(fwidth(uv.x)+fwidth(uv.y),.008,.3);
+        float wire=1.-smoothstep(.007,.019+px,abs(v));
+        float fade=1.-smoothstep(.09,.30,px);
+        shaded=mix(shaded,vec3(.91,.70,.32),wire*(.07+.45*fade));
+        vec3 tint=fir[int(mod(floor(uv.x)+step(0.,u),4.))];
+        float d=length(vec2(abs(u)-.205,v));
+        float core=(1.-smoothstep(.048,.078+px*.6,d))*fade;
+        shaded=mix(shaded,tint+vec3(.12),core);
+        shaded+=tint*(.16+.63*climate.w)*max(.12,fade)*max(0.,1.-d*4.2);
+      }else if(mat.x>6.5 && mat.x<8.5){
         vec3 look=normalize(eye-position);
         float rim=1.-abs(dot(normal,look));
         float reflection=clamp(reflect(-look,normal).z*.65+.35,.0,1.);
@@ -195,12 +210,14 @@
     gl.linkProgram(p);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     const locations={};
-    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact'])
+    for(const name of ['basis','lens','clipPlane','origin','sun','climate','eye','lightSpace','lamp','haze','base','occlusion','skyNoise','clouds','contact','fir'])
       locations[name]=gl.getUniformLocation(p,name);
     return {p,...locations};
   }
   function pipeline(gl,source) {
     const main=program(gl,vertex,fragment);
+    let lastFir;
+    const firPalette=new Float32Array(12);
     const sky=program(gl,skyVertex,skyFragment);
     const caster=program(gl,depthVertex,'#version 300 es\nprecision highp float;void main(){}');
     const depth=gl.createTexture(),fb=gl.createFramebuffer(),resolution=source.mobile?384:source.detail?1024:768;
@@ -363,6 +380,13 @@
         gl.uniform4f(program.climate,day.night,lighting.direct,Math.max(day.twilight,1.-Math.min(1,Math.abs(day.altitude)/16)),lighting.fixtures);
       }
       configure(main);
+      if(lastFir!==f.firColors){
+        lastFir=f.firColors;
+        firPalette.fill(0);
+        if(lastFir)for(let i=0;i<4;i++)
+          firPalette.set(window.GpuGeometry.rgb(lastFir[i%lastFir.length]),3*i);
+        gl.uniform3fv(main.fir,firPalette);
+      }
       gl.uniformMatrix3fv(main.lightSpace,false,lightMatrix);
       gl.uniform4fv(main.clipPlane,cam.clip);
       gl.uniform3fv(main.eye,cam.eye);

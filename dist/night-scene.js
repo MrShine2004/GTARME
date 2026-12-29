@@ -192,7 +192,8 @@
       // Reflected skylight on snow keeps the edges of unlit streets legible.
       const shade='rgba('+[6+Math.round(4*snow),11+Math.round(7*snow),22+Math.round(9*snow),
         darkness*(0.955-0.058*snow)].join(',')+')';
-      if (!lights.length && !(ambient && skyStrength > 0.015)) {
+      const festive=fixtureStrength>0.015 && frame.firLights?.length;
+      if (!lights.length && !festive && !(ambient && skyStrength > 0.015)) {
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = shade;
@@ -210,6 +211,15 @@
       else mask.setTransform(scale, 0, 0, verticalScale, -box.left * scale, -box.top * verticalScale);
       mask.globalCompositeOperation = 'destination-out';
       if (skyStrength > 0.015) ambient?.(mask, box, skyStrength);
+      // Reuse the crown's light mask, not a separate dynamic light per bulb.
+      if(festive)for(const {mask:image,x,y,r,opacity,sy} of frame.firLights){
+        mask.save();
+        mask.translate(x,y);
+        if(sy){mask.rotate(-yaw);mask.scale(1,1/sy);}
+        mask.globalAlpha=opacity*fixtureStrength;
+        mask.drawImage(image,-r,-r,2*r,2*r);
+        mask.restore();
+      }
       for (const entry of lights) {
         const { light, point, power } = entry;
         // The fixed emitters keep their wall-clipped polygons until streamed world geometry changes.

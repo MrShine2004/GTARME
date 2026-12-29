@@ -135,15 +135,23 @@
         const scale=radius*(1+.095*Math.sin(a*7+up));
         return [x+Math.cos(a)*scale,y+Math.sin(a)*scale,z+up+.09*radius*Math.cos(a*2+up)];
       });
-      const band=(a,b,color)=>{
+      const band=(a,b,color,tier=-1)=>{
         for(let i=0;i<count;i++){
           const j=(i+1)%count;
-          this.face(a[i],a[j],b[j],b[i],color);
+          const first=this.data.length;
+          this.face(a[i],a[j],b[j],b[i],color,tier<0?0:9);
+          if(tier>=0){
+            // Taper the texture coordinates with the crown. Each face
+            // carries its own colour phase, with no extra vertices.
+            const phase=(i+tier+Math.abs(seed))%4;
+            for(let u=first+10;u<this.data.length;u+=stride)
+              this.data[u]=phase+(this.data[u+1] ? .5 : this.data[u]);
+          }
         }
       };
       band(ring(r*0.09,-0.25),ring(r*0.052,h*0.73),'#634e39');
       if(conifer){
-        for(let i=0;i<3;i++)band(ring(r*(1-i*0.19),h*(0.25+0.21*i)),ring(0.04,h*(0.72+0.2*i)),crown);
+        for(let i=0;i<3;i++)band(ring(r*(1-i*0.19),h*(0.25+0.21*i)),ring(0.04,h*(0.72+0.2*i)),crown,i);
       }else{
         const a=ring(0.12*r,h-1.4*r),b=ring(r,h-r*0.65),c=ring(r*0.83,h+0.15*r);
         band(a,b,crown);band(b,c,crown);band(c,ring(0.08*r,h+r*0.66),crown);
