@@ -108,7 +108,12 @@ async function main() {
         await sleep(6000);
         await until(()=>evaluate("googleWorld.classList.contains('is-active')"),12000);
       };
+      await key('F3');
+      await until(()=>evaluate("showFrameStats.checked && !frameStats.hidden && frameStats.textContent.includes('P95')"),12000);
+      assert(await evaluate("getComputedStyle(frameStats).visibility==='visible' && frameStats.getBoundingClientRect().right<innerWidth"));
       await shot('survey-mobile');
+      await key('F3');
+      assert(await evaluate("!showFrameStats.checked && frameStats.hidden"));
       await metrics(1180,720);
       await command('Emulation.setTouchEmulationEnabled',{enabled:false});
       await evaluate("calmCamera.checked=false;worldDepth.value='terrain';worldDepth.dispatchEvent(new Event('change'));heightFactor.value='3';surveyIn.click();surveyIn.click()");

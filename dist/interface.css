@@ -520,7 +520,17 @@
 }
 
 /* The survey uses the actual game canvas. Leave provider links outside its gesture area. */
-.game.surveying > :not(#worldSurface,#surveyPanel,.vignette) {visibility:hidden;}
+#frameStats:not([hidden]) {
+  position:absolute; z-index:13; top:calc(var(--edge-top) + 100px); left:var(--edge-left);
+  padding:5px 9px; border-radius:7px; background:#0b1c22ed; color:#bce9da;
+  font:600 12px/1.25 ui-monospace,monospace; font-variant-numeric:tabular-nums;
+  pointer-events:none; white-space:nowrap;
+}
+@media (pointer:coarse), (max-width:710px) {
+  .game:not(.surveying) #frameStats:not([hidden]) {top:38%; font-size:11px;}
+}
+.game.surveying #frameStats:not([hidden]) {top:calc(var(--edge-top) + 65px);}
+.game.surveying > :not(#worldSurface,#surveyPanel,#frameStats,.vignette) {visibility:hidden;}
 #surveyPanel:not([hidden]) {display:block; position:absolute; inset:0; z-index:12; pointer-events:none; color:#f9eddb;
   --bottom:calc(var(--edge-bottom) + var(--credit-clearance) + 10px); font:500 13px/1.35 system-ui;}
 #surveySurface {position:absolute; inset:0 0 32px; pointer-events:auto; touch-action:none; cursor:grab; outline:none;}

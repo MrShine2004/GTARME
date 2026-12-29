@@ -96,7 +96,7 @@
     ctx.lineJoin = 'round';
     ctx.fillStyle = '#09121a85';
     ctx.beginPath();
-    ctx.ellipse(0.1,0.22,l*1.12,w*1.28,angle,0,Math.PI*2);
+    ctx.ellipse(0,0,l*1.1,w*1.24,angle,0,Math.PI*2);
     ctx.fill();
     if (options.nitro) {
       for (const side of [-1,1]) face(ctx,[project(-l,side*w*0.52,0.24),project(-l-0.8,side*w*0.4,0.26),

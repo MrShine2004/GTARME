@@ -52,13 +52,17 @@
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-    return (canvas, offsets) => {
+    let uploaded;
+    return (canvas, offsets, revision) => {
       if (gl.isContextLost()) return false;
       if(output.width!==canvas.width || output.height!==canvas.height) {
         output.width=canvas.width; output.height=canvas.height;
       }
       gl.viewport(0,0,output.width,output.height);
-      gl.bufferData(gl.ARRAY_BUFFER,offsets,gl.DYNAMIC_DRAW);
+      if(uploaded !== revision) {
+        gl.bufferData(gl.ARRAY_BUFFER,offsets,gl.DYNAMIC_DRAW);
+        uploaded=revision;
+      }
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
       gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
       return true;
@@ -173,15 +177,10 @@
       canvas.style.opacity=on?'0':'';
       output.hidden=!on;
     }
-    function render(enabled,box,camera,rise = 1.35,bearing = 0,frame = null) {
-      if(!enabled || !frame)satellite?.clear();
-      if(!enabled || (!frame && failed))return show(false);
-      if(frame) {
-        show(false);
-        if(!satellite?.due(box,camera,rise,frame))return;
-      }
+    let cached, revision=0;
+    function sample(box,camera,rise,bearing,economy) {
       const center=height(camera.x,camera.y);
-      if (center==null) { satellite?.clear();return show(false); }
+      if (center==null) return null;
       const width=box.right-box.left, depth=box.bottom-box.top;
       // Anchor the focal point. Taper at the viewport edges to avoid untextured borders.
       const scale=rise/(depth*metres);
@@ -189,7 +188,7 @@
       let maximum=0;
       // At street scale the DEM spacing exceeds several screen cells.
       // Sample alternate vertices on phones, preserving all grid triangles.
-      const step=frame?.economy && Math.max(width,depth)*metres<650 ? 2 : 1;
+      const step=economy && Math.max(width,depth)*metres<650 ? 2 : 1;
       for(let j=step;j<rows;j+=step) {
         const y=box.top+j*depth/rows;
         const taper=Math.min(1,j/6,(rows-j)/6);
@@ -211,7 +210,6 @@
           offsets[k]=(offsets[k-stride]+offsets[k+stride])*0.5;
         }
       }
-      if(!frame && maximum*canvas.height<0.25) return show(false);
       // Enforce a positive Jacobian even on cliffs or a DEM boundary.
       for(let i=0;i<=columns;i++) {
         for(let j=1;j<rows;j++) {
@@ -223,6 +221,28 @@
           offsets[k]=Math.max(offsets[k],offsets[k+stride]-0.55/rows);
         }
       }
+      return maximum;
+    }
+    function render(enabled,box,camera,rise = 1.35,bearing = 0,frame = null, economy = false) {
+      if(!enabled || !frame)satellite?.clear();
+      if(!enabled || (!frame && failed))return show(false);
+      if(frame) {
+        show(false);
+        if(!satellite?.due(box,camera,rise,frame))return;
+      }
+      // DEM data is immutable. Reuse the mesh for a parked car or a stationary
+      // survey, but upload the changing texture (actors, weather) every frame.
+      const changed=!!frame || !cached || cached.x!==camera.x || cached.y!==camera.y ||
+        cached.left!==box.left || cached.top!==box.top || cached.right!==box.right || cached.bottom!==box.bottom ||
+        cached.rise!==rise || cached.bearing!==bearing || cached.economy!==economy;
+      if(changed) {
+        cached=null;
+        const maximum=sample(box,camera,rise,bearing,frame?.economy ?? economy);
+        if(maximum == null) { satellite?.clear();return show(false); }
+        revision++;
+        if(!frame) cached={...box,x:camera.x,y:camera.y,rise,bearing,economy,maximum};
+      }
+      if(!frame && cached.maximum*canvas.height<0.25)return show(false);
       if(frame) {
         try { satellite.apply(offsets,frame); }
         catch(error){ satellite.disable();console.warn('Рельеф спутника недоступен',error); }
@@ -240,7 +260,7 @@
           draw=pipeline(output);
         }
         if(!draw) failed=true;
-        show(Boolean(draw && draw(canvas,offsets)));
+        show(Boolean(draw && draw(canvas,offsets,revision)));
       } catch(error) {
         failed=true;
         show(false);

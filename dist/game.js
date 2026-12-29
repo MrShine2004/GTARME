@@ -303,7 +303,7 @@
   function drawPath(feature) {
     if (feature.path) return feature.path;
     const result = new Path2D();
-    for (const ring of feature.rings) path(result, ring, feature.layer !== 'streams');
+    for (const ring of feature.rings || lightRings(feature)) if (ring.length) path(result, ring, feature.layer !== 'streams');
     feature.path = result;
     return result;
   }
@@ -652,13 +652,6 @@
       art.drawBuilding(ctx, x, y, width, height, angle || 0, variant || 0);
       return;
     }
-    ctx.save();
-    const levels = clamp(Number(building.levels) || Number(building.heightMeters) / 3 || (building.kind === 'apartments' ? 4 : 1), 1, 10);
-    ctx.translate(0.85 + levels * 0.48, 1.7 + levels * 0.67);
-    traceBuilding(ctx, building);
-    ctx.fillStyle = '#26382b6d';
-    ctx.fill('evenodd');
-    ctx.restore();
     if (building.kind === 'pyramid') {
       const facets = ['#e7c68b', '#d2a96f', '#af804d', '#c99459'];
       for (let i = 0; i < points.length; i++) {
@@ -673,38 +666,43 @@
     paintRoof(ctx, building);
   }
 
-  function paintRoof(ctx, building, outline=true) {
+  function paintRoof(ctx, building, outline=true, sun=null, direct=0) {
     const { points, x, y, width, height, variant=0 } = building;
-    traceBuilding(ctx, building);
+    const roof = drawPath(building);
     const mappedColor = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
     ctx.fillStyle = mappedColor || (building.kind === 'church' ? '#c3b18b' : building.kind === 'industrial' ? '#8b9087' : roofs[variant % roofs.length]);
-    ctx.fill('evenodd');
+    ctx.fill(roof,'evenodd');
     if (graphics.roofDetail && width + height > 7) {
       const light = ctx.createLinearGradient(x - width / 2, y - height / 2, x + width / 2, y + height / 2);
       light.addColorStop(0, building.roof === 'flat' ? '#ecd8a72b' : '#fff0cc44');
       light.addColorStop(0.46, '#fff0cc00');
       light.addColorStop(1, '#2531423d');
       ctx.fillStyle = light;
-      ctx.fill('evenodd');
+      ctx.fill(roof,'evenodd');
     }
     if(outline) {
       ctx.strokeStyle = '#2d372d77';
       ctx.lineWidth = 0.36;
-      ctx.stroke();
+      ctx.stroke(roof);
     }
     if (building.roof === 'flat') return;
     ctx.save();
-    ctx.clip('evenodd');
+    ctx.clip(roof,'evenodd');
     ctx.fillStyle = '#221e2133';
-    let longest = 0;
-    let direction = 0;
-    for (let i = 1; i < points.length; i++) {
-      const dx = points[i][0] - points[i - 1][0];
-      const dy = points[i][1] - points[i - 1][1];
-      const edgeLength = dx * dx + dy * dy;
-      if (edgeLength <= longest) continue;
-      longest = edgeLength;
-      direction = Math.atan2(dy, dx);
+    if (building.ridgeDirection == null) {
+      let longest = 0, angle = 0;
+      for (const edge of buildingSides(building)) {
+        if (edge.length <= longest) continue;
+        longest = edge.length;
+        angle = Math.atan2(edge.dy, edge.dx);
+      }
+      building.ridgeDirection = angle;
+    }
+    let direction = building.ridgeDirection;
+    if (sun && direct > 0.05) {
+      const incidence = Math.sin(direction)*sun.east + Math.cos(direction)*sun.north;
+      if (incidence < 0) direction += Math.PI;
+      ctx.fillStyle = 'rgba(19,31,45,' + (0.10 + 0.27*direct*Math.abs(incidence)) + ')';
     }
     const roofSpan = width + height;
     ctx.translate(x, y);
@@ -803,18 +801,20 @@
     const content = tiles.get(index) || emptyTile;
     const scene = document.createElement('canvas');
     const tileResolution = graphics.tileScale;
-    scene.width = tileSize * tileResolution;
-    scene.height = tileSize * tileResolution;
+    // One texel of real neighbouring terrain keeps diagonal seams closed.
+    // Never overlap translucent satellite overlays.
+    const gutter = satelliteOverlay ? 0 : 1;
+    scene.width = scene.height = tileSize * tileResolution + 2*gutter;
     // The overlay draws only game objects; transparent pixels must reveal map tiles.
     const ctx = scene.getContext('2d', { alpha: true });
     ctx.imageSmoothingQuality = graphics.roofDetail ? 'high' : 'low';
     const x = column * tileSize;
     const y = row * tileSize;
-    ctx.setTransform(tileResolution, 0, 0, tileResolution, -x * tileResolution, -y * tileResolution);
+    ctx.setTransform(tileResolution, 0, 0, tileResolution, gutter-x * tileResolution, gutter-y * tileResolution);
     if (!satelliteOverlay) {
       ctx.fillStyle = locations.locate(x + tileSize / 2, y + tileSize / 2)?.ground === 'sand' ? '#b5a078' : terrainPatterns.ground;
       ctx.fillRect(x - 1, y - 1, tileSize + 2, tileSize + 2);
-      paintRaster(ctx, landCover, x, y, x + tileSize, y + tileSize);
+      paintRaster(ctx, landCover, x-1, y-1, x+tileSize+1, y+tileSize+1);
       const oldSeed = seed;
       seed = 170581 + index * 12227;
       paintLand(ctx, x, y);
@@ -1033,8 +1033,9 @@
   });
   function projectGround(enabled,box,pose,bearing,online,now) {
     const rise=projection.lift*Number(heightFactor.value);
+    const economy=compactTouch || graphics===graphicsProfiles.performance;
     terrainMesh.render(enabled && rise>0 && (!online || terrainMesh.satellite),box,pose,rise,bearing,
-      online ? {now,width:viewportWidth,height:viewportHeight,economy:compactTouch || graphics===graphicsProfiles.performance} : null);
+      online ? {now,width:viewportWidth,height:viewportHeight,economy} : null, economy);
   }
   const gradeAt = window.WorldElevation.grade(groundHeight, metersPerUnit);
   const measuredRadiance = window.WorldElevation.grid(window.NightRadianceData, geoGrid).sample;
@@ -3051,7 +3052,9 @@
     const maxRow = clamp(Math.floor(bottom / tileSize), 0, tileRows - 1);
     for (let row = minRow; row <= maxRow; row++) {
       for (let column = minColumn; column <= maxColumn; column++) {
-        view.drawImage(sceneTile(column, row, overlay), column * tileSize, row * tileSize, tileSize, tileSize);
+        const gutter = overlay ? 0 : 1/graphics.tileScale;
+        view.drawImage(sceneTile(column,row,overlay), column*tileSize-gutter, row*tileSize-gutter,
+          tileSize+2*gutter,tileSize+2*gutter);
       }
     }
   }
@@ -3161,105 +3164,185 @@
     return clamp(height>0 ? height : floors*3.1+0.65, 1, 65);
   }
 
-  function paintRaisedBuildings(bounds, focus, altitude, night) {
-    if (!projection.lift || camera.zoom < 1.65 || satelliteScene && !satelliteOverlays.buildings) return;
-    const buildings = localBuildings({...bounds, bottom: bounds.bottom+65*projection.lift/metersPerUnit});
-    const sorted = [...buildings].sort((a,b)=>a.bounds.bottom-b.bounds.bottom);
-    for (const building of sorted) {
-      if (building.kind === 'pyramid') continue;
-      const {x,y,width,height,angle=0} = building;
-      const metres = buildingMetres(building);
-      if (altitude>=metres) continue;
-      const rise = metres * projection.lift / metersPerUnit;
-      if (rise*camera.zoom<1.2) continue;
-      const b=building.bounds;
-      const radius=playerMode==='foot'?0.8:2.6;
-      const obscures = focus.x>b.left-radius && focus.x<b.right+radius &&
-        focus.y>b.top-rise-radius && focus.y<b.bottom+radius;
-      view.save();
-      if (obscures) view.globalAlpha*=0.22;
-      // Extrude the swept footprint minus its roof. Even-odd clipping keeps
-      // open courtyards and avoids painting rear walls through a concave roof.
-      let rings=building.rings;
-      if (!rings?.length) {
-        const c=Math.cos(angle), s=Math.sin(angle);
-        rings=[[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>
-          [x+(u*width*c-v*height*s)/2,y+(u*width*s+v*height*c)/2])];
-      }
-      const roof = new Path2D();
-      for(const ring of rings) {
-        if (!ring.length) continue;
-        roof.moveTo(ring[0][0],ring[0][1]-rise);
-        for(let i=1;i<ring.length;i++) roof.lineTo(ring[i][0],ring[i][1]-rise);
-        roof.closePath();
-      }
-      view.save();
-      const facade = new Path2D(roof);
-      facade.rect(b.left-1,b.top-rise-1,b.right-b.left+2,b.bottom-b.top+rise+2);
-      view.clip(facade,'evenodd');
-      for(const ring of rings) for(let i=0;i<ring.length;i++) {
-        const [ax,ay]=ring[i], [bx,by]=ring[(i+1)%ring.length];
-        if (Math.max(ax,bx)<bounds.left || Math.min(ax,bx)>bounds.right ||
-            Math.min(ay,by)-rise>bounds.bottom || Math.max(ay,by)<bounds.top) continue;
-        const span=Math.abs(bx-ax);
-        if(span*camera.zoom<0.7)continue;
-        const tint=(by-ay)*Math.sign(bx-ax);
-        view.fillStyle=tint>0?'#80776a':'#a39884';
-        view.beginPath();view.moveTo(ax,ay);view.lineTo(bx,by);
-        view.lineTo(bx,by-rise);view.lineTo(ax,ay-rise);view.closePath();view.fill();
-        // Contact shadow under the eaves, lighter stone at the foundation.
-        view.fillStyle='#1b202637';
-        view.beginPath();
-        view.moveTo(ax,ay-rise);view.lineTo(bx,by-rise);
-        view.lineTo(bx,by-rise*0.88);view.lineTo(ax,ay-rise*0.88);
-        view.closePath();view.fill();
-        if (!graphics.roofDetail || span*camera.zoom<13 || rise*camera.zoom<6) continue;
-        const count=clamp(Math.round(span*metersPerUnit/3.3),1,24);
-        const rows=clamp(Math.round(metres/3.1),1,18);
-        const paneWidth=span*0.42/count, paneHeight=rise*0.43/rows;
-        const light = night>0.22 && !survivalWorld?.outage;
-        const seed = Math.floor(x*7+y*13);
-        for(let j=0;j<count;j++){
-          const t=(j+0.5)/count;
-          const cx=ax+(bx-ax)*t-paneWidth/2, cy=ay+(by-ay)*t;
-          for(let k=0;k<rows;k++){
-            const wy=cy-rise*(k+0.75)/rows;
-            const occupied=light && Math.abs((seed+j*17+k*11)%7)<2;
-            view.fillStyle=occupied ? '#ffcf82' : '#233543bb';
-            view.fillRect(cx,wy,paneWidth,paneHeight);
-            if(paneHeight*camera.zoom>5) {
-              view.fillStyle='#ffffff4b';
-              view.fillRect(cx,wy+paneHeight,paneWidth,0.09);
-            }
-          }
+  const sceneLight = window.SceneLight;
+  let daylightShadow = null;
+  const wallCache = new WeakMap();
+  function buildingSides(b) {
+    let sides = wallCache.get(b);
+    if (!sides) {
+      sides = sceneLight.edges(lightRings(b));
+      wallCache.set(b, sides);
+    }
+    return sides;
+  }
+
+  // At city scale a typical house rises only a few pixels. Keep the actual
+  // footprints, grouped by roof colour and height. Only taller structures
+  // need individual faces and depth sorting at this distance.
+  function districtHouses(box, pose, halfWidth, halfHeight, light) {
+    let patch = survey.blocks;
+    const margin = 240 / metersPerUnit;
+    if (!patch || patch.revision !== geometryRevision || patch.radius > Math.hypot(halfWidth,halfHeight)*2+margin || box.left < patch.left || box.right > patch.right ||
+        box.top < patch.top || box.bottom > patch.bottom) {
+      const radius = Math.hypot(halfWidth,halfHeight)*1.09 + margin;
+      patch = survey.blocks = { revision:geometryRevision, radius, left:pose.x-radius, right:pose.x+radius,
+        top:pose.y-radius, bottom:pose.y+radius, groups:new Map(), tall:[], buildings:[] };
+      for (const b of localBuildings(patch)) {
+        patch.buildings.push(b);
+        const h = buildingMetres(b);
+        if (h > 7 || b.kind === 'pyramid' || !b.points || Math.min(b.width,b.height)<h*0.6) {
+          patch.tall.push(b);
+          continue;
         }
+        const height = Math.round(h*4)/4;
+        let group = patch.groups.get(height);
+        if (!group) {
+          group = new Map();
+          patch.groups.set(height,group);
+        }
+        const color = roofs[Math.abs(b.variant || 0)%roofs.length];
+        if (!group.has(color)) group.set(color,new Path2D());
+        const layer = group.get(color);
+        for (const ring of b.rings) if (ring.length) path(layer,ring,true);
       }
-      view.restore();
-      const roofTint = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(building.color || '') ? building.color : null;
-      view.fillStyle = roofTint || roofs[(building.variant || 0)%roofs.length];
-      view.fill(roof,'evenodd');
+    }
+    // Share the swept geometry across pan/orbit and changes in cloud cover.
+    // Rebuild when even the tallest caster could drift by half a CSS pixel.
+    if (light && (!patch.shadow || Math.hypot(patch.shadow.x-light.x,patch.shadow.y-light.y)*65*pose.zoom > 0.5)) {
+      const paths = [];
+      let shape, count=0;
+      for (const b of patch.buildings) {
+        if (count++ % 48 === 0) {
+          shape = new Path2D();
+          paths.push(shape);
+        }
+        const height = buildingMetres(b);
+        sceneLight.cast(shape,buildingSides(b),light.x*height,light.y*height);
+      }
+      patch.shadow = { x:light.x, y:light.y, paths };
+    }
+    return patch;
+  }
+
+  function paintBlocks(groups, c, s) {
+    for (const [height, colors] of groups) {
+      const rise = height*projection.lift/metersPerUnit;
+      if (rise*camera.zoom > 0.55) {
+        view.fillStyle = '#81776b';
+        for (const layer of colors.values()) view.fill(layer,'evenodd');
+      }
       view.save();
-      view.clip(roof,'evenodd');
-      view.fillStyle='#f9ebce24';view.fill(roof,'evenodd');
-      if (graphics.roofDetail && Math.min(width,height)*camera.zoom>22) {
-        const centre = y-rise;
-        const depth = Math.min(height*0.5, 5/metersPerUnit);
-        const roofLight = view.createLinearGradient(0,centre-depth,0,centre+depth);
-        roofLight.addColorStop(0,'#ffe2ae12');
-        roofLight.addColorStop(0.495,'#fff4dc34');
-        roofLight.addColorStop(0.505,'#121d2b35');
-        roofLight.addColorStop(1,'#101d2421');
-        view.fillStyle=roofLight;
-        view.fillRect(b.left,b.top-rise,b.right-b.left,b.bottom-b.top);
-        view.strokeStyle='#fff1cf63';view.lineWidth=0.18;
-        view.beginPath();view.moveTo(b.left,centre);view.lineTo(b.right,centre);view.stroke();
-      }
-      view.restore();
-      if(!satelliteScene || satelliteOverlays.outlines) {
-        view.strokeStyle='#23323eaa';view.lineWidth=0.16;view.stroke(roof);
+      view.translate(-s*rise,-c*rise);
+      for (const [color,layer] of colors) {
+        view.fillStyle = color;
+        view.fill(layer,'evenodd');
       }
       view.restore();
     }
+  }
+
+  // Rotate the viewing volume, not the city. The broad phase also includes
+  // the buildings south of the viewport whose raised roofs are visible.
+  function cityInView(box, pose, shadows, drawRoofs, halfWidth, halfHeight) {
+    const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw);
+    const lift = projection.lift / metersPerUnit;
+    const scan = sceneLight.extend(box, -65*lift*s, -65*lift*c);
+    const light = shadows && daylightShadow;
+    const region = light ? sceneLight.extend(scan, light.x*65, light.y*65) : scan;
+    const visible = halfWidth && sceneLight.viewport(pose, halfWidth, halfHeight);
+    const houses = [], casters = [];
+    const blocks = visible && pose.zoom <= 1.24 && drawRoofs
+      ? districtHouses(region,pose,halfWidth,halfHeight,light) : null;
+    for (const b of blocks ? blocks.tall : localBuildings(region)) {
+      const height = buildingMetres(b);
+      const rise = height * lift;
+      if (light && !blocks && (!visible || visible(b.bounds, 0, light.x*height, light.y*height))) casters.push(b);
+      if (!drawRoofs || visible && !visible(b.bounds, rise)) continue;
+      const depth = b.x*s + b.y*c;
+      houses.push({ b, height, rise, depth });
+    }
+    houses.sort((a,b) => a.depth - b.depth);
+    return { houses, casters, c, s, blocks, shadowPaths:light && blocks?.shadow?.paths };
+  }
+
+  function paintSunShadows({ casters, shadowPaths }, fade = 1) {
+    if (!daylightShadow || fade <= 0 || !casters.length && !shadowPaths) return;
+    const { x, y, strength } = daylightShadow;
+    view.save();
+    view.fillStyle = '#142235';
+    view.globalAlpha *= strength * fade * 0.34;
+    if (shadowPaths) {
+      for (const path of shadowPaths) view.fill(path);
+    } else {
+      view.beginPath();
+      for (const b of casters) {
+        const height = buildingMetres(b);
+        sceneLight.cast(view, buildingSides(b), x*height, y*height);
+      }
+      view.fill();
+    }
+    view.restore();
+  }
+
+  function paintRaisedBuildings(city, sun, direct, focus, altitude = 0) {
+    if (!city) return;
+    const { c, s, houses } = city;
+    if (city.blocks) paintBlocks(city.blocks.groups,c,s);
+    const zoom = camera.zoom;
+    const outline = !satelliteScene || satelliteOverlays.outlines;
+    const light = sun || { east: 0, north: 0, night: 0 };
+    for (const { b, height, rise } of houses) {
+      if (height <= altitude || Math.max(b.width, b.height)*zoom < 1.6) continue;
+      if (b.kind === 'pyramid') {
+        if (!focus) paintBuilding(view,b);
+        continue;
+      }
+      const pixels = rise*zoom;
+      if (focus && pixels < 1.2) continue;
+      const dx = -rise*s, dy = -rise*c;
+      const bounds = b.bounds;
+      const radius = playerMode==='foot' ? 0.8 : 2.6;
+      const obscures = focus && focus.x > bounds.left-radius && focus.x < bounds.right+radius &&
+        focus.y > bounds.top-rise-radius && focus.y < bounds.bottom+radius;
+      const alpha = view.globalAlpha;
+      if (obscures) view.globalAlpha *= 0.22;
+      if (pixels >= 0.85) {
+        const seed = Math.floor(b.x*7 + b.y*13);
+        for (const e of buildingSides(b)) {
+          const width = (e.dy*s - e.dx*c)*zoom;
+          if (width < 0.6) continue;
+          sceneLight.facade(view, e, dx, dy, pixels, height, light, direct,
+            graphics.roofDetail && width >= 12, !survivalWorld?.outage, seed);
+        }
+      }
+      // Translate the cached path instead of rebuilding every vertex every frame.
+      view.save();
+      view.translate(dx,dy);
+      if (b.points && graphics.roofDetail && Math.min(b.width,b.height)*zoom > 19) {
+        paintRoof(view,b,outline,light,direct);
+      } else {
+        const roof = drawPath(b);
+        view.fillStyle = roofs[Math.abs(b.variant || 0)%roofs.length];
+        view.fill(roof,'evenodd');
+        if (outline && zoom > 0.65) {
+          view.strokeStyle = '#202e3566';
+          view.lineWidth = Math.max(0.16,0.72/zoom);
+          view.stroke(roof);
+        }
+      }
+      view.restore();
+      if (obscures) view.globalAlpha = alpha;
+    }
+  }
+
+  function paintTreeShadows(trees, opacity = 1) {
+    if (!trees.length || opacity <= 0) return;
+    view.save();
+    view.globalAlpha *= opacity;
+    for (const tree of trees) {
+      art.drawTreeShadow(view, tree.x, tree.y, tree.size, daylightShadow, crownHeight(tree), tree.variant);
+    }
+    view.restore();
   }
 
   function localBuildings(box) {
@@ -3509,12 +3592,15 @@
       if (coverage) view.restore();
     }
     if (sun) terrainWeather.relief(view, bounds, sun, direct);
-    if (graphics.roofDetail && sun && direct>0.1 && sun.altitude>=3 && !survivalWorld?.self.inside &&
-        (!satelliteScene||satelliteOverlays.buildings) && camera.zoom>2)
-      paintSunShadows(localBuildings(bounds),sun,direct);
+    daylightShadow = sceneLight.sunlight(sun, direct, metersPerUnit);
+    const raised = projection.lift && camera.zoom >= 1.65;
+    const shade = daylightShadow && camera.zoom > 2;
+    const city = (raised || shade) && !survivalWorld?.self.inside && (!satelliteScene || satelliteOverlays.buildings)
+      ? cityInView(bounds, {yaw:0}, shade, raised) : null;
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     terrainWeather.form(view, bounds);
+    if (city) paintSunShadows(city);
     paintCloudShade(bounds,activeWeather(),direct);
     if (reliefMode && satelliteScene) terrainWeather.surfaceNormals(view, bounds, sun);
     if (terrainContours.checked) terrainWeather.contours(view, bounds);
@@ -3546,22 +3632,9 @@
       window.Festivals.emblem(view,festival.shape,p.x,p.y-3,2,view.strokeStyle);
       view.restore();
     }
-    const trees = visibleTrees(projection.lift ? { ...bounds, bottom: bounds.bottom+14/metersPerUnit } : bounds, satelliteScene);
-    view.save();
-    for (const tree of trees) {
-      const { x,y,size } = tree;
-      if (projection.lift && size*camera.zoom > 3) {
-        const rise = crownHeight(tree)*projection.lift/metersPerUnit;
-        view.fillStyle = sun?.altitude > 4 ? '#161f224d' : '#13191c30';
-        view.beginPath();
-        const dx = sun?.altitude > 4 ? -sun.east : 0.52;
-        const dy = sun?.altitude > 4 ? sun.north : 0.78;
-        const span = Math.min(rise, size*1.7);
-        view.ellipse(x+dx*span,y+dy*span,size+span*0.34,size*0.89,Math.atan2(dy,dx),0,tau);
-        view.fill();
-      } else art.drawTreeShadow(view,x,y,size);
-    }
-    view.restore();
+    const treeBox = projection.lift ? { ...bounds, bottom: bounds.bottom+14/metersPerUnit } : bounds;
+    const trees = visibleTrees(treeBox, satelliteScene);
+    paintTreeShadows(trees);
     const elevated = [];
     const atHeight = (height, paint) => elevated.push({ height, paint });
     const limitedSight = updateVisibility(focus);
@@ -3586,7 +3659,7 @@
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor, inSight);
       const eyeHeight = Math.max(personHeight(survivalWorld.self), altitude);
-      if (!survivalWorld.self.inside) paintRaisedBuildings(bounds, focus, eyeHeight, sun?.night || 0);
+      if (!survivalWorld.self.inside) paintRaisedBuildings(city, sun, direct, focus, eyeHeight);
       paintOverhead(trees, elevated, focus, eyeHeight);
       if (limitedSight) worldSight.shade(view, bounds);
       window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
@@ -3692,7 +3765,7 @@
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing && !car.headlightsOff });
     }
     // South-facing walls hide scenery behind them, with a cutaway around the driver.
-    paintRaisedBuildings(bounds, focus, altitude, sun?.night || 0);
+    paintRaisedBuildings(city, sun, direct, focus, altitude);
     paintOverhead(trees, elevated, focus, altitude);
     if (limitedSight) worldSight.shade(view, bounds);
     return bounds;
@@ -3727,6 +3800,10 @@
       return;
     }
     const slope = groundGrade(vehicle.x, vehicle.y);
+    if (daylightShadow && camera.zoom > 1.6) {
+      sceneLight.vehicle(view,vehicle.angle,model.lengthM/metersPerUnit,model.widthM/metersPerUnit,
+        /suv/i.test(model.bodyStyle) ? 1.72 : 1.45,daylightShadow);
+    }
     const tilt = window.EnvironmentView.vehicleTilt(slope, vehicle.angle);
     const nearby = camera.zoom*model.lengthM/metersPerUnit;
     const detail = graphics === graphicsProfiles.performance ? nearby>70 && (vehicle===car || vehicle.driver) : nearby*ratio>44;
@@ -3739,7 +3816,9 @@
         appearance.tilt=window.WorldVolume.wheelTilt(groundHeight, vehicle.x, vehicle.y, vehicle.angle,
           model, metersPerUnit, tilt);
       }
-      window.WorldVolume.car(view, model, vehicle.angle, appearance);
+      const yaw = survey?.pose.yaw || 0;
+      if (yaw) view.rotate(-yaw);
+      window.WorldVolume.car(view, model, vehicle.angle + yaw, appearance);
     } else {
       view.rotate(vehicle.angle);
       view.scale(model.lengthM / (30.9 * metersPerUnit), model.widthM / (14.4 * metersPerUnit));
@@ -3887,7 +3966,10 @@
     const gait=down?0:person.step!=null?Math.sin(person.step)*0.22:walkCycle(person);
     const solid = (volumeEnabled() || projection.lift) && !down && !person.downed && !warmTarget && camera.zoom >= 5;
     if (solid) {
-      window.WorldVolume.human(view, person, color, gait, variant, heldItemSprites[person.held], projection.lift);
+      const yaw = survey?.pose.yaw || 0;
+      if (yaw) view.rotate(-yaw);
+      window.WorldVolume.human(view, yaw ? {...person,angle:person.angle+yaw} : person,
+        color, gait, variant, heldItemSprites[person.held], projection.lift);
     } else {
       view.rotate(person.angle);
       if (down) {
@@ -4287,6 +4369,39 @@
       if (feature.layer !== 'streams') continue;
       ctx.lineWidth = Math.max(feature.width, 0.6 / scale);
       ctx.stroke(drawPath(feature));
+    }
+  }
+
+  // Bounded, world-space paths for orbital views. The planning map keeps
+  // its own cartographic style and never consumes the survey's cached area.
+  function surveyRoads(box, pose, radius) {
+    let cache = survey.roads;
+    if (!cache || cache.revision !== geometryRevision || box.left < cache.left || box.right > cache.right ||
+        box.top < cache.top || box.bottom > cache.bottom || cache.radius > radius*2) {
+      const r = radius*1.12 + 32;
+      cache = survey.roads = { revision:geometryRevision, radius, left:pose.x-r, right:pose.x+r,
+        top:pose.y-r, bottom:pose.y+r, lines:new Map() };
+      for (const segment of lineworkIn(cache)) {
+        const {width,paving} = segment.road;
+        const key = width+':'+paving;
+        if (!cache.lines.has(key)) cache.lines.set(key,{width,paving,path:new Path2D()});
+        const line = cache.lines.get(key).path;
+        line.moveTo(segment.x,segment.y);
+        line.lineTo(segment.endX,segment.endY);
+      }
+      cache.ordered = [...cache.lines.values()].sort((a,b)=>a.width-b.width);
+    }
+    view.lineCap = 'round';
+    view.lineJoin = 'round';
+    view.strokeStyle = '#988f7b';
+    for (const {path,width} of cache.ordered) {
+      view.lineWidth = width+1.1;
+      view.stroke(path);
+    }
+    for (const {path,width,paving} of cache.ordered) {
+      view.strokeStyle = paving==='asphalt' ? '#66696a' : paving==='gravel' ? '#897d69' : '#948466';
+      view.lineWidth = width;
+      view.stroke(path);
     }
   }
 
@@ -5220,6 +5335,7 @@
     s.target=target;
     if(!animate || calmCamera.checked) Object.assign(s.pose,target);
     s.lastDraw=-Infinity;
+    s.lastMove=performance.now();
   }
   function startSurvey(point,zoom,trip) {
     if(survey || settingsOpen || !inventoryPanel.hidden || earthOpen || choosingBattleSpawn ||
@@ -5406,80 +5522,6 @@
     view.restore();
   }
 
-  function paintSunShadows(buildings,sun,direct) {
-    if(!buildings.size || sun.altitude<3 || direct<0.08)return;
-    const length=Math.min(2.6,1/Math.max(0.18,Math.sin(sun.altitude*Math.PI/180)))/metersPerUnit;
-    view.save();
-    view.fillStyle='#172232';
-    view.globalAlpha*=direct*0.24;
-    for(const building of buildings) {
-      const ring=lightRings(building)[0];
-      if(!ring?.length)continue;
-      const h=buildingMetres(building)*length, dx=-sun.east*h, dy=sun.north*h;
-      view.beginPath();
-      for(let i=0;i<ring.length;i++) {
-        const [x,y]=ring[i],[a,b]=ring[(i+1)%ring.length];
-        if ((a-x)*dy-(b-y)*dx<0)continue;
-        view.moveTo(x,y); view.lineTo(a,b); view.lineTo(a+dx,b+dy); view.lineTo(x+dx,y+dy);view.closePath();
-      }
-      view.fill();
-    }
-    view.restore();
-  }
-
-  // The roof is offset along screen up even when orbiting; depth-sort by
-  // projected ground centre. Use only loaded footprints, including courtyard rings.
-  function surveyBuildings(buildings,p,sun) {
-    const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
-    const depth=b=>b.x*s+b.y*c;
-    const lift=projection.lift/metersPerUnit;
-    for(const b of [...buildings].sort((a,b)=>depth(a)-depth(b))) {
-      if(Math.max(b.width,b.height)*p.zoom<1.6)continue;
-      if(b.kind==='pyramid') {paintBuilding(view,b);continue;}
-      const h=buildingMetres(b)*lift, dx=-h*s,dy=-h*c;
-      const roof=new Path2D();
-      for(const ring of lightRings(b)) {
-        if(!ring.length)continue;
-        roof.moveTo(ring[0][0]+dx,ring[0][1]+dy);
-        for(let i=0;i<ring.length;i++) {
-          const [x,y]=ring[i],[a,d]=ring[(i+1)%ring.length];
-          roof.lineTo(a+dx,d+dy);
-          const span=(a-x)*c-(d-y)*s;
-          if(h*p.zoom<0.7 || Math.abs(span)*p.zoom<0.5)continue;
-          const norm=Math.hypot(a-x,d-y);
-          const intensity=((d-y)*sun.east+(a-x)*sun.north)*Math.sign(span)/norm;
-          view.fillStyle=intensity>0.32?'#b8aa96':intensity< -0.3?'#615e5a':'#918675';
-          view.beginPath();view.moveTo(x,y);view.lineTo(a,d);
-          view.lineTo(a+dx,d+dy);view.lineTo(x+dx,y+dy);view.closePath();view.fill();
-          if(h*p.zoom>7 && Math.abs(span)*p.zoom>13) {
-            const floors=Math.min(14,Math.max(1,Math.floor(buildingMetres(b)/3)));
-            const n=Math.min(22,Math.ceil(norm/3.6));
-            for(let k=0;k<n;k++)for(let j=0;j<floors;j++){
-              const t=(k+0.5)/n,u=(j+0.5)/floors;
-              view.strokeStyle=sun.night>0.2 && (Math.floor(b.x)+k*5+j*3)%11<4?'#ffe5a0':'#303a41aa';
-              view.lineWidth=Math.min(1.25,h/floors*0.53);
-              view.beginPath();
-              view.moveTo(x+(a-x)*(t-0.18/n)+dx*u,y+(d-y)*(t-0.18/n)+dy*u);
-              view.lineTo(x+(a-x)*(t+0.18/n)+dx*u,y+(d-y)*(t+0.18/n)+dy*u);
-              view.stroke();
-            }
-          }
-        }
-        roof.closePath();
-      }
-      if(b.points && graphics.roofDetail && Math.min(b.width,b.height)*p.zoom>19) {
-        view.save();view.translate(dx,dy);
-        paintRoof(view,b,!satelliteScene || satelliteOverlays.outlines);
-        view.restore();
-        continue;
-      }
-      view.fillStyle=roofs[Math.abs(b.variant||0)%roofs.length]||'#b7ad94';view.fill(roof,'evenodd');
-      if(p.zoom>0.65 && (!satelliteScene || satelliteOverlays.outlines)) {
-        view.strokeStyle='#202e354d';view.lineWidth=0.65/p.zoom;view.stroke(roof);
-      }
-    }
-  }
-
   function paintSurveyActors(now,p,box,dt) {
     const s=survey;
     headlamps.length=0;
@@ -5560,7 +5602,10 @@
     if(localPhoto)localImagery.update([images]);
     const photo=localPhoto?localImagery.ready(images):[];
     satelliteScene=online||googleOnly||photo.length>0;
-    const detailed=span<(compactTouch?345:465) && (box.right-box.left)*(box.bottom-box.top)<180000;
+    // Detail must not switch when only azimuth changes.
+    const detailed=span<(compactTouch ? 320 : 380);
+    if (span>=3100 || p.zoom>1.5) s.blocks=null;
+    if (span>=3100 || detailed) s.roads=null;
     view.setTransform(1,0,0,1,0,0);view.clearRect(0,0,canvas.width,canvas.height);
     if(!online){view.fillStyle='#25383d';view.fillRect(0,0,canvas.width,canvas.height);}
     view.save();
@@ -5570,26 +5615,43 @@
     if(!online && detailed)paintSceneTiles(box,false);
     for(const layer of photo)paintRaster(view,layer,box.left,box.top,box.right,box.bottom);
     if(detailed && satelliteScene)paintSceneTiles(box,true);
-    if(!detailed && !googleOnly && (!satelliteScene || satelliteOverlays.roads))paintMapRoads(view,box,p.zoom,far,span>9500);
+    if(!detailed && !googleOnly && (!satelliteScene || satelliteOverlays.roads)) {
+      if (span<3100 && !satelliteScene) surveyRoads(box,p,Math.hypot(W/p.zoom,spanY)/2);
+      else paintMapRoads(view,box,p.zoom,far,span>9500);
+    }
     if(span<60000)mapTerrain.relief(view,box,sun.altitude<4?mapReliefSun:sun,0.85);
     if(span<4800)mapTerrain.form(view,box);
     if(span<1050)paintCloudShade(box,conditions,direct);
     if(detailed && !survivalWorld && distance(a.x,a.y,p.x,p.y)<300)
       groundWeather.paint(view,box,Number(weatherCover.value)/100);
-    const pad=65*projection.lift/metersPerUnit;
-    const buildings=span<3100 && (!satelliteScene||satelliteOverlays.buildings)?
-      localBuildings({left:box.left-pad,top:box.top-pad,right:box.right+pad,bottom:box.bottom+pad}):new Set();
+    daylightShadow = sceneLight.sunlight(sun, direct, metersPerUnit);
+    const shadowFade = flightMath.ease((1700-span)/460);
+    const city = span < 3100 && (!satelliteScene || satelliteOverlays.buildings)
+      ? cityInView(box,p,shadowFade>0,p.tilt>0.5 || !detailed,W/(2*p.zoom),spanY/2) : null;
+    const opacity = flightMath.ease((780-span)/300);
+    const trees = [];
+    if (opacity) {
+      const treeBox = sceneLight.extend(box,-sin*15*projection.lift/metersPerUnit,-c*15*projection.lift/metersPerUnit);
+      const halfWidth = W/(2*p.zoom), halfHeight = spanY/2;
+      for (const tree of visibleTrees(treeBox,satelliteScene)) {
+        const x=tree.x-p.x,y=tree.y-p.y,pad=tree.size*1.35;
+        const v=x*sin+y*c;
+        if (Math.abs(x*c-y*sin) <= halfWidth+pad && v >= -halfHeight-pad &&
+          v <= halfHeight+pad+crownHeight(tree)*projection.lift/metersPerUnit) trees.push(tree);
+      }
+    }
     view.save();
     view.globalAlpha=flightMath.ease((3100-span)/1400);
-    if(span<1550)paintSunShadows(buildings,sun,direct);
+    if (city) paintSunShadows(city,shadowFade);
+    paintTreeShadows(trees,opacity);
     headlightStrength=clamp(sun.night*1.05+(1-direct)*0.20,0,1);
     paintSurveyActors(now,p,box,frameTime);
-    if(p.tilt>0.5 || !detailed)surveyBuildings(buildings,p,sun);
+    paintRaisedBuildings(city,sun,direct);
     view.restore();
-    if(span<780) {
-      const trees=visibleTrees(box,satelliteScene);
+    if(trees.length) {
       const season=window.WeatherView.seasonAt(viewTime(now,p),lat);
-      const opacity=flightMath.ease((780-span)/300);
+      view.save();
+      view.globalAlpha*=opacity;
       for(const tree of trees) {
         const h=crownHeight(tree)*projection.lift/metersPerUnit;
         const x=tree.x-sin*h, y=tree.y-c*h;
@@ -5597,8 +5659,9 @@
           view.strokeStyle='#49372c';view.lineWidth=tree.size*0.16;
           view.beginPath();view.moveTo(tree.x,tree.y);view.lineTo(x,y);view.stroke();
         }
-        art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,opacity,z);
+        art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z);
       }
+      view.restore();
     }
     const scale=p.zoom;
     const lightDetail=flightMath.ease((680-span)/320);
@@ -5661,6 +5724,7 @@
     }
     projectGround((depthSelect.value==='auto' || depthSelect.value==='terrain') && (online || !googleOnly) &&
       p.tilt>0.1 && span<28000,plane,p,p.yaw,online,now);
+    recordFrame(now, still && now-s.lastMove>300 ? 'idle' : 'survey');
     if(now-s.lastStatus>100||!s.lastStatus) {
       s.lastStatus=now;
       const elevation=groundHeight(p.x,p.y);
@@ -6590,6 +6654,30 @@
     return nearest;
   }
 
+  const showFrameStats = byId('showFrameStats'), frameStats = byId('frameStats');
+  const meter = window.FrameMeter.create();
+  showFrameStats.checked = readPreference('hm-frame-stats') === 'on';
+  function resetFrameStats() {
+    meter.reset();
+    frameStats.hidden = true;
+  }
+  function toggleFrameStats() {
+    storePreference('hm-frame-stats',showFrameStats.checked ? 'on' : 'off');
+    resetFrameStats();
+  }
+  showFrameStats.addEventListener('change',toggleFrameStats);
+  document.addEventListener('visibilitychange', resetFrameStats);
+  function recordFrame(now, mode) {
+    if (!showFrameStats.checked || document.hidden) return;
+    const sample = meter.record(now,mode);
+    if (sample === null) {
+      frameStats.textContent = 'Замер кадров…';
+    } else if (sample) {
+      frameStats.textContent = sample.fps+' FPS · P95 '+sample.p95+' мс'+(mode==='idle'?' · покой':'');
+    }
+    frameStats.hidden = false;
+  }
+
   let physicsRemainder = 0;
   let lastCoveredFrame = -Infinity;
   function frame(now) {
@@ -6682,6 +6770,7 @@
       localImagery.update([overviewImageryView]);
     }
     if (covered) {
+      if (!frameStats.hidden) resetFrameStats();
       if (mapOpen && wantsYandex() && yandexReady) mapSatellite.check(now);
       if (now - lastCoveredFrame >= 150) {
         updateSound(Math.min(0.15, (now-lastCoveredFrame)/1000), activeActor());
@@ -6789,6 +6878,7 @@
       lastMap = now;
       if (radarVisible) paintMap(miniMap, false);
     }
+    recordFrame(now,'drive');
     requestAnimationFrame(frame);
   }
 
@@ -6813,6 +6903,14 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'F3') {
+      event.preventDefault();
+      if (!event.repeat) {
+        showFrameStats.checked = !showFrameStats.checked;
+        toggleFrameStats();
+      }
+      return;
+    }
     if (surveyInput(event))return;
     if ((event.target === nickname || event.target === destinationFilter) && event.code !== 'Escape') return;
     if (gameMenu.open) {

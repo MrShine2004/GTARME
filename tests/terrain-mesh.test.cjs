@@ -120,3 +120,39 @@ test('online terrain projects independent elevations with matching inverse input
   assert.equal(stage.style.filter,'');
   assert.equal(mesh.satellite,false);
 });
+
+test('stationary WebGL terrain reuses heights and buffer, but never freezes the scene texture', () => {
+  let samples=0, uploads=0, textures=0, lost=false;
+  const events={};
+  const gl=new Proxy({
+    getProgramParameter:()=>true, isContextLost:()=>lost,
+    bufferData:(_,data)=>{ if(data instanceof Float32Array && data.length===33*25) uploads++; },
+    texImage2D:()=>textures++,
+  },{get:(obj,key)=>obj[key] || (()=>{})});
+  const output={getContext:()=>gl,addEventListener:(key,handler)=>events[key]=handler,setAttribute(){}};
+  const window={};
+  vm.runInNewContext(fs.readFileSync('dist/terrain-mesh.js','utf8'),
+    {window,document:{createElement:()=>output},Float32Array});
+  const canvas={style:{},width:1024,height:768,after(){}};
+  const mesh=window.TerrainMesh.create(canvas,(x,y)=>{samples++;return 90+0.1*x+0.03*y;},1);
+  const box={left:0,right:320,top:0,bottom:240}, pose={x:160,y:120};
+  for(let i=0;i<30;i++)mesh.render(true,box,pose,0.6);
+  assert.deepEqual([samples,uploads,textures],[760,1,30]);
+  mesh.render(true,box,pose,0.6,0.1);
+  mesh.render(true,box,pose,0.8,0.1);
+  box.bottom+=2;
+  mesh.render(true,box,pose,0.8,0.1);
+  pose.x++;
+  mesh.render(true,box,pose,0.8,0.1);
+  assert.deepEqual([samples,uploads,textures],[3800,5,34]);
+  mesh.render(true,box,pose,0.8,0.1,null,true);
+  assert.equal(samples,3800+188);
+  lost=true;
+  events.webglcontextlost({preventDefault(){}});
+  assert.equal(canvas.style.opacity,'');
+  lost=false;
+  events.webglcontextrestored();
+  mesh.render(true,box,pose,0.8,0.1,null,true);
+  assert.deepEqual([samples,uploads,textures],[3988,7,36]);
+  assert.equal(canvas.style.opacity,'0');
+});

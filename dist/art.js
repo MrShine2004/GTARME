@@ -189,8 +189,48 @@
     if (opacity < 0.999) ctx.restore();
   }
 
-  function drawTreeShadow(ctx, x, y, size) {
-    oval(ctx, x + size * 0.31, y + size * 0.4, size * 1.04, size * 0.91, 'rgba(12, 28, 35, .32)');
+  // A pair of irregular crown masks replaces per-tree geometry in dense
+  // groves. Stretch along the sun ray only. The foot stays at the trunk.
+  const shadeSprites = [];
+  function crownShade(conifer) {
+    const index = Number(conifer);
+    if (shadeSprites[index]) return shadeSprites[index];
+    const sprite = document.createElement('canvas');
+    sprite.width = 128;
+    sprite.height = 96;
+    const pen = sprite.getContext('2d');
+    pen.translate(64,48);
+    for (const [radius,color] of [[1,'#12243629'],[0.87,'#10233425']]) {
+      pen.beginPath();
+      for (let i=0; i<44; i++) {
+        const a = Math.PI*i/22;
+        const r = radius*(0.91 + 0.055*Math.sin(9*a) + 0.038*Math.cos(13*a));
+        const x = r*Math.cos(a), y = r*Math.sin(a);
+        const w = conifer ? 0.8 - 0.45*x : 1;
+        if (!i) pen.moveTo(62*x,45*y*w);
+        else pen.lineTo(62*x,45*y*w);
+      }
+      pen.closePath();
+      pen.fillStyle=color;
+      pen.fill();
+    }
+    return shadeSprites[index]=sprite;
+  }
+
+  function drawTreeShadow(ctx, x, y, size, light, height, variant = 0) {
+    if (!light) return oval(ctx,x,y,size*0.69,size*0.58,'rgba(12,28,35,.17)');
+    const conifer = Math.abs(variant)%3 === 0;
+    const length = light.length*height;
+    const reach = length*(conifer ? 0.52 : 0.69);
+    const radius = size + length-reach;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(light.azimuth);
+    ctx.globalAlpha *= light.strength;
+    ctx.fillStyle='#1422354a';
+    ctx.fillRect(0,-size*0.065,reach,size*0.13);
+    ctx.drawImage(crownShade(conifer),reach-radius,-size,2*radius,2*size);
+    ctx.restore();
   }
 
   function drawTree(ctx, x, y, size, variant = 0, season = 'green', snow = 0, detail = 1, opacity = 1, heavySnow = snow > 0.38) {
@@ -336,7 +376,7 @@
     const body = carBodies[spec?.bodyStyle] || carBodies.samara;
     const axle = spec ? 15.45 * spec.wheelbaseM / spec.lengthM : 9.2;
     const offroad = spec?.drive === 'awd' || model === 'suv';
-    oval(ctx, 2.3, 2.9, 16, 9.1, 'rgba(8, 13, 19, .58)', angle);
+    oval(ctx, 0, 0, 16, 8.6, 'rgba(8, 13, 19, .48)', angle);
     ctx.rotate(angle);
 
     if (options.nitro) {

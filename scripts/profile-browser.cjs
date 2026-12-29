@@ -275,6 +275,56 @@ async function closeChrome(chrome) {
   }
 }
 
+// Only injected into the profiler's tab. Replaying exactly the same orbit separates
+// time spent issuing drawing commands from the interval between rendered frames.
+const orbitProbe = `
+  viewTime = () => Date.UTC(2026,5,19,5,45);
+  activeWeather = () => window.WeatherView.presets.clear;
+  const originalSurvey = drawSurvey;
+  let sample = null;
+  drawSurvey = (now,dt) => {
+    if (!sample) return originalSurvey(now,dt);
+    const pose = {...survey.target,yaw:0.2 + sample.times.length*0.009};
+    placeSurvey(pose,false);
+    const start = performance.now();
+    originalSurvey(now,dt);
+    sample.times.push(now);
+    sample.cpu.push(performance.now()-start);
+    if (sample.times.length === 60) {
+      const {times,cpu,resolve} = sample;
+      sample = null;
+      const gaps = times.slice(1).map((t,i)=>t-times[i]);
+      function percentiles(values) {
+        values.sort((a,b)=>a-b);
+        const at = q => +values[Math.ceil(q*values.length)-1].toFixed(2);
+        return {median:at(0.5), p95:at(0.95)};
+      }
+      resolve({drawMs:percentiles(cpu), intervalsMs:percentiles(gaps)});
+    }
+  };
+  window.orbitProbe = {
+    show(span) {
+      const p = {x:59660,y:112524,tilt:35,zoom:viewportWidth/span,yaw:0.2};
+      if (!survey) startSurvey(p,p.zoom);
+      placeSurvey(p,false);
+    },
+    measure:()=>new Promise(resolve=>{sample={times:[],cpu:[],resolve};}),
+  };
+`;
+
+async function measureSurvey(page, revision) {
+  await page.command('Emulation.setDeviceMetricsOverride', {width:1280,height:720,deviceScaleFactor:1,mobile:false});
+  await page.evaluate(configure('worldDepth','models'));
+  await page.evaluate(configure('graphicsQuality','balanced'));
+  for (const span of [1350,2800,420,158]) {
+    await page.evaluate(`orbitProbe.show(${span})`);
+    await sleep(1300);
+    const result = await page.evaluate('orbitProbe.measure()');
+    console.log(JSON.stringify({ revision:revision || 'working', span, ...result }));
+  }
+  assert.deepEqual(page.errors,[]);
+}
+
 async function main() {
   await mkdir('outputs', { recursive: true });
   const chrome = await launchChrome('1280,850');
@@ -341,9 +391,15 @@ async function main() {
         ${['setMap','paintMap','paintMapGround','paintMapRoads','paintPlaceLabels','paintScene','updateHud','makeSceneTile','updateVisibility','ensureGeography','updateCar','animateSurvivors','mapTerrain.relief','nightScene.paint','groundWeather.paint','terrainWeather.form','googleDriving.update','googleOverview.update','worldActors.drawMap','paintBoundary','paintRaster','sizeMap','localImagery.ready','paintScale','races.drawMap'].map(name=>name+" = timed('"+name+"',"+name+");").join('\n')}
         window.driveDebug = {`);
     }
+    if (process.env.GTA_PROFILE_SURVEY) game = game.replace('window.driveDebug = {', orbitProbe+'window.driveDebug = {');
     const sources = new Map([['game.js', Buffer.from(game).toString('base64')]]);
     if (revision) {
       for (const asset of ['art.js', 'google-imagery.js', 'night-scene.js', 'motion-track.js', 'yandex-imagery.js', 'geo-chunks.js', 'driving-physics.js']) {
+        sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
+      }
+    }
+    if (revision && process.env.GTA_PROFILE_SURVEY) {
+      for (const asset of ['terrain-mesh.js','world-volume.js','survey-camera.js']) {
         sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
       }
     }
@@ -355,6 +411,10 @@ async function main() {
       });
     const start = Date.now();
     first = await openPage(chrome.port, origin, sources, 'Profile-1');
+    if (process.env.GTA_PROFILE_SURVEY) {
+      await measureSurvey(first,revision);
+      return;
+    }
     if (process.env.GTA_SESSION) console.log({ readyMs: Date.now()-start });
     for (const scenario of scenarios) {
       if (!second && scenario.clients === 2) {

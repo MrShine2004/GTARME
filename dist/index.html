@@ -63,8 +63,10 @@
   <script src="game-inventory.js" defer></script>
   <script src="battle-ui.js" defer></script>
   <script src="world-volume.js" defer></script>
+  <script src="scene-light.js" defer></script>
   <script src="survey-camera.js" defer></script>
   <script src="terrain-mesh.js" defer></script>
+  <script src="frame-meter.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -263,6 +265,7 @@
         Для игры нужен браузер с поддержкой Canvas.
       </canvas>
     </div>
+    <div id="frameStats" hidden></div>
     <div class="vignette" aria-hidden="true"></div>
 
     <header class="game-heading panel">
@@ -655,6 +658,8 @@
             <option value="detail">Детальная</option>
           </select>
         </label>
+        <label class="setting-row">Частота кадров · F3<input type="checkbox" id="showFrameStats" aria-describedby="frameHelp"></label>
+        <small id="frameHelp">За последние 1,5 с показаны частота отрисовки и интервал, в который уложились 95% кадров. В неподвижном обзоре игра экономит ресурсы.</small>
         <section class="world-satellite-settings" aria-label="Спутниковые снимки">
           <label class="setting-row" for="imageryMode">
             <span>Фон мира</span>

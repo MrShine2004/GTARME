@@ -125,7 +125,9 @@ if (isCloud) {
   port = Number(process.env.PORT || portArgument);
   console.log(`[BOOT] Серверный режим. Слушаем: ${host}:${port}`);
 } else {
-  const adapters = Object.values(os.networkInterfaces()).flat().filter(({ family }) => family === 'IPv4');
+  // Loopback uses its own fixed mask and works even in restricted containers.
+  const adapters = !hostArgument || hostArgument === '127.0.0.1' ? [] :
+    Object.values(os.networkInterfaces()).flat().filter(({ family }) => family === 'IPv4');
   const addresses = hostArgument === '--lan' ?
     ['127.0.0.1', ...adapters.filter(({ address, internal }) => !internal &&
       /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(address)).map(({ address }) => address)] :
