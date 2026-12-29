@@ -250,3 +250,24 @@ test('wind weights survive dense spatial sorting and match at shared crown verti
   }
   assert(duplicates>1000);
 });
+
+test('wheel UVs rotate without moving tyre contact and both sides face outwards',()=>{
+  const shell=phase=>{
+    const mesh=new Mesh(0,0);
+    mesh.actor({x:0,y:0,type:'car',bodyStyle:'samara',rollAngle:phase},flat);
+    assert(mesh.data.length/(stride*3)<=400);
+    return mesh.data;
+  };
+  const still=shell(0),moving=shell(.72);
+  let faces=0;
+  for(let i=0;i<still.length;i+=stride){
+    if(still[i+9]!==12)continue;
+    for(let k=0;k<6;k++)close(still[i+k],moving[i+k]);
+    assert(still[i+1]*still[i+4]>0);
+    const u=still[i+10],v=still[i+11];
+    close(moving[i+10],u*Math.cos(.72)+v*Math.sin(.72));
+    close(moving[i+11],v*Math.cos(.72)-u*Math.sin(.72));
+    faces++;
+  }
+  assert.equal(faces,4*10*3);
+});

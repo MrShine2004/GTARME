@@ -277,6 +277,11 @@
       const front=classic ? .232:.264,frontTop=classic ? .121:.078;
       const waist=suv?1.07:classic ? .891:.928,top=waist+(suv ? .613:classic ? .497:.478);
       const local=(dx=0,dy=0)=>(u,v,z)=>[u+dx,v+dy,z];
+      // A printed lens, trim or plate needs just its exterior face.
+      const rearPanel=(x,y,width,z,height,paint,kind=0)=>{
+        const a=y-width*.5,b=y+width*.5;
+        this.face([x,b,z],[x,a,z],[x,a,z+height],[x,b,z+height],paint,kind);
+      };
       const hull=(a,b,z)=>{
         const X=l*a*.5,Y=w*b*.5;
         return [[-X,-Y*.84],[-X+.14,-Y],[X-.19,-Y],[X,-Y*.8],
@@ -324,17 +329,20 @@
         this.body(local(l*.493,side*w*.317),.087,w*.219,waist-.307,.142,'#fff3c7',lights?4:0);
         const z=waist-.316;
         this.body(local(-l*.493,side*w*.319),.084,w*.246,z,.17,'#661f24');
-        this.body(local(-l*.505,side*w*.333),.031,w*.193,z+.055,.087,brake?'#ff6043':'#ad251b',brake||lights?4:0);
-        this.body(local(-l*.505,side*w*.254),.031,w*.05,z+.012,.044,'#e1cfb1');
+        const lens=-l*.493-.046;
+        rearPanel(lens,side*w*.314,w*.207,z+.058,.085,brake?'#ff6146':'#b72124',brake||lights?4:0);
+        rearPanel(lens,side*w*.263,w*.106,z+.017,.032,'#d7c6ae');
+        rearPanel(lens,side*w*.395,w*.045,z+.017,.032,'#eb8736');
       }
       this.body(local(mid),roofLength+.044,w*(classic ? .85:.804),top-.01,.071,color,7,[.94,.945,0]);
       this.body(local(rear*l),.062,w*.877,waist+.002,.038,'#253139');
       this.body(local(rearTop*l-.036),.077,.46,top-.036,.034,brake?'#ff4426':'#651c19',brake?4:0);
       if(hatch||lift)this.body(local(rearTop*l-.04),.16,w*.817,top+.027,.042,color,7);
       this.body(local(-l*.495),.108,w*.91,bumper[0][2]-.064,.095,'#283139');
-      this.body(local(-l*.495),.07,w*.376,waist-.37,.205,'#18212b');
-      this.body(local(-l*.503),.05,.464,waist-.338,.14,'#e0e0d9');
-      this.body(local(-l*.51),.019,.31,waist-.296,.045,'#58616c');
+      rearPanel(-l*.501,0,w*.376,waist-.37,.205,'#18212b');
+      rearPanel(-l*.502,0,.49,waist-.337,.136,'#e4e6df');
+      rearPanel(-l*.503,0,.318,waist-.292,.041,'#505869');
+      rearPanel(-l*.501,0,.115,waist-.115,.047,'#acb8bb');
       this.body(local(l*.495),.047,w*.41,waist-.344,.166,'#1c2630');
     }
     actor(obj,terrain,far=false) {
@@ -464,12 +472,22 @@
             const u=r*Math.sin(a),v=side*d;
             return wheel(u*cs-v*sn,u*sn+v*cs,.342+r*Math.cos(a));
           };
-          for(let i=0;i<10;i++){
-            const a=i*tau/10,b=(i+1)*tau/10;
-            this.face(point(a,0.34,-0.19),point(b,0.34,-0.19),point(b,0.34,0.093),point(a,0.34,0.093),'#192127');
-            this.face(point(a,0.34,0.093),point(b,0.34,0.093),point(b,0.19,0.094),point(a,0.19,0.094),'#1e2328');
-            const phase=obj.rollAngle||0;
-            this.face(point(a+phase,.19,.095),point(b+phase,.19,.095),point(0,0,.098),null,i%2?'#aab5bf':'#56616b');
+          // Share the tyre perimeter between tread and sidewall. Rotate
+          // only the face UVs, keeping the rolling radius and contact fixed.
+          const phase=obj.rollAngle||0;
+          const normal=[-side*(s*cs+c*sn),side*(c*cs-s*sn),0];
+          const hub=point(0,0,.093),rubber='#192127';
+          let outer=point(0,.34,.093),inner=point(0,.34,-.19);
+          let u=Math.sin(phase),v=Math.cos(phase);
+          for(let i=1;i<=10;i++){
+            const a=side*i*tau/10;
+            const nextOut=point(a,.34,.093),nextIn=point(a,.34,-.19);
+            const nextU=Math.sin(a+phase),nextV=Math.cos(a+phase);
+            this.face(inner,nextIn,nextOut,outer,rubber);
+            this.vertex(outer,normal,rubber,12,u,v);
+            this.vertex(nextOut,normal,rubber,12,nextU,nextV);
+            this.vertex(hub,normal,rubber,12);
+            outer=nextOut;inner=nextIn;u=nextU;v=nextV;
           }
         }
       }

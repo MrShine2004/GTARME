@@ -118,7 +118,20 @@
       float glow=0.,pavement=0.,occluded=0.,sheen=0.,water=0.,rear=0.;
       vec2 uv=mat.yz;
       vec3 normal=N;
-      if((mat.x>.5 && mat.x<1.5) || mat.x>10.5){
+      if(mat.x>11.5){
+        // Five alloy spokes and a machined lip. Blend to a plain disc
+        // once the spokes are smaller than a pixel.
+        float r=length(uv);
+        float px=clamp(fwidth(r),.014,.23);
+        float c=uv.y/max(r,.001),c2=c*c;
+        float lobes=c*(16.*c2*c2-20.*c2+5.);
+        float spoke=smoothstep(.35,.8,lobes);
+        float hub=1.-smoothstep(.12,.18+px,r);
+        float lip=smoothstep(.45-px,.5,r);
+        float metal=mix(max(max(spoke,lip),hub),.51,smoothstep(.07,.22,px));
+        vec3 rim=mix(vec3(.145,.172,.201),vec3(.785,.818,.84),metal);
+        surface=mix(rim,surface,smoothstep(.57-px,.57+px,r));
+      }else if((mat.x>.5 && mat.x<1.5) || mat.x>10.5){
         vec4 terrain=texture(base,uv);
         surface=terrain.rgb;
         vec3 zone=texture(surfaceMap,uv).rgb;
@@ -308,11 +321,16 @@
         float reflection=clamp(reflect(-look,normal).z*.65+.35,.0,1.);
         float specular=pow(max(0.,dot(normal,normalize(sun+look))),24.)*visible*climate.y;
         if(mat.x>7.5){
-          shaded=mix(shaded,horizon(),(.13+.35*rim+.15*uv.y)*reflection);
-          shaded*=.84+.16*smoothstep(.48,.53,uv.y+.35*uv.x);
-          if(uv.y<.055 || uv.y>.945)shaded*=.54;
+          float band=smoothstep(.32,.68,uv.y+.23*(uv.x-.5)+.22*look.x);
+          vec3 sky=mix(horizon(),vec3(.31,.53,.74)*(1.-climate.x*.84),reflection);
+          shaded=mix(shaded,sky,(.11+.32*rim+.31*band)*reflection);
+          shaded*=.71+.29*smoothstep(.0,.32,uv.y);
+          float border=min(min(uv.y,1.-uv.y),min(uv.x,1.-uv.x)*2.4);
+          shaded*=.41+.59*smoothstep(.018,.075,border);
         }else{
-          shaded+=horizon()*(.044+.17*rim*rim)*reflection;
+          float bevel=1.-smoothstep(.0,.13,min(uv.y,1.-uv.y));
+          shaded*=.92+.08*uv.y;
+          shaded+=horizon()*(.044+.17*rim*rim+.10*bevel)*reflection;
         }
         shaded+=vec3(.29,.26,.22)*specular;
       }
