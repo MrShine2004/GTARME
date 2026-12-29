@@ -398,6 +398,9 @@
 #battleButton { --wash: #d29fea1c; --ink: #e2bded; }
 #gameMenu .menu-utilities { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
 #gameMenu .menu-utilities > button { border-radius: 9px; margin:0; width:100%; min-width:0; }
+#gameMenu #fullscreenButton[aria-pressed="true"] { color:var(--accent); border-color:currentColor; }
+#gameMenu #fullscreenHint, #gameMenu #findAmmoButton { grid-column:1/-1; }
+#fullscreenHint { color:var(--muted); line-height:1.45; }
 #gameMenu .camera-controls { grid-column:1/-1; justify-self:stretch; margin: 0; gap: 8px; }
 #gameMenu .camera-controls span { margin-right:auto; }
 #gameMenu .camera-controls button { min-width: 46px; }

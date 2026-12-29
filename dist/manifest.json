@@ -1,0 +1,10 @@
+{
+  "name": "GTA 7 MP",
+  "short_name": "GTA 7 MP",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "theme_color": "#111d20",
+  "background_color": "#111d20"
+}

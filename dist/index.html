@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111d20">
+  <link rel="manifest" href="manifest.json">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GTA 7 MP">
   <meta name="description" content="Свободная поездка по Марий Эл, Чувашии и Татарстану.">
   <title>Поволжье · Свободная поездка</title>
   <link rel="stylesheet" href="style.css">
@@ -341,6 +345,8 @@
           <button id="menuHud" type="button" title="Сменить вид интерфейса">Интерфейс</button>
           <button id="settingsButton" type="button" aria-controls="settingsPanel" aria-expanded="false">Настройки</button>
           <button id="soundButton" type="button" title="Звук игры (V)" aria-label="Выключить звук" aria-pressed="true">Звук включён</button>
+          <button id="fullscreenButton" type="button" aria-keyshortcuts="Alt+Enter" title="Alt + Enter" aria-pressed="false">На весь экран</button>
+          <small id="fullscreenHint" role="status" hidden></small>
           <button id="findAmmoButton" type="button" hidden>Найти патроны</button>
           <div class="camera-controls" role="group" aria-label="Масштаб камеры">
             <span>Камера</span>
@@ -350,6 +356,7 @@
         </div>
         <details class="menu-help">
           <summary>Управление</summary>
+          <p><kbd>Alt + Enter</kbd> — переключить полный экран. На телефоне нажмите «На весь экран» в меню игры.</p>
           <p>Телефон · левый стик задаёт движение. Потяните дальше края для бега. Справа коснитесь «Огонь» или ведите палец от кнопки для прицеливания. За внешним кольцом начинается атака, верните палец к центру для остановки. Прозрачность — в настройках изображения.</p>
           <p><kbd>WASD</kbd> или стрелки — движение · <kbd>E</kbd> — взаимодействие, посадка и выход · <kbd>Q</kbd> — места в транспорте.</p>
           <p><kbd>M</kbd> — обзор · <kbd>Shift + M</kbd> — карта и маршруты · <kbd>ПКМ</kbd> — поворот и наклон · <kbd>P</kbd> — перспектива 3D · <kbd>Y</kbd> — за транспортом · <kbd>Home</kbd> — север сверху · <kbd>N</kbd> — размер мини-карты · <kbd>+</kbd>/<kbd>−</kbd> или колесо мыши — камера · <kbd>H</kbd> — вид интерфейса · <kbd>V</kbd> — звук · <kbd>Esc</kbd> — меню или закрытие окна.</p>
@@ -645,7 +652,7 @@
         </label>
         <small id="calmHelp">Держит игрока ближе к центру, замедляет автоповорот и смену масштаба в 3D, уменьшает число частиц осадков.</small>
         <label class="setting-row" for="gpuCamera">
-          <span>Перспектива 3D · P</span>
+          <span>Перспектива 3D · от третьего лица · P</span>
           <input type="checkbox" id="gpuCamera" aria-describedby="gpuHelp">
         </label>
         <small id="gpuHelp">WebGL 2 · наклон до 85°. В поездке и исследовании работает с игровой картой и Sentinel‑2. Для Google и Яндекса временно включается игровая карта. Нажмите P повторно для возврата.</small>

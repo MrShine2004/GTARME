@@ -1402,6 +1402,54 @@
   const gameMenu = byId('gameMenu');
   const gameMenuButton = byId('gameMenuButton');
   const closeGameMenu = byId('closeGameMenu');
+  const fullscreenButton = byId('fullscreenButton');
+  const fullscreenHint = byId('fullscreenHint');
+  const fullscreenRoot = document.documentElement;
+  const fullscreenActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const canFullscreen = () => fullscreenRoot?.requestFullscreen ? document.fullscreenEnabled !== false :
+    !!fullscreenRoot?.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false;
+  function syncFullscreen() {
+    const active = fullscreenActive();
+    const app = window.navigator?.standalone || window.matchMedia?.('(display-mode: standalone)').matches;
+    fullscreenButton.textContent = active ? 'В оконный режим' : 'На весь экран';
+    fullscreenButton.setAttribute('aria-pressed',String(active));
+    fullscreenButton.hidden = !active && !canFullscreen();
+    fullscreenHint.hidden = !fullscreenButton.hidden;
+    if (fullscreenButton.hidden) fullscreenHint.textContent = app ?
+      'Игра уже открыта отдельным приложением.' :
+      'Браузер не поддерживает полный экран для игры. На телефоне добавьте игру на экран «Домой» через меню браузера и запустите с иконки.';
+  }
+  async function toggleFullscreen() {
+    if (fullscreenButton.disabled) return;
+    if (!fullscreenActive() && !canFullscreen()) {
+      showActivityNotice('Полный экран недоступен в этом браузере.');
+      return;
+    }
+    fullscreenButton.disabled = true;
+    try {
+      // Include dialogs, touch controls and the SDK surfaces in the same viewport.
+      if (fullscreenActive()) {
+        await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else if (fullscreenRoot.requestFullscreen) {
+        await fullscreenRoot.requestFullscreen({navigationUI:'hide'});
+      } else {
+        await fullscreenRoot.webkitRequestFullscreen();
+      }
+      if (gameMenu.open) setGameMenu(false);
+    } catch {
+      fullscreenError();
+    } finally {
+      fullscreenButton.disabled = false;
+    }
+  }
+  function fullscreenError() {
+    syncFullscreen();
+    const message = 'Браузер отклонил переключение полного экрана. Откройте игру в отдельной вкладке и повторите.';
+    if (gameMenu.open) {
+      fullscreenHint.textContent = message;
+      fullscreenHint.hidden = false;
+    } else showActivityNotice(message);
+  }
   const hudRegion = byId('hudRegion');
   let settingsFromMenu = false;
 
@@ -1416,6 +1464,7 @@
       clearInput();
 
       gameMenu.hidden = false;
+      syncFullscreen();
       byId('menuRegion').textContent = byId('hudRegion').textContent;
       window.WorldVolume.landscape(byId('menuLandscape'), carModels[selectedCar], carColor);
       gameMenu.showModal();
@@ -6158,6 +6207,7 @@
     });
     setupMultiplayer();
     gpuToggle.disabled=googleOnly;
+    if(googleOnly)byId('gpuHelp').textContent='Этот сервер использует только Google. Для вида от третьего лица запустите сервер через start-lan-3d.cmd и нажмите P в свободной поездке или исследовании.';
     setupSatelliteOverlays();
     const savedMode = readPreference('hm-drive-imagery');
     if (googleOnly) {
@@ -6849,7 +6899,8 @@
   function setGpu(enable) {
     if(enable && !gpuSupported()){
       gpuToggle.checked=false;
-      showActivityNotice('Перспектива доступна на локальном фоне в поездке и исследовании.');
+      showActivityNotice(googleOnly ? 'Для 3D запустите сервер через start-lan-3d.cmd. Сейчас включён профиль только Google.' :
+        'Перспектива доступна на локальном фоне в поездке и исследовании.');
       return;
     }
     if(enable && !gpu.available()){
@@ -7334,6 +7385,12 @@
   }, { passive: false });
 
   document.addEventListener('keydown', (event) => {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        (event.code === 'Enter' || event.code === 'NumpadEnter')) {
+      event.preventDefault();
+      if (!event.repeat) toggleFullscreen();
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code === 'F3') {
       event.preventDefault();
@@ -8030,6 +8087,13 @@
   byId('radioDanger').addEventListener('click',()=>requestSurvival('radio',null,'danger'));
   byId('markShelter').addEventListener('click', () => requestSurvival('shelter'));
   gameMenuButton.addEventListener('click', () => setGameMenu(true));
+  fullscreenButton.addEventListener('click', toggleFullscreen);
+  for (const name of ['fullscreenchange','webkitfullscreenchange']) document.addEventListener(name, () => {
+    syncFullscreen();
+    clearInput();
+    requestAnimationFrame(resize);
+  });
+  for (const name of ['fullscreenerror','webkitfullscreenerror']) document.addEventListener(name,fullscreenError);
   closeGameMenu.addEventListener('click', () => setGameMenu(false));
   gameMenu.addEventListener('cancel', (event) => { event.preventDefault(); setGameMenu(false); });
   gameMenu.addEventListener('click', (event) => { if (event.target === gameMenu) setGameMenu(false); });

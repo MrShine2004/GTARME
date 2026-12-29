@@ -76,6 +76,9 @@ test('Node routes, shared vehicles, and cooperative survival for multiple client
   const mapScript = await request('/map-config.js');
   assert.match(await mapScript.text(), /"googleOnly":false/);
   assert.equal(mapScript.headers.get('cache-control'), 'no-store');
+  const manifest = await request('/manifest.json');
+  assert.equal(manifest.status,200);
+  assert.equal((await manifest.json()).display,'fullscreen');
   for (const [route, type] of [['/', 'text/html'], ['/advanced.html', 'text/html'], ['/game.js', 'text/javascript'], ['/district-data.js', 'text/javascript'], ['/district-satellite.webp', 'image/webp']]) {
     const response = await request(route, { method: 'HEAD' });
     assert.equal(response.status, 200, route);

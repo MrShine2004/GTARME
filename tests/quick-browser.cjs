@@ -83,6 +83,65 @@ async function main() {
       console.log('Live weather in game',await evaluate("weatherStatus.textContent"));
     }
     const shot=async n=>fsp.writeFile('outputs/quick-'+n+'.png',Buffer.from((await command('Page.captureScreenshot')).data,'base64'));
+    if(process.env.QUICK_FULLSCREEN){
+      await command('Page.bringToFront');
+      const state=async on=>{
+        try {
+          await until(()=>evaluate(`!!document.fullscreenElement===${on} &&
+            fullscreenButton.getAttribute('aria-pressed')==='${on}' && !gameMenu.open`),6000);
+        }catch(e){
+          console.log(await evaluate("[document.fullscreenElement?.tagName,fullscreenButton.outerHTML,gameMenu.open,fullscreenHint.outerHTML,innerWidth,innerHeight,document.hasFocus()]"));
+          await shot('fullscreen-failure');
+          throw e;
+        }
+      };
+      const tap=async id=>{
+        const point=await evaluate(`(()=>{
+          const el=document.getElementById('${id}');
+          el.scrollIntoView({block:'nearest'});
+          const r=el.getBoundingClientRect();
+          return {x:r.x+r.width/2,y:r.y+r.height/2};
+        })()`);
+        await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+        await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      };
+      const key=async(code,modifiers=0)=>{
+        for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,code,key:code==='Enter'?code:'p',modifiers});
+      };
+      const manifest=await (await fetch(url+'manifest.json')).json();
+      assert.equal(manifest.display,'fullscreen');
+      await tap('gameMenuButton');
+      await until(()=>evaluate("gameMenu.open && !fullscreenButton.hidden"),4500);
+      await shot('fullscreen-menu');
+      await tap('fullscreenButton');
+      await state(true);
+      await metrics(844,390);
+      await until(()=>evaluate("innerWidth>innerHeight && gameCanvas.width>gameCanvas.height"));
+      await shot('fullscreen-phone');
+      await tap('gameMenuButton');
+      await until(()=>evaluate("gameMenu.open"));
+      await tap('fullscreenButton');
+      await state(false);
+      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await metrics(1180,720);
+      if(!process.env.QUICK_GOOGLE){
+        await key('KeyP');
+        await until(()=>evaluate("gpuCamera.checked && !gpuWorld.hidden"),12000);
+      }
+      await key('Enter',1);
+      await state(true);
+      await sleep(900);
+      await shot('fullscreen-desktop');
+      await key('Enter',1);
+      await state(false);
+      await key('Enter',1);
+      await state(true);
+      await evaluate("document.exitFullscreen()");
+      await state(false);
+      assert.deepEqual(errors,[]);
+      console.log('Fullscreen menu, phone rotation, desktop Alt+Enter and external exit OK');
+      return;
+    }
     if(process.env.QUICK_FIRS){
       await evaluate(`(()=>{
         const at=Festivals.at, tree=CityArt.drawTree;
