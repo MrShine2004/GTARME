@@ -239,6 +239,7 @@
   function drawSiteLabel(ctx, actor) {
     const { name, color } = types[actor.type];
     ctx.save();
+    window.SurveyCamera.upright(ctx,actor.x,actor.y);
     ctx.translate(actor.x, actor.y - (airborne(actor.type) ? 5.5 : 1.75));
     ctx.font = '600 1.65px system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -252,7 +253,7 @@
   }
 
   function create({ district, action, blocked, isWater = () => false, onNotice, surfaceAt, gradeAt, weather, canInteract = () => true,
-    onClaim, drawSharedCar, vanLights, driveAssist = () => 'balanced', manualGear = () => null, snowDepthAt = () => 0 }) {
+    onClaim, drawSharedCar, drawGuide, vanLights, driveAssist = () => 'balanced', manualGear = () => null, snowDepthAt = () => 0 }) {
     const spawn = district.spawn;
     const fallback = {
       id: 'guide-start', type: 'guide', name: 'Игровой помощник', fallback: true,
@@ -799,7 +800,12 @@
           item = { ...site, ...draw };
         }
         if ((isNpc(site.type) || site.npcDriver) && !inSight(item)) continue;
-        if (isNpc(site.type)) { if (!site.shared) drawNpc(ctx, item); }
+        if (isNpc(site.type)) {
+          if (!site.shared) {
+            if (drawGuide) drawGuide(item,types[site.type].color);
+            else drawNpc(ctx,item);
+          }
+        }
         else if (site.type === 'car') drawSharedCar?.(item);
         else {
           if (site.npcDriver && site.type === 'van') vanLights?.(item);

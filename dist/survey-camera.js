@@ -7,6 +7,69 @@
   const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
   const mix=(a,b,t)=>a+(b-a)*t;
   const scale=(a,b,t)=>Math.exp(mix(Math.log(a),Math.log(b),t));
+  // A positive yaw turns the world clockwise. Work on the shortest arc even
+  // when the vehicle heading wraps or the player makes multiple revolutions.
+  const wrap = a => Math.atan2(Math.sin(a),Math.cos(a));
+  function followYaw(yaw,heading,dt) {
+    const gap=wrap(-Math.PI/2-heading-yaw);
+    return wrap(yaw+gap*(1-Math.exp(-5*Math.min(dt,0.15))));
+  }
+
+  // Screen Y is compressed after rotation. Preserve analogue stick magnitude
+  // while keeping the projected walking direction aligned with the stick.
+  function movement(x,y,yaw,scaleY) {
+    const strength=Math.min(1,Math.hypot(x,y));
+    if(!strength) return {x:0,y:0};
+    y/=scaleY;
+    const c=Math.cos(yaw),s=Math.sin(yaw),k=strength/Math.hypot(x,y);
+    return {x:(x*c+y*s)*k,y:(y*c-x*s)*k};
+  }
+
+  // The pivot is slightly below centre on desktop. The terrain sampler
+  // expects an unrotated plane, while streaming needs the world-space AABB.
+  function driveFrame({x,y,zoom,yaw},width,height,scaleY,anchorY) {
+    const c=Math.cos(yaw),s=Math.sin(yaw),cx=width/2,cy=anchorY*height;
+    const zy=zoom*scaleY;
+    const a=c*zoom,b=s*zy,d=c*zy,g=-s*zoom;
+    function transform(ctx,rx,ry=rx) {
+      ctx.setTransform(rx*a,ry*b,rx*g,ry*d,rx*(cx-a*x-g*y),ry*(cy-b*x-d*y));
+    }
+    function screen(point) {
+      const dx=point.x-x,dy=point.y-y;
+      return {x:cx+a*dx+g*dy,y:cy+b*dx+d*dy};
+    }
+    function world(u,v) {
+      const dx=(u-cx)/zoom,dy=(v-cy)/zy;
+      return {x:x+c*dx+s*dy,y:y+c*dy-s*dx};
+    }
+    const plane={left:x-cx/zoom,right:x+cx/zoom,top:y-cy/zy,bottom:y+(height-cy)/zy};
+    const center=world(cx,height/2);
+    const w=width/(2*zoom),h=height/(2*zy);
+    const ex=w*Math.abs(c)+h*Math.abs(s),ey=h*Math.abs(c)+w*Math.abs(s);
+    const box={left:center.x-ex,right:center.x+ex,top:center.y-ey,bottom:center.y+ey};
+    return {c,s,plane,box,transform,screen,world,center:{...center,yaw,zoom},halfWidth:w,halfHeight:h};
+  }
+
+  // Cast from the actor towards the camera, ending at the roof height.
+  // Two flanking rays cover the sides of a vehicle or the player's shoulders.
+  function obscures(rings,actor,radius,c,s,rise,rayBuilding) {
+    for(const side of [0,-radius,radius]){
+      const x=actor.x+side*c-radius*s,y=actor.y-side*s-radius*c;
+      if(rayBuilding(rings,x,y,s,c,rise+2*radius)!==null)return true;
+    }
+    return false;
+  }
+
+  // Labels are anchored in world or room coordinates. Remove both the
+  // in-plane rotation and the vertical squash, retaining the local scale.
+  // The caller owns save/restore.
+  function upright(ctx,x,y) {
+    const m=ctx.getTransform?.();
+    if(!m)return;
+    const scale=Math.hypot(m.a,m.c);
+    ctx.setTransform(scale,0,0,scale,m.a*x+m.c*y+m.e-scale*x,m.b*x+m.d*y+m.f-scale*y);
+  }
+
   function offset(state,dx,dy) {
     const c=Math.cos(state.yaw),s=Math.sin(state.yaw);
     dy/=Math.cos(state.tilt*Math.PI/180);
@@ -38,8 +101,8 @@
     const t=sameRegion?ease((elapsed-1200)/950):Number(elapsed>=1700);
     return {x:mix(from.x,to.x,t),y:mix(from.y,to.y,t),
       zoom:scale(scale(from.zoom,high,up),to.zoom,down),
-      tilt:from.tilt*(1-up)+to.tilt*down,yaw:from.yaw*(1-up)+to.yaw*down,
+      tilt:from.tilt*(1-up)+to.tilt*down,yaw:wrap(from.yaw+wrap(to.yaw-from.yaw)*ease((elapsed-300)/2400)),
       cloud:ease((elapsed-850)/660)*(1-ease((elapsed-1860)/770))*(sameRegion?0.65:1)};
   }
-  return {offset,bounds,limit,zoomAt,flight,scale,ease};
+  return {driveFrame,obscures,upright,movement,followYaw,wrap,offset,bounds,limit,zoomAt,flight,scale,ease};
 });

@@ -92,7 +92,7 @@ for (const match of markup.matchAll(/<script src="([^"]+)" defer>/g)) {
   const script=match[1];
   let code=fs.readFileSync('dist/'+script,'utf8');
   if (script === 'game.js') code=code.replace(/\}\)\(\);\s*$/, `window.test = {
-    streetInteraction, fleetById, safeVehicleExit, worldActors,
+    streetInteraction, fleetById, safeVehicleExit, worldActors, walkInput, worldPointAtScreen,
     paintBuildingFootprint, satelliteSceneCache, pedestrian, action, car, camera, blocked, hitsBuilding, detailAround, dry, roads, segments, tiles, roadClearance, width, height, multiplayerPlayers,
     placeTestTree(tree) { vegetation.set(tileKey(columnAt(tree.x), rowAt(tree.y)), [tree]); },
     ferryRoutes, traffic, destinations, travelPosition, mapTransform, overviewView, reset, boardFerry,
@@ -263,8 +263,14 @@ assert.equal(archiveRequests, 0, 'online imagery does not prepare a second backg
 game.localImagery.update = updateArchive;
 positions.length = 0;
 game.drivingSatellite.setMap(provider);
+game.camera.yaw=Math.PI/2;
+elements.cameraTilt.value='60';
+elements.cameraTilt.dispatch('change');
 elements.imageryMode.value = 'auto';
 elements.imageryMode.dispatch('change');
+assert.equal(game.camera.yaw,0,'online provider always faces north');
+assert.equal(elements.cameraTilt.value,'35');
+assert(elements.followCamera.disabled);
 for (let i = 0; i < 10; i++) {
   car.x += 2;
   game.paintScene(1 / 120);
@@ -274,6 +280,10 @@ assert(positions.every((position, i) => !i || position > positions[i - 1]));
 game.drivingSatellite.setMap(null);
 elements.imageryMode.value = 'archive';
 elements.imageryMode.dispatch('change');
+assert.equal(elements.cameraTilt.value,'60','going back to local imagery restores the local tilt');
+assert(!elements.followCamera.disabled);
+elements.cameraTilt.value='0';
+elements.cameraTilt.dispatch('change');
 game.reset();
 
 const cityPoint = window.DriveGeography.world(city).toWorld(47.8870, 56.6308);
@@ -311,6 +321,31 @@ const firstFrames=performance.now()-first;
 assert.equal(Number(elements.speedValue.textContent),0);
 assert(elements.miniMapScale.textContent.includes('м'));
 assert(namedDraws>0);
+{
+  const point={pointerId:7,button:2,buttons:2,pointerType:'mouse',clientX:240,clientY:550};
+  elements.gameCanvas.dispatch('pointerdown',point);
+  document.dispatch('pointermove',{...point,clientX:240+Math.PI/0.012,clientY:210});
+  elements.gameCanvas.dispatch('pointerup',point);
+  run(2);
+  assert.equal(elements.cameraBearing.textContent,'270°');
+  assert.equal(elements.cameraTilt.value,'60');
+  const target=game.worldPointAtScreen(680+100,780*0.53);
+  assert(Math.abs(target.x-game.camera.x)<1e-6);
+  assert(Math.abs(target.y-game.camera.y+100/game.camera.zoom)<1e-6);
+  down('KeyW');
+  const input=game.walkInput();
+  up('KeyW');
+  assert(Math.abs(input.x+1)<1e-8 && Math.abs(input.y)<1e-8);
+  assert.equal(car.speed,0,'looking around leaves the vehicle at rest');
+  down('KeyY');up('KeyY');run(3);
+  assert(elements.followCamera.checked);
+  assert.equal(storage.get('hm-camera-follow'),'on');
+  down('Home');up('Home');run(2);
+  assert.equal(game.camera.yaw,0);
+  assert(!elements.followCamera.checked && elements.cameraNorth.hidden);
+  elements.cameraTilt.value='0';
+  elements.cameraTilt.dispatch('change');
+}
 down('KeyW');run(100);up('KeyW');
 assert(car.speed>3,'accelerates');
 assert(Number(elements.speedValue.textContent)>10);

@@ -92,6 +92,42 @@ async function main() {
         await evaluate("imageryMode.value='google';imageryMode.dispatchEvent(new Event('change'))");
         await until(()=>evaluate("googleWorld.classList.contains('is-active')"));
       }
+      if(!process.env.QUICK_GOOGLE) {
+        const touch=(type,touchPoints)=>command('Input.dispatchTouchEvent',{type,touchPoints});
+        await touch('touchStart',[{x:140,y:365}]);
+        await touch('touchMove',[{x:270,y:300}]);
+        await touch('touchEnd',[]);
+        await until(()=>evaluate("!cameraNorth.hidden && Number(cameraTilt.value)>0"));
+        await evaluate("cameraNorth.click()");
+        await until(()=>evaluate("cameraNorth.hidden"));
+        await metrics(1180,720);
+        await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+        await evaluate("worldDepth.value='terrain';worldDepth.dispatchEvent(new Event('change'))");
+        const drag=async()=>{
+          await command('Input.dispatchMouseEvent',{type:'mousePressed',x:390,y:500,button:'right',buttons:2,clickCount:1});
+          await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:652,y:180,button:'right',buttons:2});
+          await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:652,y:180,button:'right',clickCount:1});
+        };
+        await drag();
+        await until(()=>evaluate("cameraBearing.textContent==='270°' && cameraTilt.value==='60'"));
+        await shot('drive-orbit');
+        await key('KeyM');
+        await until(()=>evaluate("surveyTilt.textContent==='60°' && surveyCompass.style.transform.startsWith('rotate(1.57')"));
+        await evaluate('surveyNorth.click()');
+        await until(()=>evaluate("surveyCompass.style.transform==='rotate(0rad)'"));
+        await key('KeyM');
+        await until(()=>evaluate("surveyPanel.hidden && !cameraNorth.hidden && cameraBearing.textContent==='270°'"));
+        await key('KeyY');
+        await until(()=>evaluate("followCamera.checked && cameraNorth.dataset.follow==='on'"));
+        await drag();
+        await until(()=>evaluate("cameraBearing.textContent!=='270°'"));
+        await key('Home');
+        await until(()=>evaluate("cameraNorth.hidden && !followCamera.checked"));
+        await evaluate("cameraTilt.value=0;cameraTilt.dispatchEvent(new Event('change'))");
+        await metrics(390,844);
+        await command('Emulation.setTouchEmulationEnabled',{enabled:true});
+        console.log('Mobile orbit, desktop tilt, survey return and north reset OK');
+      }
       const player=async()=> (await (await fetch(url+'multiplayer')).json()).players[0];
       const origin=await player();
       await evaluate("worldDepth.value='auto';worldDepth.dispatchEvent(new Event('change'))");

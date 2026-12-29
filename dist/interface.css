@@ -556,3 +556,16 @@
 #surveyPanel.in-flight :is(.survey-bar,.survey-controls,.survey-target) {display:none;}
 @media (max-width:600px){.survey-source {bottom:calc(var(--bottom) + 49px);}}
 @media (max-height:400px){.survey-controls {grid-template-columns:repeat(2,1fr);}}
+
+.game-canvas.tilting { cursor: grabbing; }
+#cameraNorth:not([hidden]) {
+  position:absolute; z-index:12; top:47%; left:var(--edge-left);
+  display:flex; flex-direction:column; align-items:center; gap:3px;
+  width:52px; padding:6px 2px; border-radius:12px; cursor:pointer;
+  color:#f3faf9; background:#0c2028df; border:1px solid #ffffff38;
+  font:600 11px/1.2 system-ui; font-variant-numeric:tabular-nums;
+  touch-action:manipulation;
+}
+#cameraNorth:hover { border-color:#ffb579; }
+#cameraNorth[data-follow="on"] { border-color:#76e4ba; color:#9affd7; }
+.game[data-hud=focus] #cameraNorth { visibility:hidden; }

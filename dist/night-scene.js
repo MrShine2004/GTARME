@@ -134,13 +134,15 @@
     let cached;
     function paint(ctx, frame, darkness, fixtureStrength, conditions, headlamps, lateNight, skyStrength = 0) {
       const { box, width, height, revision, lightLimit = 1050 } = frame;
+      const camera=frame.cameraView;
+      const yaw=frame.yaw||0, liftX=Math.sin(yaw),liftY=Math.cos(yaw);
       const economical = lightLimit <= 560;
       const factor = Math.min(0.88, lightLimit / Math.max(width, height));
       const w = Math.max(1, Math.round(width * factor)), h = Math.max(1, Math.round(height * factor));
       if (layer.width !== w || layer.height !== h) { layer.width = w; layer.height = h; }
       const scale = w / (box.right - box.left);
       const verticalScale = h / (box.bottom - box.top);
-      const close = scale / factor > 1.15 && fixtureStrength > 0.015;
+      const close = (camera ? frame.zoom : scale / factor) > 1.15 && fixtureStrength > 0.015;
       const nearby = expand(box, 43);
       let lights = [];
       if (close) {
@@ -170,7 +172,7 @@
           // remain on the pavement. Reuse the existing radial textures.
           for (const end of [1,-1]) {
             const rear=end<0;
-            const x=lamp.x+(end-1)*length*c, y=lamp.y+(end-1)*length*s-lift;
+            const x=lamp.x+(end-1)*length*c-lift*liftX, y=lamp.y+(end-1)*length*s-lift*liftY;
             const range=spacing*(rear ? braking ? 2.4 : 1.35 : 2.1);
             for (const side of [-1,1]) {
               const light={x:x-side*spacing*s,y:y+side*spacing*c,range};
@@ -202,7 +204,10 @@
       mask.clearRect(0, 0, w, h);
       mask.fillStyle = shade;
       mask.fillRect(0, 0, w, h);
-      mask.setTransform(scale, 0, 0, verticalScale, -box.left * scale, -box.top * verticalScale);
+      // Project directly into the screen-sized mask. Rotating its world bounds
+      // must not resize the backing canvas on every turn.
+      if(camera) camera.transform(mask,w/frame.cssWidth,h/frame.cssHeight);
+      else mask.setTransform(scale, 0, 0, verticalScale, -box.left * scale, -box.top * verticalScale);
       mask.globalCompositeOperation = 'destination-out';
       if (skyStrength > 0.015) ambient?.(mask, box, skyStrength);
       for (const entry of lights) {
@@ -224,7 +229,8 @@
       } else {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(layer, 0, 0, width, height);
-        ctx.setTransform(width / (box.right - box.left), 0, 0, height / (box.bottom - box.top),
+        if(camera) camera.transform(ctx,width/frame.cssWidth,height/frame.cssHeight);
+        else ctx.setTransform(width / (box.right - box.left), 0, 0, height / (box.bottom - box.top),
           -box.left * width / (box.right - box.left), -box.top * height / (box.bottom - box.top));
       }
       for (const { light, point, color, power, polygon, lens } of lights) {
@@ -242,13 +248,14 @@
         if (point === 'window') {
           if(frame.worldSpace)continue; // Survey paints individual panes on rotating facades.
           // Keep the pool of light on the pavement. Only the source moves up
-          // the visible wall. An outward normal facing north is behind the roof.
+          // the visible wall. Cull the side facing away from the camera.
           const lift = frame.facadeLift * light.facadeHeight;
-          if(lift && Math.sin(light.angle)<0.08) continue;
-          const dy = lift ? Math.min(lift*0.52,frame.facadeLift*1.65) : 0;
+          if(lift && Math.sin(light.angle+yaw)<0.08) continue;
+          const rise = lift ? Math.min(lift*0.52,frame.facadeLift*1.65) : 0;
+          const dx=rise*liftX,dy=rise*liftY;
           ctx.lineWidth=0.36;
-          ctx.moveTo(light.x-light.tx*0.52,light.y-light.ty*0.52-dy);
-          ctx.lineTo(light.x+light.tx*0.52,light.y+light.ty*0.52-dy);
+          ctx.moveTo(light.x-light.tx*0.52-dx,light.y-light.ty*0.52-dy);
+          ctx.lineTo(light.x+light.tx*0.52-dx,light.y+light.ty*0.52-dy);
           ctx.stroke();
         } else {
           ctx.arc(light.x, light.y, 0.32, 0, tau);

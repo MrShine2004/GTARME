@@ -399,7 +399,7 @@ async function main() {
       }
     }
     if (revision && process.env.GTA_PROFILE_SURVEY) {
-      for (const asset of ['terrain-mesh.js','world-volume.js','survey-camera.js']) {
+      for (const asset of ['terrain-mesh.js','world-volume.js','survey-camera.js','world-actors.js','survival-view.js','races.js']) {
         sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
       }
     }

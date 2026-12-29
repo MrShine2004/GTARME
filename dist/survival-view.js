@@ -23,12 +23,15 @@
     ctx.beginPath();
     ctx.arc(point.x, point.y, 0.55, 0, Math.PI * 2);
     ctx.fill();
+    ctx.save();
+    window.SurveyCamera.upright(ctx,point.x,point.y);
     ctx.font = '700 1.55px system-ui';
     ctx.textAlign = 'center';
     ctx.strokeStyle = '#172321';
     ctx.lineWidth = 0.42;
     ctx.strokeText(label, point.x, point.y - 1.2);
     ctx.fillText(label, point.x, point.y - 1.2);
+    ctx.restore();
   }
 
   function actors(ctx, world, paintPedestrian, renderActor, inSight) {
@@ -183,10 +186,13 @@
       ctx.fillStyle = open ? '#abdfed' : '#835a3c';
       ctx.fillRect(shutter.x - shutter.width / 2, building.height - 0.13, shutter.width, 0.32);
       if (prompt) {
+        ctx.save();
+        window.SurveyCamera.upright(ctx,shutter.x,building.height);
         ctx.font = '700 1.35px system-ui';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#fff1c8';
         ctx.fillText('G', shutter.x, building.height + 1.25);
+        ctx.restore();
       }
     }
   }
@@ -246,6 +252,7 @@
     ctx.save();
     useRoomTransform(ctx, building);
     if (label) {
+      window.SurveyCamera.upright(ctx,item.x,item.y);
       const text = item.label + (empty ? ' · пусто' : ' · E');
       ctx.font = '650 1.05px system-ui';
       ctx.textAlign = 'center';

@@ -266,6 +266,7 @@
       </canvas>
     </div>
     <div id="frameStats" hidden></div>
+    <button id="cameraNorth" type="button" hidden aria-label="Вернуть север вверх и отключить следование" aria-keyshortcuts="Home" title="Север сверху · Home"><svg id="northNeedle" width="20" height="24" viewBox="0 0 20 24" aria-hidden="true"><path fill="#ffac77" d="M10 1 18 15 10 12 2 15Z"/><path fill="#d1e6ed" d="M10 23 2 15 10 12 18 15Z"/></svg><span id="cameraBearing"></span></button>
     <div class="vignette" aria-hidden="true"></div>
 
     <header class="game-heading panel">
@@ -348,7 +349,7 @@
           <summary>Управление</summary>
           <p>Телефон · левый стик задаёт движение. Потяните дальше края для бега. Справа коснитесь «Огонь» или ведите палец от кнопки для прицеливания. За внешним кольцом начинается атака, верните палец к центру для остановки. Прозрачность — в настройках изображения.</p>
           <p><kbd>WASD</kbd> или стрелки — движение · <kbd>E</kbd> — взаимодействие, посадка и выход · <kbd>Q</kbd> — места в транспорте.</p>
-          <p><kbd>M</kbd> — обзор · <kbd>Shift + M</kbd> — карта и маршруты · <kbd>ПКМ ↕</kbd> — наклон · <kbd>N</kbd> — размер мини-карты · <kbd>+</kbd>/<kbd>−</kbd> или колесо мыши — камера · <kbd>H</kbd> — вид интерфейса · <kbd>V</kbd> — звук · <kbd>Esc</kbd> — меню или закрытие окна.</p>
+          <p><kbd>M</kbd> — обзор · <kbd>Shift + M</kbd> — карта и маршруты · <kbd>ПКМ</kbd> — поворот и наклон · <kbd>Y</kbd> — за транспортом · <kbd>Home</kbd> — север сверху · <kbd>N</kbd> — размер мини-карты · <kbd>+</kbd>/<kbd>−</kbd> или колесо мыши — камера · <kbd>H</kbd> — вид интерфейса · <kbd>V</kbd> — звук · <kbd>Esc</kbd> — меню или закрытие окна.</p>
           <p>В машине <kbd>L</kbd> — фары · <kbd>K</kbd> — двигатель · <kbd>Пробел</kbd> — ручник · <kbd>Shift</kbd> — закись при нажатом газе · <kbd>Page Up</kbd>/<kbd>Page Down</kbd> — передачи с ручной коробкой. В свободной поездке <kbd>G</kbd> — дрифт · <kbd>F</kbd> — паром · <kbd>T</kbd> — вернуться на дорогу · <kbd>R</kbd> — сброс машины.</p>
           <p>Пешком <kbd>L</kbd> — фонарик · <kbd>Shift</kbd> — бег · мышь — прицел · <kbd>ЛКМ</kbd> — атака · <kbd>R</kbd> — перезарядка · <kbd>1</kbd>–<kbd>3</kbd> — оружие в свободной поездке.</p>
           <p>Фонарик доступен во всех режимах. В выживании и битве прибор ночного видения и тепловизор можно найти и включить из инвентаря.</p>
@@ -642,9 +643,14 @@
         <small id="depthHelp">«Модели и рельеф» показывает перепады высот при наклоне камеры, в том числе на спутнике. Для экономии заряда выберите «Объёмные модели».</small>
         <label class="setting-row" for="cameraTilt">
           <span>Наклон камеры · <output id="tiltValue" for="cameraTilt">0°</output></span>
-          <input type="range" id="cameraTilt" min="0" max="35" step="1" value="0" aria-describedby="tiltHelp">
+          <input type="range" id="cameraTilt" min="0" max="60" step="1" value="0" aria-describedby="tiltHelp">
         </label>
-        <small id="tiltHelp">Зажмите правую кнопку мыши и ведите вверх или вниз прямо в игре. 0° — вид сверху. Угол сохраняется при отпускании.</small>
+        <small id="tiltHelp">Зажмите ПКМ или проведите пальцем по свободному месту. Вверх и вниз — наклон, влево и вправо — поворот. 0° — вид сверху.</small>
+        <label class="setting-row" for="followCamera">
+          <span>Камера за транспортом · Y</span>
+          <input type="checkbox" id="followCamera" aria-describedby="followHelp">
+        </label>
+        <small id="followHelp">После ручного поворота камера через 2 секунды снова следует за транспортом. Home или компас возвращает север вверх. Поворот и наклон до 60° доступны на игровой карте и Sentinel‑2. Google и Яндекс сохраняют север сверху и наклон до 35°.</small>
         <label class="setting-row" for="heightFactor">
           <span>Масштаб рельефа</span>
           <select id="heightFactor"><option value="0">0× · без перепадов</option><option value="1" selected>1× · естественный</option><option value="2">2×</option><option value="3">3×</option></select>

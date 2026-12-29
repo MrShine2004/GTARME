@@ -68,10 +68,23 @@
   heightFactor.value = ['0','2','3'].includes(readPreference('hm-height-factor')) ? readPreference('hm-height-factor') : '1';
   heightFactor.addEventListener('change',()=>storePreference('hm-height-factor',heightFactor.value));
   const tiltInput = byId('cameraTilt');
+  const followCamera = byId('followCamera');
+  const cameraNorth = byId('cameraNorth');
+  const flightMath=window.SurveyCamera;
+  let manualUntil=0, tiltDrag=null;
+  let driveView=null;
+  followCamera.checked=readPreference('hm-camera-follow')==='on';
+  function setFollow(value) {
+    followCamera.checked=value;
+    manualUntil=0;
+    storePreference('hm-camera-follow',value?'on':'off');
+    updateNorthButton();
+  }
+  followCamera.addEventListener('change',()=>setFollow(followCamera.checked));
   const storedTilt = readPreference('hm-camera-tilt');
   const tiltValue = byId('tiltValue');
   function setTilt(value) {
-    tiltInput.value=String(Math.max(0,Math.min(35,Math.round(Number(value)||0))));
+    tiltInput.value=String(Math.max(0,Math.min(Number(tiltInput.max)||60,Math.round(Number(value)||0))));
     tiltValue.textContent=tiltInput.value+'°';
   }
   setTilt(storedTilt);
@@ -860,13 +873,22 @@
     const snow = activeWeather().snow || 0;
     const clearance = playerMode === 'foot' && !survivalWorld?.self.vehicle ? 0.65 : 2.1;
     airborne.sort((a, b) => a.height - b.height);
-    trees.sort((a, b) => a.size - b.size || a.y - b.y);
+    const {s,c}=driveView;
+    trees.sort((a, b) => a.size - b.size || (a.x-b.x)*s+(a.y-b.y)*c);
     let next = 0;
     for (const tree of trees) {
       const height = crownHeight(tree);
       while (next < airborne.length && airborne[next].height < height) airborne[next++].paint();
-      const rise = tree.size*camera.zoom > 3 ? height*projection.lift/metersPerUnit : 0;
-      const gap = distance(focus.x, focus.y, tree.x, clamp(focus.y,tree.y-rise,tree.y));
+      const rise = tree.size*camera.zoom > 3 ? height*projection.rise/metersPerUnit : 0;
+      const along=clamp((tree.x-focus.x)*s+(tree.y-focus.y)*c,0,rise/projection.scaleY);
+      const gap=distance(focus.x,focus.y,tree.x-s*along,tree.y-c*along);
+      if (rise) {
+        view.save();
+        view.translate(tree.x,tree.y);
+        view.rotate(-camera.yaw);
+        view.scale(1,1/projection.scaleY);
+        view.translate(-tree.x,-tree.y);
+      }
       const cover = focusAltitude < height ? clamp((tree.size + clearance - gap) / (clearance + 0.5), 0, 1) : 0;
       const opacity = 1 - 0.85 * cover * cover * (3 - 2 * cover);
       if (rise) {
@@ -899,6 +921,7 @@
           graphics.treeDetail, opacity*0.94, camera.zoom*ratio);
       }
       art.drawTree(view, tree.x, tree.y-rise, conifer ? tree.size*0.66 : tree.size, tree.variant, season, snow, graphics.treeDetail, opacity, camera.zoom * ratio);
+      if (rise) view.restore();
     }
     while (next < airborne.length) airborne[next++].paint();
   }
@@ -1164,7 +1187,7 @@
   }
   const carZoomKey = 'hm-driving-zoom-step';
   const footZoomKey = 'hm-walking-zoom-step';
-  const camera = { x: 0, y: 0, zoom: 6, mode: storedZoom(carZoomKey,3), walkingMode:storedZoom(footZoomKey,4) };
+  const camera = { x: 0, y: 0, yaw:0, zoom: 6, mode: storedZoom(carZoomKey,3), walkingMode:storedZoom(footZoomKey,4) };
   const worldSight = window.WorldSight.create();
   let yandexReady = false;
   let yandexApiLoading = false;
@@ -1842,7 +1865,7 @@
   }
 
   // Point at the next bend for a guided lap, otherwise at the visible objective.
-  function paintObjective(actor,scene) {
+  function paintObjective(actor) {
     const goal=transportServices?.life?.goal;
     const game=streetGame() || (goal && {marks:[goal]});
     if(!game?.marks?.length || game.end || !byId('showHints').checked) return;
@@ -1854,8 +1877,8 @@
     }
     if(!target || nearest<12) return;
     if(game.guide && lapGuide?.id===game.guide && lapGuide.ahead) target=lapGuide.ahead;
-    const a=Math.atan2((target.y-actor.y)*projection.scaleY,target.x-actor.x);
-    const x=(actor.x-scene.left)*camera.zoom, y=(actor.y-scene.top)*camera.zoom*projection.scaleY;
+    const a=screenHeading(Math.atan2(target.y-actor.y,target.x-actor.x));
+    const {x,y}=driveView.screen(actor);
     const offset=Math.min(nearest*camera.zoom,Math.max(48,Math.min(viewportWidth,viewportHeight)*0.16));
     view.save();
     view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
@@ -1871,6 +1894,7 @@
     ctx.strokeStyle='#ffe397';ctx.lineWidth=r*0.14;
     ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fill();ctx.stroke();
     ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+    if(ctx===view)flightMath.upright(ctx,x,y);
     ctx.font='bold '+r*1.25+'px sans-serif';ctx.fillText(p.label,x,y,r*1.7);
     ctx.restore();
   }
@@ -1986,6 +2010,7 @@
       else requestVehicle(site.npcDriver ? 'takeover' : 'claim', site.id, mountSharedVehicle);
     },
     vanLights,
+    drawGuide:(site,color)=>paintPedestrian({...site,angle:site.angle||0},color),
     drawSharedCar: (site) => {
       paintVehicle(site, { model: site.model, color: site.color });
       if(site.broken || site.emptyTank) streetMarker(view,{label:'!',enemy:true},site.x,site.y-3,1.5);
@@ -2780,6 +2805,8 @@
   function drawAmmoCrates(bounds, inSight) {
     for (const { x, y } of ammoSupplyMap?.points || []) {
       if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom || !inSight({ x, y })) continue;
+      view.save();
+      view.translate(x,y);view.rotate(-camera.yaw);view.translate(-x,-y);
       const lift=projection.lift*0.52;
       view.fillStyle='#0c1521a3';
       view.fillRect(x-0.60,y-0.23,1.4,0.82);
@@ -2800,7 +2827,8 @@
           view.fillRect(x+offset-0.055,y+0.17-lift,0.11,0.05);
         }
       }
-      if (camera.zoom<6.5 || playerMode!=='foot') continue;
+      if (camera.zoom<6.5 || playerMode!=='foot') {view.restore();continue;}
+      flightMath.upright(view,x,y-lift);
       const fontSize=clamp(1.6*camera.zoom,12,16)/camera.zoom;
       view.font = '700 '+fontSize+'px system-ui, sans-serif';
       view.textAlign = 'center';
@@ -2809,6 +2837,7 @@
       view.strokeText('Патроны', x, y - 0.62 - lift);
       view.fillStyle = '#f3d39b';
       view.fillText('Патроны', x, y - 0.62 - lift);
+      view.restore();
     }
     view.textAlign = 'start';
   }
@@ -2834,16 +2863,15 @@
   }
 
   function screenHeading(angle) {
+    angle+=camera.yaw;
     return Math.atan2(Math.sin(angle)*projection.scaleY, Math.cos(angle));
   }
 
   function worldPointAtScreen(clientX, clientY) {
     const bounds = canvas.getBoundingClientRect();
-    const screenCenterY = viewportHeight * (viewportWidth < 580 ? 0.49 : 0.53);
-    return {
-      x: camera.x + (clientX - bounds.left - viewportWidth / 2) / camera.zoom,
-      y: camera.y + (terrainMesh.unproject((clientX-bounds.left)/viewportWidth, (clientY-bounds.top)/viewportHeight)*viewportHeight - screenCenterY) / (camera.zoom * projection.scaleY),
-    };
+    if (!driveView) return activeActor();
+    const u=(clientX-bounds.left)/bounds.width, v=(clientY-bounds.top)/bounds.height;
+    return driveView.world(u*viewportWidth, terrainMesh.unproject(u,v)*viewportHeight);
   }
 
   function aimPedestrianAt(clientX, clientY) {
@@ -2851,6 +2879,11 @@
     const dx = target.x - pedestrian.x;
     const dy = target.y - pedestrian.y;
     if (Math.hypot(dx, dy) > 0.05) pedestrian.angle = Math.atan2(dy, dx);
+  }
+
+  function walkInput() {
+    return flightMath.movement(axis('right','left',stick.x),axis('down','up',stick.y),
+      camera.yaw,projection.scaleY);
   }
 
   function updatePedestrian(dt) {
@@ -2865,12 +2898,8 @@
       return;
     }
     if (aimPointer) aimPedestrianAt(aimPointer.x, aimPointer.y);
-    let moveX = axis('right', 'left', stick.x);
-    let moveY = axis('down', 'up', stick.y);
-    const moveLength = Math.hypot(moveX, moveY);
-    if (moveLength > 0) {
-      moveX /= Math.max(1, moveLength);
-      moveY /= Math.max(1, moveLength);
+    const {x:moveX,y:moveY}=walkInput();
+    if (moveX || moveY) {
       const speed = (action('nitro') ? 7.2 : 4.25) *
         window.WorldElevation.walkingFactor(groundGrade(pedestrian.x, pedestrian.y), moveX, moveY);
       const stepX = moveX * speed * dt;
@@ -3155,7 +3184,7 @@
   let headlightStrength = 0;
   let lampTiles;
 
-  // At a tilt roofs project northward. Keep the ground footprint for
+  // Roofs project towards screen up. Keep the ground footprint for
   // collisions, door interactions, indoor lighting and the overhead map.
   function buildingMetres(building) {
     const floors = Number(building.levels)>0 ? Number(building.levels) :
@@ -3242,7 +3271,7 @@
   }
 
   // Rotate the viewing volume, not the city. The broad phase also includes
-  // the buildings south of the viewport whose raised roofs are visible.
+  // the buildings below the viewport whose raised roofs are visible.
   function cityInView(box, pose, shadows, drawRoofs, halfWidth, halfHeight) {
     const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw);
     const lift = projection.lift / metersPerUnit;
@@ -3251,7 +3280,7 @@
     const region = light ? sceneLight.extend(scan, light.x*65, light.y*65) : scan;
     const visible = halfWidth && sceneLight.viewport(pose, halfWidth, halfHeight);
     const houses = [], casters = [];
-    const blocks = visible && pose.zoom <= 1.24 && drawRoofs
+    const blocks = survey && visible && pose.zoom <= 1.24 && drawRoofs
       ? districtHouses(region,pose,halfWidth,halfHeight,light) : null;
     for (const b of blocks ? blocks.tall : localBuildings(region)) {
       const height = buildingMetres(b);
@@ -3302,8 +3331,9 @@
       const dx = -rise*s, dy = -rise*c;
       const bounds = b.bounds;
       const radius = playerMode==='foot' ? 0.8 : 2.6;
-      const obscures = focus && focus.x > bounds.left-radius && focus.x < bounds.right+radius &&
-        focus.y > bounds.top-rise-radius && focus.y < bounds.bottom+radius;
+      const obscures = focus && focus.x > bounds.left+Math.min(0,dx)-radius && focus.x < bounds.right+Math.max(0,dx)+radius &&
+        focus.y > bounds.top+Math.min(0,dy)-radius && focus.y < bounds.bottom+Math.max(0,dy)+radius &&
+        flightMath.obscures(lightRings(b),focus,radius,c,s,rise,window.DriveGeography.rayBuilding);
       const alpha = view.globalAlpha;
       if (obscures) view.globalAlpha *= 0.22;
       if (pixels >= 0.85) {
@@ -3466,15 +3496,13 @@
   }
 
   const visibleNames = [];
-  function paintPlayerNames(scene, focus) {
+  function paintPlayerNames(focus) {
     if (!visibleNames.length) return;
     // Resolve labels in CSS pixels after the night mask. A name can move up
     // several lanes but never covers the controlled actor or another driver.
-    const xAt = x => (x-scene.left)*camera.zoom;
-    const yAt = y => (y-scene.top)*camera.zoom*projection.scaleY;
     const block = (actor) => {
       const margin = clamp(camera.zoom*2.6/metersPerUnit, 10, 110);
-      return { x:xAt(actor.x),y:yAt(actor.y),w:margin,h:margin+4 };
+      return { ...driveView.screen(actor),w:margin,h:margin+4 };
     };
     const occupied=[block(focus)];
     for(const {pose} of visibleNames) occupied.push(block(pose));
@@ -3484,7 +3512,7 @@
     view.textAlign='center';
     view.textBaseline='middle';
     for(const {pose,name} of visibleNames) {
-      const x=xAt(pose.x), base=yAt(pose.y);
+      const {x,y:base}=driveView.screen(pose);
       if(x<0 || x>viewportWidth || base<0 || base>viewportHeight) continue;
       const w=Math.min(84,Math.ceil(view.measureText(name).width/2)+6);
       const start=clamp(camera.zoom*2.6/metersPerUnit,10,110)+16;
@@ -3529,9 +3557,12 @@
     camera.x += (focus.x + Math.cos(focus.angle) * forward - camera.x) * motion;
     camera.y += (focus.y + Math.sin(focus.angle) * forward - camera.y) * motion;
     const zoomRatio = camera.zoom * ratio;
-    const centerX = canvas.width / 2;
-    const centerY = canvas.height * (viewportWidth < 580 ? 0.49 : 0.53);
-    const left = camera.x - centerX / zoomRatio;
+    const inVehicle=playerMode!=='foot' || survivalWorld?.self.vehicle;
+    const tracking=canOrbit() && followCamera.checked && inVehicle && Number.isFinite(focus.angle);
+    if(tracking && !tiltDrag && performance.now()>=manualUntil) {
+      camera.yaw=flightMath.followYaw(camera.yaw,focus.angle,cameraElapsed);
+    }
+    updateNorthButton();
     // Apply height once. Only fall back to an average grade when the
     // browser cannot project a composited scene.
     const degrees = depthSelect.value === 'flat' ? 0 : Number(tiltInput.value);
@@ -3541,11 +3572,9 @@
     const gradeY = reliefMode && netMap && !terrainMesh.satellite && degrees ? groundGrade(camera.x,camera.y)?.y || 0 : 0;
     terrainSlope += (gradeY-terrainSlope) * (jump ? 1 : 1-Math.exp(-cameraElapsed*5));
     projection = window.WorldVolume.cameraProjection(degrees, reliefMode && netMap ? terrainSlope * Number(heightFactor.value) : 0);
-    const zoomY = zoomRatio * projection.scaleY;
-    const top = camera.y - centerY / zoomY;
-    const endX = left + canvas.width / zoomRatio;
-    const endY = top + canvas.height / zoomY;
-    const bounds = { left, top, right: endX, bottom: endY };
+    driveView=flightMath.driveFrame(camera,viewportWidth,viewportHeight,projection.scaleY,viewportWidth<580?0.49:0.53);
+    const {box:bounds,c,s}=driveView;
+    const {left,top,right:endX,bottom:endY}=bounds;
     if (!mapOpen && (wantsYandex() || googleType())) {
       const imageryCamera = {
         x: camera.x, y: (top + endY) / 2, scale: camera.zoom, verticalScale: projection.scaleY, night: sun?.night || 0, width: viewportWidth, height: viewportHeight, pixelRatio: deviceRatio(),
@@ -3573,7 +3602,7 @@
       view.fillStyle = '#35483d';
       view.fillRect(0, 0, canvas.width, canvas.height);
     }
-    view.setTransform(zoomRatio, 0, 0, zoomY, -left * zoomRatio, -top * zoomY);
+    driveView.transform(view,ratio);
     satelliteScene = online || googleOnly || photo.length > 0;
     const fullPhoto = photo.some(layer => layer.left <= left && layer.top <= top &&
       layer.left + layer.width >= endX && layer.top + layer.height >= endY);
@@ -3596,7 +3625,7 @@
     const raised = projection.lift && camera.zoom >= 1.65;
     const shade = daylightShadow && camera.zoom > 2;
     const city = (raised || shade) && !survivalWorld?.self.inside && (!satelliteScene || satelliteOverlays.buildings)
-      ? cityInView(bounds, {yaw:0}, shade, raised) : null;
+      ? cityInView(bounds, driveView.center, shade, raised, driveView.halfWidth,driveView.halfHeight) : null;
     paintFrozenWater(bounds);
     groundWeather.paint(view, bounds, Number(weatherCover.value) / 100);
     terrainWeather.form(view, bounds);
@@ -3632,8 +3661,23 @@
       window.Festivals.emblem(view,festival.shape,p.x,p.y-3,2,view.strokeStyle);
       view.restore();
     }
-    const treeBox = projection.lift ? { ...bounds, bottom: bounds.bottom+14/metersPerUnit } : bounds;
+    const treeReach=15*projection.lift/metersPerUnit;
+    const treeBox = treeReach ? sceneLight.extend(bounds,-s*treeReach,-c*treeReach) : bounds;
     const trees = visibleTrees(treeBox, satelliteScene);
+    if(camera.yaw && trees.length) {
+      // A diagonal viewport can collect a large forest in its unused corners.
+      // Leave a margin for off-screen trees whose shadows enter the picture.
+      const margin=daylightShadow ? daylightShadow.length*15 : 0;
+      const {center,halfWidth,halfHeight}=driveView;
+      let count=0;
+      for(const tree of trees) {
+        const x=tree.x-center.x,y=tree.y-center.y,pad=tree.size*1.35+margin;
+        const v=x*s+y*c;
+        if(Math.abs(x*c-y*s)<=halfWidth+pad && v>=-halfHeight-pad &&
+          v<=halfHeight+pad+crownHeight(tree)*projection.lift/metersPerUnit)trees[count++]=tree;
+      }
+      trees.length=count;
+    }
     paintTreeShadows(trees);
     const elevated = [];
     const atHeight = (height, paint) => elevated.push({ height, paint });
@@ -3659,9 +3703,9 @@
         window.SurvivalView.paintModifications(view, pose);
       }, bounds, drawSurvivor, inSight);
       const eyeHeight = Math.max(personHeight(survivalWorld.self), altitude);
+      if (limitedSight) worldSight.shade(view, bounds);
       if (!survivalWorld.self.inside) paintRaisedBuildings(city, sun, direct, focus, eyeHeight);
       paintOverhead(trees, elevated, focus, eyeHeight);
-      if (limitedSight) worldSight.shade(view, bounds);
       window.BattleUI.paintZones(view, survivalWorld.battle, bounds, camera.zoom);
       return bounds;
     }
@@ -3670,11 +3714,13 @@
     for (const npc of npcReactions) {
       if (npc.x < left - 7 || npc.x > endX + 7 || npc.y < top - 7 || npc.y > endY + 7 || !inSight(npc)) continue;
       paintPedestrian(npc, '#bd9c7f');
+      view.save();flightMath.upright(view,npc.x,npc.y);view.translate(npc.x,npc.y);
       view.font = '650 1.45px system-ui, sans-serif';
       view.textAlign = 'center';
       view.fillStyle = '#f4d5a7';
       view.fillText(npc.phase === 'reported' ? 'Сообщает об угоне' : npc.phase === 'protest' ? 'Эй! Это мой транспорт!' : 'Уходит',
-        npc.x, npc.y - 2.2);
+        0, -2.2);
+      view.restore();
     }
     view.strokeStyle = '#292f28a3';
     view.lineWidth = 0.19;
@@ -3764,10 +3810,10 @@
       }
       else if (playerMode === 'car') paintVehicle(car, { color: carColor, model: selectedCar, nitro: nitroActive, braking: action('brake') || (action('down') && car.speed > 0.55), headlights: !crossing && !car.headlightsOff });
     }
-    // South-facing walls hide scenery behind them, with a cutaway around the driver.
+    // Sight restores wall edges at ground level. Keep them below raised roofs.
+    if (limitedSight) worldSight.shade(view, bounds);
     paintRaisedBuildings(city, sun, direct, focus, altitude);
     paintOverhead(trees, elevated, focus, altitude);
-    if (limitedSight) worldSight.shade(view, bounds);
     return bounds;
   }
 
@@ -3794,10 +3840,12 @@
     const lightsOn = !vehicle.headlightsOff && (options.headlights ?? (vehicle.driver || Math.abs(vehicle.speed || 0) > 0.35));
     if (lightsOn) vehicleLights(vehicle, model, options.braking);
     // Keep headlamps outside the frame, but skip their off-screen body geometry.
-    if (!survey && (Math.abs(vehicle.x-camera.x) > viewportWidth/(2*camera.zoom)+9 ||
-        Math.abs(vehicle.y-camera.y) > viewportHeight*0.54/(camera.zoom*projection.scaleY)+9)) {
-      view.restore();
-      return;
+    if (!survey) {
+      const {x,y}=driveView.screen(vehicle), pad=camera.zoom*9;
+      if (x < -pad || x > viewportWidth+pad || y < -pad || y > viewportHeight+pad) {
+        view.restore();
+        return;
+      }
     }
     const slope = groundGrade(vehicle.x, vehicle.y);
     if (daylightShadow && camera.zoom > 1.6) {
@@ -3816,7 +3864,7 @@
         appearance.tilt=window.WorldVolume.wheelTilt(groundHeight, vehicle.x, vehicle.y, vehicle.angle,
           model, metersPerUnit, tilt);
       }
-      const yaw = survey?.pose.yaw || 0;
+      const yaw = survey?.pose.yaw ?? camera.yaw;
       if (yaw) view.rotate(-yaw);
       window.WorldVolume.car(view, model, vehicle.angle + yaw, appearance);
     } else {
@@ -3966,7 +4014,7 @@
     const gait=down?0:person.step!=null?Math.sin(person.step)*0.22:walkCycle(person);
     const solid = (volumeEnabled() || projection.lift) && !down && !person.downed && !warmTarget && camera.zoom >= 5;
     if (solid) {
-      const yaw = survey?.pose.yaw || 0;
+      const yaw = survey?.pose.yaw ?? camera.yaw;
       if (yaw) view.rotate(-yaw);
       window.WorldVolume.human(view, yaw ? {...person,angle:person.angle+yaw} : person,
         color, gait, variant, heldItemSprites[person.held], projection.lift);
@@ -5312,13 +5360,12 @@
 
   // Survey uses the driving canvas and projection. Actor state, simulation interest
   // and permission to travel are always anchored at activeActor().
-  const flightMath=window.SurveyCamera;
   const surveyPanel=byId('surveyPanel'), surveySurface=byId('surveySurface');
   const touches=new Map();
   let survey=null;
   function homePose() {
     const actor=activeActor();
-    return {x:actor.x,y:actor.y,yaw:0,tilt:depthSelect.value==='flat'?0:Number(tiltInput.value),
+    return {x:actor.x,y:actor.y,yaw:camera.yaw,tilt:depthSelect.value==='flat'?0:Number(tiltInput.value),
       zoom:cameraTargetZoom(Math.min(viewportWidth,viewportHeight),actor.altitude||0,
         actor===pedestrian?camera.walkingMode:camera.mode)};
   }
@@ -5329,7 +5376,7 @@
   function placeSurvey(target,animate=true) {
     const s=survey;
     target.zoom=clamp(target.zoom,fitSurvey(s.area),48);
-    if (!canOrbit()) target.yaw=0;
+    target.yaw=canOrbit()?flightMath.wrap(target.yaw):0;
     if (depthSelect.value==='flat') target.tilt=0;
     flightMath.limit(target,s.area);
     s.target=target;
@@ -5341,6 +5388,7 @@
     if(survey || settingsOpen || !inventoryPanel.hidden || earthOpen || choosingBattleSpawn ||
       choosingSurvivalSpawn || races.isPicking() || pendingDeparture || crossing) return;
     if(mapOpen) setMap(false);
+    finishTilt({});
     const home=homePose();
     const area=locations.locate(point.x,point.y);
     if(!area)return;
@@ -5447,11 +5495,11 @@
       const anchor=a=>flightMath.offset(target,(a.clientX+other.clientX-viewportWidth)/2,(a.clientY+other.clientY-viewportHeight)/2);
       const before=anchor(old);
       target.zoom=clamp(target.zoom*Math.max(10,Math.hypot(...v))/Math.max(10,Math.hypot(...u)),fitSurvey(survey.area),48);
-      if(canOrbit()) target.yaw+=Math.atan2(v[1],v[0])-Math.atan2(u[1],u[0]);
+      if(canOrbit()) target.yaw+=flightMath.wrap(Math.atan2(v[1],v[0])-Math.atan2(u[1],u[0]));
       const after=anchor(e);
       target.x+=before.x-after.x; target.y+=before.y-after.y;
     } else if(e.buttons===2) {
-      target.yaw+=dx*0.006;target.tilt=clamp(target.tilt-dy*0.24,0,35);
+      target.yaw+=dx*0.006;target.tilt=clamp(target.tilt-dy*0.24,0,Number(tiltInput.max));
     } else {
       const d=flightMath.offset(target,dx,dy);
       target.x-=d.x;target.y-=d.y;
@@ -5463,7 +5511,7 @@
   byId('surveyNorth').addEventListener('click',()=>placeSurvey({...survey.target,yaw:0}));
   byId('surveyTilt').addEventListener('click',()=>{
     const tilt=survey.target.tilt;
-    placeSurvey({...survey.target,tilt:tilt<15?15:tilt<25?25:tilt<35?35:0});
+    placeSurvey({...survey.target,tilt:tilt<15?15:tilt<25?25:tilt<35?35:tilt<45 && canOrbit()?45:tilt<60 && canOrbit()?60:0});
   });
   byId('surveyBack').addEventListener('click',returnSurvey);
   byId('surveyHere').addEventListener('click',()=>{
@@ -5563,11 +5611,11 @@
       const z=flightMath.scale(p.zoom,s.target.zoom,k);
       const f=Math.abs(s.target.zoom-p.zoom)<1e-8?k:(1/z-1/p.zoom)/(1/s.target.zoom-1/p.zoom);
       p.x+=(s.target.x-p.x)*f;p.y+=(s.target.y-p.y)*f;p.zoom=z;
-      p.tilt+=(s.target.tilt-p.tilt)*k;p.yaw+=(s.target.yaw-p.yaw)*k;
+      p.tilt+=(s.target.tilt-p.tilt)*k;p.yaw=flightMath.wrap(p.yaw+flightMath.wrap(s.target.yaw-p.yaw)*k);
     }
     const a=activeActor();
     const still=!change && Math.abs(s.target.zoom/p.zoom-1)<0.001 && Math.abs(p.tilt-s.target.tilt)<0.05 &&
-      Math.hypot(p.x-s.target.x,p.y-s.target.y)*p.zoom<0.3 && Math.abs(p.yaw-s.target.yaw)<0.001;
+      Math.hypot(p.x-s.target.x,p.y-s.target.y)*p.zoom<0.3 && Math.abs(flightMath.wrap(p.yaw-s.target.yaw))<0.001;
     if(still) Object.assign(p,s.target);
     const local=locations.locate(p.x,p.y)||s.area;
     const span=Math.max(W,H)/p.zoom;
@@ -5659,7 +5707,12 @@
           view.strokeStyle='#49372c';view.lineWidth=tree.size*0.16;
           view.beginPath();view.moveTo(tree.x,tree.y);view.lineTo(x,y);view.stroke();
         }
-        art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z);
+        if(h) {
+          view.save();
+          view.translate(x,y);view.rotate(-p.yaw);view.scale(1,1/sy);
+          art.drawTree(view,0,0,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z);
+          view.restore();
+        } else art.drawTree(view,x,y,tree.size,tree.variant,season,conditions.snow||0,graphics.treeDetail,1,z);
       }
       view.restore();
     }
@@ -5672,7 +5725,7 @@
       headlamps.sort((a,b)=>distance(a.x,a.y,p.x,p.y)-distance(b.x,b.y,p.x,p.y));
       view.save();
       view.globalAlpha=lightDetail;
-      nightScene.paint(view,{worldSpace:true,box,width:(box.right-box.left)*z,height:(box.bottom-box.top)*z,
+      nightScene.paint(view,{worldSpace:true,yaw:p.yaw,box,width:(box.right-box.left)*z,height:(box.bottom-box.top)*z,
         revision:'survey|'+geometryRevision,lightLimit:Math.min(700,graphics.lightLimit),facadeLift:0},
         lighting.darkness*0.73,lighting.fixtures*power,conditions,headlamps,
         Number(window.WeatherView.formatTime(viewTime(now,p),local.timeZone).slice(0,2))<5,lighting.urbanGlow*power);
@@ -5988,6 +6041,13 @@
   }
 
   function syncImagerySettings() {
+    finishTilt({});
+    const local=canOrbit();
+    followCamera.disabled=!local;
+    tiltInput.max=local?'60':'35';
+    setTilt(readPreference('hm-camera-tilt'));
+    if(!local)camera.yaw=0;
+    updateNorthButton();
     worldFallbackAt = performance.now() + 1800;
     drivingSatellite.reset();
     mapSatellite.reset();
@@ -6066,6 +6126,8 @@
       const pendingSurvival = survivalCommand;
       const sentExploration = exploring;
       const moveInSurvival = !mapOpen && !settingsOpen && !gameMenu.open && survivalMenu.hidden && inventoryPanel.hidden && !battleUI.open;
+      const survivalInput = !survivalWorld || !moveInSurvival ? {x:0,y:0} : survivalWorld.self.vehicle
+        ? {x:axis('right','left',stick.x),y:-drivePedal()} : walkInput();
       const pace = survivalPace(moveInSurvival);
       try {
         const parked = personalCar?.pose || car;
@@ -6086,8 +6148,7 @@
           survivalCommand: pendingSurvival,
           survivalLayout: survivalWorld?.layout,
           ...(survivalWorld ? { survivalMove: {
-            x: moveInSurvival ? axis('right', 'left', stick.x) : 0,
-            y: moveInSurvival ? survivalWorld.self.vehicle ? -drivePedal() : axis('down', 'up', stick.y) : 0,
+            x:survivalInput.x, y:survivalInput.y,
             pace, run: pace === 'sprint', brake: action('brake'), angle: pedestrian.angle,
             manualGear: manualGearCount() ? requestedGear : undefined,
           } } : {}),
@@ -6808,18 +6869,19 @@
           const outage=survivalWorld?.outage;
           const raisedLights = projection.lift && camera.zoom>=1.65 &&
             !survivalWorld?.self.inside && !(satelliteScene && !satelliteOverlays.buildings);
-          nightScene.paint(ctx, { facadeLift:raisedLights ? projection.lift/metersPerUnit : 0, generator:survivalWorld?.power ? survivalWorld.shelter : null, box: scene, width: canvas.width, height: canvas.height,
+          nightScene.paint(ctx, { cameraView:driveView, yaw:camera.yaw, zoom:camera.zoom, cssWidth:viewportWidth, cssHeight:viewportHeight,
+            facadeLift:raisedLights ? projection.lift/metersPerUnit : 0, generator:survivalWorld?.power ? survivalWorld.shelter : null, box: scene, width: canvas.width, height: canvas.height,
             revision: `${geometryRevision}|${festival?.kind || ""}|${holidayLights()?.total || 0}|${survivalWorld?.revealed?.join(',') || ''}`, lightLimit: graphics.lightLimit },
           darkness * (visionMode === 'night' ? 0.33 : visionMode === 'thermal' ? 0.52 : 1),
           outage?0:fixtures, conditions, headlamps, localHour < 5, outage?0:urbanGlow);
         });
-      paintPlayerNames(scene,sceneFocus);
+      paintPlayerNames(sceneFocus);
       // A small screen-space marker stays readable without illuminating the world.
       const self = survivalWorld?.self;
       const walking = playerMode === 'foot' && !passenger && !self?.vehicle && !self?.airborne &&
         (self?.health ?? playerHealth) > 0;
       if (walking && byId('showOutline').checked && camera.zoom < 16) {
-        const x=(sceneFocus.x-scene.left)*camera.zoom, y=(sceneFocus.y-scene.top)*camera.zoom*projection.scaleY;
+        const {x,y}=driveView.screen(sceneFocus);
         view.save();
         view.setTransform(ratio,0,0,ratio,x*ratio,y*ratio);
         view.rotate(screenHeading(sceneFocus.angle || 0));
@@ -6832,7 +6894,7 @@
         view.restore();
       } else if (!walking && sun.night>0.1 && byId('showOutline').checked && !visionMode) {
         const scale=camera.zoom;
-        const x=(sceneFocus.x-scene.left)*scale, y=(sceneFocus.y-scene.top)*scale*projection.scaleY;
+        const {x,y}=driveView.screen(sceneFocus);
         const span=playerMode==='car'?2.65:1;
         const radius=Math.max(15,span*scale);
         view.save();
@@ -6847,9 +6909,9 @@
         }
         view.restore();
       }
-      paintObjective(sceneFocus,scene);
+      paintObjective(sceneFocus);
       if(aimTouch && playerMode==='foot'){
-        const sx=(sceneFocus.x-scene.left)*camera.zoom, sy=(sceneFocus.y-scene.top)*camera.zoom*projection.scaleY;
+        const {x:sx,y:sy}=driveView.screen(sceneFocus);
         const hot=touch.has(aimTouch.id);
         view.save();
         view.setTransform(ratio,0,0,ratio,0,0);
@@ -6869,7 +6931,7 @@
       }
     }
 
-    projectGround(projectTerrain && !mapOpen,scene,camera,0,drivingSatellite.active || googleDriving.active,now);
+    projectGround(projectTerrain && !mapOpen,driveView.plane,camera,camera.yaw,drivingSatellite.active || googleDriving.active,now);
     if (now - lastHud > 78 || !lastMap) {
       lastHud = now;
       updateHud();
@@ -7028,6 +7090,13 @@
       if (event.code === 'KeyL') toggleDriveControl('headlights');
       if (event.code === 'KeyK') toggleDriveControl('engine');
     }
+    if(!mapOpen && !settingsOpen && inventoryPanel.hidden && canOrbit() && !event.repeat) {
+      if(event.code==='Home') { event.preventDefault();faceNorth();return; }
+      if(event.code==='KeyY') {
+        setFollow(!followCamera.checked);
+        return;
+      }
+    }
     if(event.code==='KeyH' && !event.repeat) cycleHud();
     if (event.code === 'KeyV' && !event.repeat) toggleSound();
     if (event.code === 'KeyN' && !event.repeat) toggleMiniMap();
@@ -7074,7 +7143,7 @@
     touchStick.classList.toggle('is-sprinting',stick.sprint);
     if (playerMode === 'foot' && !survivalWorld?.self.vehicle && power > 0 && !aimTouch) {
       aimPointer = null;
-      pedestrian.angle = Math.atan2(stick.y, stick.x);
+      pedestrian.angle = Math.atan2(stick.y/projection.scaleY, stick.x)-camera.yaw;
     }
   }
   touchStick.addEventListener('pointerdown', (event) => {
@@ -7103,7 +7172,7 @@
         const radius=Math.hypot(dx,dy);
         if(radius>7){
           aimTouch.drag=true;
-          pedestrian.angle=Math.atan2(dy/projection.scaleY,dx);
+          pedestrian.angle=Math.atan2(dy/projection.scaleY,dx)-camera.yaw;
         }
         aimTouch.radius=radius;
         if(radius>=32) touch.set(event.pointerId,'fire');
@@ -7138,22 +7207,56 @@
     }
   }
 
-  let tiltDrag=null;
+  function updateNorthButton() {
+    const following=canOrbit() && followCamera.checked;
+    const visible=canOrbit() && (Math.abs(camera.yaw)>0.001 || following);
+    if(cameraNorth.hidden===visible) cameraNorth.hidden=!visible;
+    if(!visible)return;
+    const bearing=(Math.round(-camera.yaw*180/Math.PI)+360)%360;
+    const mode=following?'on':'off';
+    if(cameraNorth.dataset.follow!==mode)cameraNorth.dataset.follow=mode;
+    const label=byId('cameraBearing');
+    const text=bearing+'°';
+    if(label.textContent!==text) {
+      label.textContent=text;
+      byId('northNeedle').style.transform='rotate('+(-bearing)+'deg)';
+    }
+  }
+  function faceNorth() {
+    finishTilt({});
+    camera.yaw=0;
+    setFollow(false);
+  }
+  cameraNorth.addEventListener('click',()=>{faceNorth();canvas.focus();});
   function finishTilt(event) {
     if(!tiltDrag || (event.pointerId!=null && event.pointerId!==tiltDrag.id))return;
-    const id=tiltDrag.id;
+    const drag=tiltDrag;
     tiltDrag=null;
-    if(canvas.hasPointerCapture?.(id))canvas.releasePointerCapture(id);
-    storePreference('hm-camera-tilt',tiltInput.value);
+    if(canvas.hasPointerCapture?.(drag.id))canvas.releasePointerCapture(drag.id);
     canvas.classList.remove('tilting');
+    if(drag.moved) {
+      manualUntil=performance.now()+2000;
+      if(!tiltInput.disabled)storePreference('hm-camera-tilt',tiltInput.value);
+    } else if(drag.touch && event.type==='pointerup' && playerMode==='foot' &&
+        !mapOpen && !settingsOpen && !gameMenu.open && inventoryPanel.hidden) {
+      // Defer a touchscreen tap until we know it wasn't a camera drag.
+      aimPointer=null;
+      aimPedestrianAt(event.clientX,event.clientY);
+      fireWeapon();
+    }
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,finishTilt);
   window.addEventListener('blur',finishTilt);
   canvas.addEventListener('contextmenu',event=>event.preventDefault());
   document.addEventListener('pointermove', (event) => {
     if(tiltDrag && tiltDrag.id===event.pointerId) {
-      if(!(event.buttons&2) || tiltInput.disabled || mapOpen || settingsOpen)return finishTilt(event);
-      setTilt(tiltDrag.angle+(tiltDrag.y-event.clientY)*0.22);
+      const drag=tiltDrag;
+      if((!drag.touch && !(event.buttons&2)) || mapOpen || settingsOpen || gameMenu.open)return finishTilt(event);
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(!drag.moved && Math.hypot(dx,dy)<(drag.touch?8:2))return;
+      drag.moved=true;
+      if(canOrbit()) camera.yaw=flightMath.wrap(drag.yaw+dx*(drag.touch?0.011:0.006));
+      if(!tiltInput.disabled)setTilt(drag.angle-dy*0.22);
       return;
     }
     if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
@@ -7162,14 +7265,18 @@
   });
   canvas.addEventListener('pointerdown', (event) => {
     canvas.focus();
-    if(event.button===2 && !tiltInput.disabled && !mapOpen && !settingsOpen && !gameMenu.open) {
+    if(tiltDrag || mapOpen || settingsOpen || gameMenu.open || !inventoryPanel.hidden)return;
+    const finger=event.pointerType==='touch';
+    if((event.button===2 || finger) && (canOrbit() || !tiltInput.disabled)) {
       event.preventDefault();
-      tiltDrag={id:event.pointerId,y:event.clientY,angle:Number(tiltInput.value)};
+      aimPointer=null;
+      tiltDrag={id:event.pointerId,x:event.clientX,y:event.clientY,angle:Number(tiltInput.value),
+        yaw:camera.yaw,touch:finger,moved:false};
       canvas.setPointerCapture(event.pointerId);
       canvas.classList.add('tilting');
       return;
     }
-    if (tiltDrag || playerMode !== 'foot' || event.button !== 0) return;
+    if (playerMode !== 'foot' || event.button !== 0) return;
     aimPointer = { x: event.clientX, y: event.clientY };
     aimPedestrianAt(event.clientX, event.clientY);
     fireWeapon();

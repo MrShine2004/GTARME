@@ -413,6 +413,7 @@
     ctx.fill();
     ctx.stroke();
     ctx.setLineDash([]);
+    window.SurveyCamera.upright(ctx,marker.x,marker.y);
     ctx.font = 'bold 2.4px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.strokeStyle = '#142429';

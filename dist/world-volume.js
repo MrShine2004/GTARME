@@ -5,7 +5,7 @@
   // Local Z contributes tan(cameraTilt) in ground coordinates. A nadir camera
   // has zero lift, regardless of the model height.
   function cameraProjection(degrees, gradeY = 0) {
-    const angle = Math.max(0, Math.min(35, Number(degrees) || 0)) * Math.PI / 180;
+    const angle = Math.max(0, Math.min(60, Number(degrees) || 0)) * Math.PI / 180;
     const rise = Math.sin(angle);
     const scaleY = Math.cos(angle) - rise * Math.max(-0.2, Math.min(0.2, gradeY));
     return { scaleY, lift: rise / scaleY, rise };

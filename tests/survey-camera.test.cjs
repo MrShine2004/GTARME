@@ -50,3 +50,83 @@ test('flight fits the route above the region, switching independent projections 
     }
   }
 });
+
+test('driving uses one transform for aiming, terrain, the light mask and culling',()=>{
+  for(const yaw of [0,Math.PI/2,Math.PI,-2.782,Math.PI*0.25]){
+    for(const sy of [1,0.5,0.74]){
+      for(const [w,h,pivot] of [[390,844,0.49],[1360,768,0.53]]){
+        const pose={x:59660.72,y:112524.12,yaw,zoom:11.303};
+        const f=camera.driveFrame(pose,w,h,sy,pivot);
+        const center=f.screen(pose);
+        assert.equal(center.x,w/2);
+        assert.equal(center.y,h*pivot);
+        const {left,top,right,bottom}=f.box;
+        let matrix;
+        f.transform({setTransform(...args){matrix=args;}},0.56,0.61);
+        const [a,b,c,d,e,g]=matrix;
+        for(const u of [0,w*0.316,w])for(const v of [0,h/2,h]){
+          const p=f.world(u,v);
+          assert(p.x>=left-1e-9 && p.x<=right+1e-9 && p.y>=top-1e-9 && p.y<=bottom+1e-9);
+          const screen=f.screen(p);
+          assert(Math.hypot(screen.x-u,screen.y-v)<1e-8);
+          assert(Math.hypot(a*p.x+c*p.y+e-u*0.56,b*p.x+d*p.y+g-v*0.61)<1e-8);
+          const dx=f.plane.left+u/pose.zoom-pose.x,dy=f.plane.top+v/(pose.zoom*sy)-pose.y;
+          assert(Math.hypot(pose.x+dx*f.c+dy*f.s-p.x,pose.y+dy*f.c-dx*f.s-p.y)<1e-8);
+        }
+      }
+    }
+  }
+});
+
+test('heading follow takes the short arc and keeps the bonnet pointing up',()=>{
+  const rad=Math.PI/180;
+  let yaw=179*rad;
+  const heading=89*rad;
+  const first=camera.followYaw(yaw,heading,1/60);
+  assert(first>yaw && first-yaw<rad);
+  for(let i=0;i<160;i++)yaw=camera.followYaw(yaw,heading,1/60);
+  assert(Math.abs(camera.wrap(yaw+heading+Math.PI/2))<1e-6);
+  const p={x:1,y:3,zoom:20,tilt:60,yaw:179*rad};
+  for(let t=0;t<=3200;t+=100){
+    const flight=camera.flight(p,{...p,yaw:-179*rad},t,800,600,true);
+    assert(Math.abs(flight.yaw)>178*rad);
+  }
+});
+
+test('walk and analogue input keep on-screen direction without adding speed',()=>{
+  for(const yaw of [0,0.53,Math.PI/2,-Math.PI,11])for(const sy of [1,0.5]){
+    for(const [x,y] of [[0,0],[0,-1],[1,0],[1,-1],[-0.25,0.3]]){
+      const v=camera.movement(x,y,yaw,sy);
+      const u=v.x*Math.cos(yaw)-v.y*Math.sin(yaw),w=(v.x*Math.sin(yaw)+v.y*Math.cos(yaw))*sy;
+      assert(Math.abs(u*y-w*x)<1e-8);
+      assert(x*u+y*w>=0);
+      assert(Math.abs(Math.min(1,Math.hypot(x,y))-Math.hypot(v.x,v.y))<1e-8);
+    }
+  }
+});
+
+test('a courtyard and a diagonal near miss stay visible while an obstructing wall fades',()=>{
+  const {rayBuilding}=require('../dist/geography.js');
+  const ring=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+  const focus={x:0,y:0};
+  const blocks=(rings,yaw,rise)=>camera.obscures(rings,focus,0.6,Math.cos(yaw),Math.sin(yaw),rise,rayBuilding);
+  assert(blocks([ring(-1,5,2,3)],0,6));
+  assert(!blocks([ring(-1,5,2,3)],0,3));
+  assert(!blocks([ring(-1,5,2,3)],Math.PI,6));
+  assert(blocks([ring(-7,-1,2,2)],-Math.PI/2,6));
+  assert(!blocks([ring(1,6,1,1)],Math.PI/4,10));
+  assert(blocks([ring(5,5,1,1)],Math.PI/4,10));
+  const courtyard=[ring(-20,-20,40,40),ring(-10,-10,20,20)];
+  assert(!blocks(courtyard,0,6));
+  assert(blocks(courtyard,0,12));
+});
+
+test('text stays horizontal at the same projected point inside a rotated room',()=>{
+  let matrix;
+  const m={a:0,b:3,c:-6,d:0,e:6,f:15};
+  camera.upright({getTransform:()=>m,setTransform:(...v)=>{matrix=v;}},7,3);
+  const [a,b,c,d,e,f]=matrix;
+  assert.deepEqual([a,b,c,d],[6,0,0,6]);
+  assert.equal(a*7+e,-12);
+  assert.equal(d*3+f,36);
+});
