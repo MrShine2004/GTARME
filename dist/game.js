@@ -7145,7 +7145,7 @@
       const variant=Math.abs(Math.round(b.x*13+b.y*29)+(b.variant||0));
       const shade=b.color||roofs[variant%roofs.length];
       mesh.building(lightRings(b),buildingSides(b),buildingMetres(b)/metersPerUnit,gpuTerrain,shade,variant,near,b.kind);
-      if(++batch%32===0)yield;
+      if(++batch%12===0)yield;
     }
     if(near){
       yield;
@@ -7178,7 +7178,7 @@
           for(const tree of treesForTile(i,j)){
             if(!owns(tree))continue;
             mesh.tree(tree.x,tree.y,gpuTerrain(tree.x,tree.y),tree.size,tree.variant);
-            if(++batch%40===0)yield;
+            if(++batch%12===0)yield;
           }
         }
       }

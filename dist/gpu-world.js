@@ -2,7 +2,7 @@
 // layer for input, weather and HUD, and is also the independent fallback.
 (() => {
   'use strict';
-  const {Mesh,stride,packTile,casts}=window.GpuGeometry;
+  const {Mesh,stride,packTileSteps,casts}=window.GpuGeometry;
   // Both passes must move the same branches, including their shadows.
   const geometry=`
     layout(location=0) in vec3 point;
@@ -480,14 +480,15 @@
         return reuse;
       }
       const {x,y,size}=cell;
-      const mesh=new Mesh(x,y);
-      mesh.ground(size,preview?8:size>256?16:24,source.height);
+      const resolution=preview?8:size>256?16:24;
+      const mesh=new Mesh(x,y,6*resolution*resolution);
+      mesh.ground(size,resolution,source.height);
       const start=mesh.data.length/stride;
       const image=yield* paint(mesh,cell,frame,preview);
       const opaque=mesh.data.length/stride;
       mesh.appendHalos();
       if(!preview)yield;
-      const packed=packTile(mesh,mesh.shadowStart??start,opaque,size,size===256?grid:4);
+      const packed=yield* packTileSteps(mesh,mesh.shadowStart??start,opaque,size,size===256?grid:4);
       // Do not allocate any GL objects until the last step. Abandoning a
       // job on a teleport, style change or invalidation needs no GL cleanup.
       if(!preview)yield;

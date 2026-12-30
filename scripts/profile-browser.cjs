@@ -325,13 +325,27 @@ async function measureSurvey(page, revision) {
   assert.deepEqual(page.errors,[]);
 }
 
-// Fixed daylight, resolution, heading and starting point. Record requestAnimationFrame
+// Fixed weather, resolution, heading and starting point. Record requestAnimationFrame
 // intervals separately from synchronous JS that submits a scene to the renderer.
+const snowNight=process.env.GTA_PROFILE_NIGHT==='1';
+const breakdown=process.env.GTA_PROFILE_BREAKDOWN==='1';
 const gpuProbe = `
-  viewTime = () => Date.UTC(2026,5,19,5,45);
-  activeWeather = () => window.WeatherView.presets.clear;
+  viewTime = () => ${snowNight?Date.UTC(2026,11,28,21,30):Date.UTC(2026,5,19,5,45)};
+  activeWeather = () => window.WeatherView.presets.${snowNight?'snow':'clear'};
   const drawStreet = paintScene;
   let sample = null;
+  const stages={};
+  if(${breakdown}){
+    const timed=(key,fn)=>function(...args){
+      const start=performance.now();
+      try{return fn.apply(this,args);}
+      finally{if(window.gpuTimes)gpuTimes[key]=(gpuTimes[key]||0)+performance.now()-start;}
+    };
+    gpuActors=timed('actors',gpuActors);
+    cameraClearance=timed('clearance',cameraClearance);
+    gpu.render=timed('webgl',gpu.render);
+    nightScene.roadBeams=timed('beams',nightScene.roadBeams);
+  }
   paintScene = (...args) => {
     // Replay the same camera path independent of frame rate. Once the
     // drive starts, count streaming and upload frames as well as clean ones.
@@ -341,6 +355,7 @@ const gpuProbe = `
       driveDebug.restart(step*2,0);
       camera.yaw=-Math.PI/2-car.angle+.86*Math.sin(step*Math.PI/25);
     }
+    if(moving && ${breakdown})window.gpuTimes={};
     const start = performance.now();
     const scene = drawStreet(...args);
     if (sample && sample.cpu.length<50) {
@@ -351,6 +366,11 @@ const gpuProbe = `
         if (sample.last) {
           sample.times.push(lastFrame-sample.last);
           sample.cpu.push(performance.now()-start);
+          if(moving && ${breakdown}){
+            for(const key of ['actors','clearance','beams','webgl','stream'])
+              (stages[key]??=[]).push(gpuTimes[key]||0);
+            window.gpuTimes=null;
+          }
           if(moving){
             sample.triangles+=gpu.stats.triangles;
             sample.uploads+=gpu.stats.prepared;
@@ -388,6 +408,7 @@ const gpuProbe = `
         route:sample.route?{meanTriangles:Math.round(sample.triangles/sample.cpu.length),
           uploads:sample.uploads,waitingFrames:sample.waiting,
           nearPreviewFrames:'nearPreview' in gpu.stats?sample.nearPreview:undefined,peakMB:sample.peakMB}:undefined,
+        stages:Object.fromEntries(Object.entries(stages).map(([k,v])=>[k,stats(v)])),
         gpu:gpuVisible?gpu.stats:null};
     }
   };
@@ -396,6 +417,9 @@ const gpuProbe = `
 async function measureGpu(page) {
   const route=process.env.GTA_PROFILE_GPU==='route';
   const street=route || process.env.GTA_PROFILE_GPU==='street';
+  const rate=Number(process.env.GTA_PROFILE_RATE||1);
+  assert(Number.isFinite(rate) && rate>=1 && rate<=8);
+  await page.command('Emulation.setCPUThrottlingRate',{rate});
   if(!process.env.GTA_PROFILE_TOUCH)
     await page.command('Emulation.setDeviceMetricsOverride',{width:1080,height:640,deviceScaleFactor:1,mobile:false});
   await page.evaluate(configure('worldDepth','models'));
@@ -404,7 +428,7 @@ async function measureGpu(page) {
     await page.evaluate(`gpuProbe.start(${webgl},${tilt},${street},${route})`);
     const result = await until(()=>page.evaluate('gpuProbe.read()'),street?300000:120000);
     assert.equal(Boolean(result.gpu),webgl);
-    console.log(JSON.stringify({webgl,tilt,...result}));
+    console.log(JSON.stringify({webgl,tilt,rate,snowNight,revision:process.env.GTA_DRIVE_BASELINE||'working',...result}));
   }
   assert.deepEqual(page.errors,[]);
 }
@@ -484,9 +508,20 @@ async function main() {
       }
     }
     if (revision && process.env.GTA_PROFILE_GPU) {
-      for (const asset of ['gpu-world.js','gpu-geometry.js','perspective.js','survey-camera.js','world-actors.js']) {
+      for (const asset of ['gpu-world.js','gpu-geometry.js','perspective.js','survey-camera.js','world-actors.js','game-audio.js','survival-view.js']) {
         sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
       }
+    }
+    if (breakdown && process.env.GTA_PROFILE_GPU==='route') {
+      const js=await sourceOf('gpu-world.js');
+      const probe=js.replace('function advance(job,deadline) {',`function advance(job,deadline) {
+        const start=performance.now();
+        try{return stepJob(job,deadline);}
+        finally{if(window.gpuTimes)gpuTimes.stream=(gpuTimes.stream||0)+performance.now()-start;}
+      }
+      function stepJob(job,deadline) {`);
+      assert.notEqual(probe,js);
+      sources.set('gpu-world.js',Buffer.from(probe).toString('base64'));
     }
     if (revision && process.env.GTA_PROFILE_SURVEY) {
       for (const asset of ['terrain-mesh.js','world-volume.js','survey-camera.js','world-actors.js','survival-view.js','races.js']) {

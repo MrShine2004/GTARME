@@ -2,7 +2,7 @@
 
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {Mesh,stride,packTile,casts}=require('../dist/gpu-geometry.js');
+const {Mesh,stride,packTile,packTileSteps,casts}=require('../dist/gpu-geometry.js');
 const {frame,streetZoom}=require('../dist/perspective.js');
 const {edges}=require('../dist/scene-light.js');
 const {models}=require('../dist/car-models.js');
@@ -49,6 +49,35 @@ test('static blocks keep all triangles, the caster boundary, packed normals, UVs
     }
   }
   assert.deepEqual(after.sort(),before.sort());
+});
+
+test('resuming a dense tile after a buffer grows preserves walls, crowns, markings and lamp halos',()=>{
+  function make(vertices){
+    const m=new Mesh(86000,90000,vertices);
+    m.ground(256,24,flat);
+    m.roadMarkings([{x:m.x,y:m.y+40,dx:150,dy:0,length:150,startAt:0,road:{kind:'primary',width:8,paving:'asphalt'}}]);
+    assert(m.shadowStart>24*24*6);
+    const ring=[[0,0],[10,0],[10,8],[0,8]].map(([u,v])=>[m.x+u,m.y+v]);
+    m.building([ring],edges([ring]),8,flat,'#765432',1,true,'house');
+    for(let i=0;i<80;i++)m.tree(m.x+6+i%10*24,m.y+8+(i>>4)*30,3,3,i);
+    m.lamp(m.x+5,m.y+15,3);
+    const end=m.data.length/stride;
+    m.appendHalos();
+    return [m,m.shadowStart,end,256,8];
+  }
+  const plain=make(),typed=make(3);
+  assert(typed[0].data.buffer.length>typed[0].data.length);
+  const task=packTileSteps(...typed);
+  let step,pauses=0;
+  while(!(step=task.next()).done)pauses++;
+  assert(pauses>=4);
+  const a=packTile(...plain),b=step.value;
+  assert.equal(a.buffer.byteLength,b.buffer.byteLength);
+  assert.deepEqual(a.blocks.map(v=>v.end),b.blocks.map(v=>v.end));
+  const floats=new Float32Array(b.buffer);
+  assert.equal(floats.at(-3),6);
+  for(let i=0;i<plain[0].data.length;i++)
+    close(typed[0].values[i],plain[0].data[i],.0001);
 });
 
 test('camera culling keeps every projected corner and does not determine shadow visibility',()=>{

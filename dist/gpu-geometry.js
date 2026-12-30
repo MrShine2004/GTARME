@@ -79,10 +79,10 @@
     return edges[shortest].length<=17 ? [edges[shortest],edges[(shortest+2)%4]] : null;
   }
 
-  // Moving meshes only append complete vertices. Write them once, directly
-  // into reusable upload memory. Static tile builders still need random access.
+  // Append complete vertices directly into upload memory. Tile builders
+  // can also edit attributes of the most recently appended faces.
   class ActorVertices {
-    constructor(){this.buffer=new Float32Array(4096);this.length=0;}
+    constructor(capacity=4096){this.buffer=new Float32Array(capacity);this.length=0;}
     push(x,y,z,nx,ny,nz,r,g,b,material,u,v){
       let a=this.buffer,i=this.length;
       if(i+stride>a.length){
@@ -96,7 +96,11 @@
     }
   }
   class Mesh {
-    constructor(x,y) {this.x=x;this.y=y;this.data=[];this.emitters=[];}
+    constructor(x,y,vertices=0) {
+      this.x=x;this.y=y;this.data=vertices?new ActorVertices(vertices*stride):[];this.emitters=[];
+    }
+    // Growth replaces the backing array. Only hold this reference between pushes.
+    get values(){return this.data.buffer??this.data;}
     vertex(p,n,color,kind,u=0,v=0) {
       const c=rgb(color);
       this.data.push(p[0]-this.x,p[1]-this.y,p[2],n[0],n[1],n[2],c[0],c[1],c[2],kind,u,v);
@@ -204,7 +208,10 @@
         const first=this.data.length;
         this.face([x,y,foot],[u,v,foot],[u,v,z],[x,y,z],wall,detail?2:0,bays,floors);
         const offset=Math.abs(Math.round(x*13+y*7))%79;
-        if(detail)for(let i=first+10;i<this.data.length;i+=stride)this.data[i]+=offset;
+        if(detail){
+          const data=this.values;
+          for(let i=first+10;i<this.data.length;i+=stride)data[i]+=offset;
+        }
       }
       if(ends){
         const end=e=>{
@@ -262,8 +269,9 @@
             const start=this.data.length,j=(i+1)%6;
             this.face(low[i],low[j],tips[j],tips[i],crown,9);
             const phase=(i+tier+Math.abs(seed))%4;
+            const data=this.values;
             for(let u=start+10;u<this.data.length;u+=stride)
-              this.data[u]=phase+(this.data[u+1] ? .5 : this.data[u]);
+              data[u]=phase+(data[u+1] ? .5 : data[u]);
           }
         }
       }else{
@@ -290,15 +298,16 @@
         }
       }
       // Cool lower foliage and brighten the sun-facing tips.
+      const data=this.values;
       for(let u=first*stride;u<this.data.length;u+=stride){
-        const level=Math.min(1,Math.max(0,(this.data[u+2]-z)/h));
-        const value=.55+.49*level+.078*this.data[u+5];
-        this.data[u+6]*=value*(.73+.35*level);
-        this.data[u+7]*=value;
-        this.data[u+8]*=value*(1.45-.51*level);
+        const level=Math.min(1,Math.max(0,(data[u+2]-z)/h));
+        const value=.55+.49*level+.078*data[u+5];
+        data[u+6]*=value*(.73+.35*level);
+        data[u+7]*=value;
+        data[u+8]*=value*(1.45-.51*level);
         if(!conifer){
-          this.data[u+10]=(this.data[u]+this.data[u+1]*.45)/28;
-          this.data[u+11]=(this.data[u+2]+this.data[u+1]*.65)/28;
+          data[u+10]=(data[u]+data[u+1]*.45)/28;
+          data[u+11]=(data[u+2]+data[u+1]*.65)/28;
         }
       }
       (this.crowns??=[]).push({first,end:this.data.length/stride,z,h,phase:x*.135+y*.213+seed*.97});
@@ -664,14 +673,16 @@
   // Sort triangles once during tile construction. A long wall crossing a
   // block edge stays whole: bounds include the three vertices, not only
   // their centroid. Ground and casters stay in separate contiguous ranges.
-  function packTile(mesh,groundEnd,opaque,size,grid=4) {
-    const data=mesh.data,count=data.length/stride;
+  function* packTileSteps(mesh,groundEnd,opaque,size,grid=4) {
+    const data=mesh.values,count=mesh.data.length/stride;
     const buffer=new ArrayBuffer(count*32);
     const floats=new Float32Array(buffer),normal=new Int8Array(buffer),rgb=new Uint8ClampedArray(buffer);
     // Store two phase components in the unused bytes of the packed
     // normal and colour. Identical heights bend together across seams.
     const sway=mesh.crowns && new Int8Array(count*2);
+    let leaves=0;
     if(sway)for(const {first,end,z,h,phase} of mesh.crowns){
+      if(++leaves%48===0)yield;
       const c=Math.cos(phase),s=Math.sin(phase);
       for(let i=first;i<end;i++){
         const w=127*Math.min(1,Math.max(0,(data[i*stride+2]-z)/h))**2;
@@ -696,11 +707,12 @@
         }
       }
     }
-    function partition(first,end) {
+    function* partition(first,end) {
       const n=end-first>600 ? grid : 1;
       const bins=new Array(n*n);
       const cell=sum=>Math.max(0,Math.min(n-1,Math.floor(sum*n/(size*3))));
       for(let i=first*stride;i<end*stride;i+=stride*3){
+        if(i>first*stride && (i-first*stride)%(stride*3*3072)===0)yield;
         const j=i+stride,k=j+stride;
         const id=n===1?0:cell(data[i]+data[j]+data[k])+n*cell(data[i+1]+data[j+1]+data[k+1]);
         (bins[id]??=[]).push(i);
@@ -716,16 +728,23 @@
             z0=Math.min(z0,data[k+2]);z1=Math.max(z1,data[k+2]);
           }
           pack(i);
+          if(write%3072===0)yield;
         }
         blocks.push({start,end:write,x:mesh.x+(x0+x1)/2,y:mesh.y+(y0+y1)/2,z:(z0+z1)/2,
           rx:(x1-x0)/2+.32,ry:(y1-y0)/2+.32,rz:(z1-z0)/2+.05});
       }
     }
-    partition(0,groundEnd);
-    partition(groundEnd,opaque);
+    yield* partition(0,groundEnd);
+    yield* partition(groundEnd,opaque);
     // Lamp halos have a separate additive pass. Keep them at the end.
     for(let i=opaque;i<count;i+=3)pack(i*stride);
     return {buffer,blocks};
+  }
+  function packTile(...args){
+    const steps=packTileSteps(...args);
+    let result;
+    do {result=steps.next();} while(!result.done);
+    return result.value;
   }
 
   // Test the light's orthographic volume independently of camera visibility.
@@ -737,5 +756,5 @@
     }
     return true;
   }
-  return {Mesh,ActorVertices,stride,roof,rgb,packTile,casts,suspension,wheelPhase};
+  return {Mesh,ActorVertices,stride,roof,rgb,packTile,packTileSteps,casts,suspension,wheelPhase};
 });
