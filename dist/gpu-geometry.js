@@ -7,7 +7,9 @@
   'use strict';
   const tau=Math.PI*2;
   const stride=12;
-  const colors=new Map(),shells=new Map();
+  const colors=new Map(),shells=new Map(),outfits=new Map();
+  const faces=['#d3a27b','#daaa84','#c68e66','#aa7255','#e3b699','#bd8867'];
+  const hairTones=['#372d2b','#875739','#57433b','#29272c','#c09a67','#837b70'];
   function rgb(hex) {
     if(Array.isArray(hex))return hex;
     if(colors.has(hex))return colors.get(hex);
@@ -379,7 +381,74 @@
       rearPanel(-l*.501,0,.115,waist-.115,.047,'#acb8bb');
       this.body(local(l*.495),.047,w*.41,waist-.344,.166,'#1c2630');
     }
-    actor(obj,terrain,far=false) {
+    // Skin and jacket are rigid in torso space. Only the limb pose and
+    // the transform of this small reusable mesh change during a stride.
+    torso(role,color,skin,look,winter){
+      const local=(x=0,y=0)=>(u,v,z)=>[x+u,y+v,z];
+      const uniform=role==='police'||role==='security',worker=role==='worker';
+      const fabric=rgb(color),trim=fabric.map(n=>.056+n*.51);
+      const hair=hairTones[look%hairTones.length];
+      const ring=(x,z,rx,ry)=>Array.from({length:8},(_,i)=>
+        [x+rx*Math.cos(i*tau/8),ry*Math.sin(i*tau/8),z]);
+      const band=(a,b,tint)=>{
+        for(let i=0;i<8;i++){
+          const j=(i+1)%8;
+          this.face(a[i],a[j],b[j],b[i],tint);
+        }
+      };
+      const waist=ring(0,.91,.142,.197),chest=ring(.018,1.31,.164,.251);
+      const neck=ring(.035,1.435,.109,.128);
+      band(ring(0,.77,.15,.21),waist,'#334354');
+      band(waist,chest,color);
+      band(chest,neck,color);
+      band(ring(.035,1.427,.095,.105),ring(.04,1.55,.085,.094),skin);
+      // Hem, placket and a folded hood with a contrasting inner lining.
+      band(ring(0,.868,.156,.211),ring(0,.952,.155,.216),trim);
+      this.body(local(.15),.015,.022,.94,.384,'#34414a',0,[1,1,.033]);
+      if(uniform||worker){
+        const cap=worker?'#e4ad43':role==='police'?'#243552':'#333f42';
+        band(ring(.028,1.681,.151,.137),ring(.021,1.786,.14,.132),cap);
+        band(ring(.021,1.786,.14,.132),ring(.03,1.812,0,0),cap);
+        this.body(local(.17),.16,.228,1.69,.026,cap);
+        this.body(local(.01),.31,.45,.96,.065,worker?'#fbd375':'#192737');
+        if(uniform)this.body(local(.166,-.089),.034,.074,1.27,.086,'#d7bc71');
+        if(worker)band(ring(.013,1.15,.168,.24),ring(.014,1.193,.17,.242),'#d0deae');
+      }else{
+        const hood=ring(-.084,1.394,.138,.222);
+        band(ring(-.127,1.188,.064,.072),hood,trim);
+        band(hood,ring(-.014,1.435,.128,.145),fabric.map(n=>Math.min(1,.08+n*1.1)));
+        band(ring(.029,1.415,.129,.15),ring(.026,1.485,.115,.134),trim);
+      }
+      const temple=ring(.044,1.649,.13,.116),crown=ring(.02,1.712,.136,.12);
+      band(ring(.068,1.501,.084,.085),temple,skin);
+      band(temple,crown,hair);
+      band(crown,ring(.03,1.778,0,0),hair);
+      this.body(local(-.045),.129,.178,1.554,.121,hair,0,[1.12,1.14,.005]);
+      for(const side of [-1,1]){
+        this.body(local(.156,side*.046),.014,.033,1.607,.019,'#392c2a');
+        this.body(local(.022,side*.105),.047,.031,1.56,.061,skin);
+      }
+      this.body(local(.165),.04,.034,1.567,.047,skin,0,[.48,.89,-.007]);
+      if(!uniform && !worker && (winter || look%4===2)){
+        const cap=look%2?'#435269':'#35434b';
+        const rim=ring(.023,1.697,.155,.145);
+        band(ring(.023,1.642,.154,.147),rim,cap);
+        band(rim,ring(.014,1.761,.125,.116),trim);
+        band(ring(.014,1.761,.125,.116),ring(.011,1.802,0,0),trim);
+      }
+    }
+    place(shape,x,y,h,c,s,bodyPitch=0,bodyRoll=0){
+      const dx=x-this.x,dy=y-this.y;
+      for(let i=0;i<shape.length;i+=stride){
+        const u=shape[i],v=shape[i+1],nz=shape[i+5];
+        const nx=shape[i+3]-bodyPitch*nz,ny=shape[i+4]-bodyRoll*nz;
+        const inv=1/Math.sqrt(nx*nx+ny*ny+nz*nz||1);
+        this.data.push(dx+u*c-v*s,dy+u*s+v*c,h+shape[i+2]+u*bodyPitch+v*bodyRoll,
+          (nx*c-ny*s)*inv,(ny*c+nx*s)*inv,nz*inv,
+          shape[i+6],shape[i+7],shape[i+8],shape[i+9],shape[i+10],shape[i+11]);
+      }
+    }
+    actor(obj,terrain,far=false,medium=false) {
       const {x,y,angle=0,color='#547892'}=obj;
       const pedestrian=obj.type==='foot',h=terrain(x,y)+(obj.altitude||0);
       const c=Math.cos(angle),s=Math.sin(angle);
@@ -456,33 +525,27 @@
         }
         if(far){this.body(body,0.42,0.48,0,1.7,color);return;}
         const stride=obj.stride||0;
-        const bob=.035*Math.abs(stride)/.29,skin='#d3a27b';
-        const ring=(x,z,rx,ry)=>Array.from({length:8},(_,i)=>
-          body(x+rx*Math.cos(i*tau/8),ry*Math.sin(i*tau/8),z+bob));
-        const band=(a,b,tint)=>{
-          for(let i=0;i<8;i++){
-            const j=(i+1)%8;
-            this.face(a[i],a[j],b[j],b[i],tint);
-          }
-        };
-        const waist=ring(0,.92,.14,.196),chest=ring(.018,1.33,.16,.245);
-        band(ring(0,.77,.15,.21),waist,'#334354');
-        band(waist,chest,color);
-        band(chest,ring(.035,1.45,.105,.119),color);
-        band(ring(.035,1.44,.095,.105),ring(.04,1.55,.085,.094),skin);
-        const temple=ring(.04,1.648,.134,.119),hair=ring(.016,1.724,.13,.115);
-        band(ring(.073,1.50,.085,.083),temple,skin);
-        band(temple,hair,'#43332b');
-        band(hair,ring(.03,1.77,0,0),'#362925');
-        this.body(local(-.045),.14,.17,1.54+bob,.113,'#43332b');
-        const uniform=obj.role==='police'||obj.role==='security',worker=obj.role==='worker';
-        if(uniform||worker){
-          const cap=worker?'#e4ad43':obj.role==='police'?'#243552':'#333f42';
-          this.body(local(.029),.293,.266,1.681+bob,.125,cap,0,[.84,.92,0]);
-          this.body(local(.17),.16,.228,1.69+bob,.026,cap);
-          this.body(local(.01),.31,.45,.96+bob,.065,worker?'#fbd375':'#192737');
-          if(uniform)this.body(local(.166,-.089),.034,.074,1.27+bob,.086,'#d7bc71');
+        const look=(obj.look>>>0)%12,skin=faces[look%faces.length];
+        const bob=.035*Math.abs(stride)/.29;
+        if(medium){
+          this.body(body,.31,.52,.78+bob,.636,color,0,[1,1.12,.025]);
+          this.body(local(.046),.234,.229,1.42+bob,.254,skin);
+          this.body(local(.011),.264,.235,1.64+bob,.127,hairTones[look%6],0,[.74,.81,0]);
+          for(const side of [-1,1])this.body(local(side*stride,side*.105),.145,.147,0,.81+bob,'#344052',0,[1.16,1.08,-side*stride]);
+          if(obj.held || obj.flashlightOn)this.body(local(.286,.128),.416,.116,1.111+bob,.129,color);
+          if(obj.flashlightOn)this.body(local(.508,.128),.058,.084,1.175+bob,.08,'#fff2c8',4);
+          return;
         }
+        const key=[look,obj.role,color,!!obj.winter].join('/');
+        let outfit=outfits.get(key);
+        if(!outfit){
+          const torso=new Mesh(0,0);
+          torso.torso(obj.role,color,skin,look,obj.winter);
+          outfit=new Float32Array(torso.data);
+          if(outfits.size>=32)outfits.delete(outfits.keys().next().value);
+          outfits.set(key,outfit);
+        }
+        this.place(outfit,x,y,h+bob,c,s);
         const weapon=obj.held==='pistol'||obj.held==='bat'?obj.held:null;
         const progress=obj.attack?.weapon===(weapon||'fists')?obj.attack.progress:null;
         const punch=!weapon && progress!=null;
@@ -553,16 +616,7 @@
         if(shells.size>=32)shells.delete(shells.keys().next().value);
         shells.set(key,shape);
       }
-      const dx=x-this.x,dy=y-this.y;
-      const bodyPitch=pitch+(obj.dive||0),bodyRoll=roll+(obj.lean||0);
-      for(let i=0;i<shape.length;i+=stride){
-        const u=shape[i],v=shape[i+1],nz=shape[i+5];
-        const nx=shape[i+3]-bodyPitch*nz,ny=shape[i+4]-bodyRoll*nz;
-        const inv=1/Math.sqrt(nx*nx+ny*ny+nz*nz||1);
-        this.data.push(dx+u*c-v*s,dy+u*s+v*c,h+shape[i+2]+u*bodyPitch+v*bodyRoll,
-          (nx*c-ny*s)*inv,(ny*c+nx*s)*inv,nz*inv,
-          shape[i+6],shape[i+7],shape[i+8],shape[i+9],shape[i+10],shape[i+11]);
-      }
+      this.place(shape,x,y,h,c,s,pitch+(obj.dive||0),roll+(obj.lean||0));
       const axle=(obj.wheelbase||l*.63)/2;
       for(const side of [-1,1]){
         for(const end of [-1,1]){

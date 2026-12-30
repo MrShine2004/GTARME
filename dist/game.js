@@ -4145,6 +4145,12 @@
     }
     return Math.sin(s.phase)*s.power*0.29;
   }
+  function appearance(id,color) {
+    const key=String(id||color);
+    let value=0;
+    for(let i=0;i<key.length;i++)value=(value*31+key.charCodeAt(i))>>>0;
+    return value;
+  }
   function paintPedestrian(person, color) {
     if (person.flashlightOn && !person.airborne && headlightStrength > 0.06) addFlashlight(person);
     if (person.airborne) {
@@ -4187,8 +4193,7 @@
     const down = streetRole && (person.phase === 'down' || person.health === 0);
     view.save();
     view.translate(person.x, person.y);
-    const variant = streetRole ? (person.look || 0) : String(person.id || color).split('')
-      .reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 0);
+    const variant = streetRole ? (person.look || 0) : appearance(person.id,color);
     const detailed=camera.zoom*ratio>11 && graphics!==graphicsProfiles.performance;
     const gait=down?0:person.step!=null?Math.sin(person.step)*0.22:walkCycle(person);
     const solid = (volumeEnabled() || projection.lift) && !down && !person.downed && !warmTarget && camera.zoom >= 5;
@@ -7242,6 +7247,7 @@
         steering:p.steering||0,rollAngle:rolling?window.GpuGeometry.wheelPhase(track,position,now):0,
         dive:p===car?suspension.pitch:0,lean:p===car?suspension.roll:0,
         stride:foot&&!down?walkCycle(p):0,role:p.role,down,held,attack,
+        look:foot ? p.look??appearance(p===pedestrian?multiplayerId:p.id,color) : 0,
         flashlightOn:foot && !down && (p===pedestrian?flashlightOn:!!p.flashlightOn),lights,brake});
     }
     const person=(p,color)=>add(p,color,null,true);

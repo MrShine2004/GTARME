@@ -332,6 +332,22 @@ test('street pedestrians hold their equipment, swing or recoil, and stay down wh
   assert.notDeepEqual(person({role:'police'}),person({role:'civilian'}));
 });
 
+test('close pedestrians keep a stable appearance, distant ones keep their gait at lower cost',()=>{
+  const person=(fields,medium=false)=>{
+    const mesh=new Mesh(100,200);
+    mesh.actor({x:100,y:200,type:'foot',color:'#678386',stride:.17,...fields},flat,false,medium);
+    return mesh.data;
+  };
+  const warm=person({look:0}),winter=person({look:0,winter:true});
+  assert.notDeepEqual(warm,winter);
+  assert.notDeepEqual(warm,person({look:5}));
+  assert.deepEqual(warm,person({look:0}));
+  const mid=person({look:0},true);
+  assert(mid.length<warm.length/4);
+  assert.notDeepEqual(mid,person({look:0,stride:-.17},true));
+  assert(winter.length/(3*stride)<480);
+});
+
 test('3D tracer geometry follows the grade and ends at the server-clipped point',()=>{
   for(const length of [.035,2.4]){
     const mesh=new Mesh(0,0);

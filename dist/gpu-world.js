@@ -603,7 +603,11 @@
       for(const obj of actors) {
         const dx=obj.x-x,dy=obj.y-y;
         if(!cam.sees(dx,dy,6))continue;
-        moving.actor(obj,source.height,Math.hypot(dx,dy)>58||span>360);
+        const range2=dx*dx+dy*dy;
+        const far=range2>58**2||span>360;
+        if(obj.type==='foot')obj.winter=f.season===3;
+        const medium=obj.type==='foot' && (range2>(f.fast?16:24)**2 || span>90);
+        moving.actor(obj,source.height,far,medium);
       }
       dynamic=upload(moving,dynamic);
       // A close vehicle can cover a large part of a phone screen. Its

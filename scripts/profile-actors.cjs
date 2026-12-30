@@ -12,7 +12,7 @@ let stage=new Float32Array(0);
 function draw(direct){
   const mesh=direct?live:new Mesh(0,0);
   mesh.data.length=0;
-  for(const a of actors)mesh.actor(a,terrain);
+  for(const a of actors)mesh.actor(a,terrain,false,a.x*a.x+a.y*a.y>16**2);
   if(!direct){
     if(mesh.data.length>stage.length)stage=new Float32Array(mesh.data.length);
     stage.set(mesh.data);
