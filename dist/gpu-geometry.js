@@ -527,13 +527,37 @@
         const stride=obj.stride||0;
         const look=(obj.look>>>0)%12,skin=faces[look%faces.length];
         const bob=.035*Math.abs(stride)/.29;
+        const weapon=obj.held==='pistol'||obj.held==='bat'?obj.held:null;
+        const progress=obj.attack?.weapon===(weapon||'fists')?obj.attack.progress:null;
+        const punch=!weapon && progress!=null;
+        const gun=weapon==='pistol',swing=progress==null?0:Math.sin(progress*Math.PI);
+        const kick=gun && progress!=null?(1-progress)**3:0;
+        const hx=gun ? .518-kick*.08 : .29+.37*swing;
+        const hz=(gun?1.217+kick*.08:1.021+.17*swing)+bob;
+        const hy=gun ? .046 : .179;
+        let bat;
+        if(weapon==='bat'){
+          const a=.32+1.54*swing,sin=Math.sin(a),cos=Math.cos(a);
+          bat=(u,v,z)=>body(hx+sin*z+cos*u,hy+v,hz+cos*z-sin*u);
+        }
         if(medium){
           this.body(body,.31,.52,.78+bob,.636,color,0,[1,1.12,.025]);
           this.body(local(.046),.234,.229,1.42+bob,.254,skin);
           this.body(local(.011),.264,.235,1.64+bob,.127,hairTones[look%6],0,[.74,.81,0]);
           for(const side of [-1,1])this.body(local(side*stride,side*.105),.145,.147,0,.81+bob,'#344052',0,[1.16,1.08,-side*stride]);
-          if(obj.held || obj.flashlightOn)this.body(local(.286,.128),.416,.116,1.111+bob,.129,color);
-          if(obj.flashlightOn)this.body(local(.508,.128),.058,.084,1.175+bob,.08,'#fff2c8',4);
+          // Keep the near model's reach and timing with one box per arm
+          // and weapon, so a change of detail cannot hide an attack.
+          if(weapon||punch){
+            this.body(local(hx*.5,hy),hx,.132,hz-.062,.124,color);
+            if(gun)this.body(local(hx+.06,hy),.237,.084,hz+.04,.105,'#29323d');
+            else if(weapon==='bat')this.body(bat,.067,.067,-.13,.83,'#cd995d');
+            if(kick>.39)this.body(local(hx+.238,hy),.113,.104,hz+.04,.105,'#ffb44d',4);
+          }
+          if(obj.flashlightOn){
+            const arm=weapon||punch?-.258:.258;
+            this.body(local(.32,arm),.64,.116,1.111+bob,.129,color);
+            this.body(local(.635,arm),.058,.084,1.175+bob,.08,'#fff2c8',4);
+          }
           return;
         }
         const key=[look,obj.role,color,!!obj.winter].join('/');
@@ -546,9 +570,6 @@
           outfits.set(key,outfit);
         }
         this.place(outfit,x,y,h+bob,c,s);
-        const weapon=obj.held==='pistol'||obj.held==='bat'?obj.held:null;
-        const progress=obj.attack?.weapon===(weapon||'fists')?obj.attack.progress:null;
-        const punch=!weapon && progress!=null;
         for(const side of [-1,1]) {
           const step=side*stride,lift=Math.max(0,step)*.33;
           const knee=step*.5+lift+.023,elbow=.015-step*.48,hand=.076-step*.86;
@@ -557,11 +578,6 @@
           this.body(local(knee,leg),.166,.149,.44+lift*.42,.4+bob-lift*.42,'#39495b',0,[1.22,1.18,-knee]);
           this.body(local(step+.055,leg),.271,.145,lift,.113,'#222831',0,[.84,.85,-.02]);
           if(side===1 && (weapon||punch)){
-            const gun=weapon==='pistol',swing=progress==null?0:Math.sin(progress*Math.PI);
-            const kick=gun && progress!=null?(1-progress)**3:0;
-            const hx=gun ? .518-kick*.08 : .29+.37*swing;
-            const hz=(gun?1.217+kick*.08:1.021+.17*swing)+bob;
-            const hy=gun ? .046 : .179;
             // Shift the forearm across the chest so the barrel is on the
             // gameplay centre line, even with a torch in the other hand.
             const elbow=gun ? .256 : .11+.17*swing;
@@ -578,9 +594,6 @@
               this.body(local(hx+.058,hy),.219,.068,hz+.125,.019,'#77838b');
               if(kick>.39)this.body(local(hx+.238,hy),.113,.104,hz+.04,.105,'#ffb44d',4);
             }else if(weapon==='bat'){
-              const a=progress==null ? .32 : .32+1.54*swing;
-              const sin=Math.sin(a),cos=Math.cos(a);
-              const bat=(u,v,z)=>body(hx+sin*z+cos*u,hy+v,hz+cos*z-sin*u);
               this.body(bat,.044,.044,-.13,.32,'#553c2c');
               this.body(bat,.047,.047,.19,.51,'#cd995d',0,[1.63,1.63,0]);
             }

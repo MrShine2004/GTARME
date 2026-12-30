@@ -307,10 +307,10 @@ test('a switched-on torch follows the right hand and facing, without adding dist
   assert.deepEqual(actor(0,true,true),actor(0,false,true));
 });
 
-test('street pedestrians hold their equipment, swing or recoil, and stay down when incapacitated',()=>{
+for(const medium of [false,true])test('street equipment, attack and downed poses at '+(medium?'medium':'close')+' range',()=>{
   const person=props=>{
     const mesh=new Mesh(0,0);
-    mesh.actor({type:'foot',x:0,y:0,...props},flat);
+    mesh.actor({type:'foot',x:0,y:0,...props},flat,false,medium);
     assert(mesh.data.every(Number.isFinite));
     return mesh.data;
   };
@@ -321,6 +321,10 @@ test('street pedestrians hold their equipment, swing or recoil, and stay down wh
   assert.equal(flash(pistol),0);
   assert(flash(person({held:'pistol',flashlightOn:true}))>0);
   assert(flash(person({held:'pistol',attack:{weapon:'pistol',progress:.1}}))>0);
+  const firing=person({held:'pistol',flashlightOn:true,attack:{weapon:'pistol',progress:.1}});
+  const glowY=firing.filter((v,i)=>i%stride===1 && firing[i+8]===4);
+  assert(glowY.some(y=>y<-.2) && glowY.some(y=>y>0));
+  assert.equal(flash(person({held:'pistol',attack:{weapon:'pistol',progress:.9}})),0);
   for(const weapon of ['bat','fists']){
     const strike=person({held:weapon,attack:{weapon,progress:.5}});
     assert.notDeepEqual(strike,person({held:weapon}));
@@ -329,7 +333,7 @@ test('street pedestrians hold their equipment, swing or recoil, and stay down wh
   const down=person({role:'police',down:true,held:'pistol',flashlightOn:true});
   assert.equal(flash(down),0);
   assert(down.every((v,i)=>i%stride!==2 || v<=.31));
-  assert.notDeepEqual(person({role:'police'}),person({role:'civilian'}));
+  if(!medium)assert.notDeepEqual(person({role:'police'}),person({role:'civilian'}));
 });
 
 test('close pedestrians keep a stable appearance, distant ones keep their gait at lower cost',()=>{

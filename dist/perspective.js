@@ -158,16 +158,21 @@
       const step=Math.max(1,Math.hypot(ax,ay)),end=1+radius/step;
       const origin=lift-(p.lift||0)-eye[2];
       if(az>=step*.6)return at(end);
-      let t=az<0?clamp(origin/az,0,end):1+12/step;
-      let previous=0,error=az>=0?terrain(x+eye[0],y+eye[1])+lift-z-eye[2]:NaN;
+      // On a descent the boom can be above ground but BELOW the plane
+      // through nearby torsos. Start at the pivot depth, not the flat
+      // ground intersection, and allow either sign for a forward crossing.
+      let t=lift>0?1:az<0?clamp(origin/az,0,end):1+12/step;
+      let previous=0,error=lift>0||az>=0?terrain(x+eye[0],y+eye[1])+lift-z-eye[2]:NaN;
       for(let i=0;i<8;i++){
         const point=at(t);
         const delta=terrain(point.x,point.y)+lift-z-eye[2]-az*t;
         if(Math.abs(delta)<.00001)break;
         const slope=(delta-error)/(t-previous);
-        const rate=Number.isFinite(slope)&&slope>.00001?slope:-az;
-        if(rate<=0)return at(end);
-        const next=clamp(t-delta/rate,0,end);
+        const rate=Number.isFinite(slope)&&Math.abs(slope)>.00001?slope:-az;
+        if(Math.abs(rate)<.00001)return at(end);
+        const root=t-delta/rate;
+        if(root<0 && (lift>0 || az>=0))return at(end);
+        const next=clamp(root,0,end);
         if(Math.abs(next-t)<1e-7)break;
         previous=t;error=delta;t=next;
       }

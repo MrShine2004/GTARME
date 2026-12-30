@@ -91,6 +91,25 @@ test('shoulder camera, pointer and shader agree at torso height on slopes and in
   }
 });
 
+test('torso aim stays forward past the camera pitch on steep uphill and downhill streets',()=>{
+  for(const [w,h] of [[390,844],[1280,720]])for(const yaw of [0,.83,Math.PI]){
+    const tilt=85,c=Math.cos(yaw),s=Math.sin(yaw);
+    const p={x:0,y:0,yaw,tilt,lift:1.18,zoom:streetZoom(6,tilt,4,w,h,true)};
+    for(const grade of [-.17,-.1,0,.1,.17]){
+      const cam=frame(p,w,h,(x,y)=>grade*(s*x+c*y),{shoulder:1});
+      const target={x:c-8*s,y:-s-8*c};
+      const pixel=cam.screen(target,p.lift);
+      assert(pixel.visible && pixel.x>0 && pixel.x<w && pixel.y>0 && pixel.y<h);
+      const pick=cam.world(pixel.x,pixel.y,p.lift);
+      close(pick.x,target.x,.01);close(pick.y,target.y,.01);
+      if(!grade){
+        const sky=cam.world(w/2,0,p.lift);
+        assert(sky.x*s+sky.y*c < -100);
+      }
+    }
+  }
+});
+
 test('85° horizon, bounded sky picking and continuous transition to the regional map',()=>{
   const p={x:0,y:0,yaw:0,tilt:97,zoom:60};
   const cam=frame(p,1200,720,flat);
