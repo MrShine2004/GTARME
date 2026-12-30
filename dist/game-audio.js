@@ -218,14 +218,18 @@
       // Driver snapshots carry the pose. The matching fleet entry carries velocity.
       const entry = source.vehicleId && vehiclesById?.get(source.vehicleId);
       const vehicle = entry && entry.driver === source.id ? entry : null;
-      const speed = Math.abs(vehicle?.speed ?? source.speed ?? source.vehicleSpeed ?? 0) * unit;
+      const velocity = vehicle?.speed ?? source.speed ?? source.vehicleSpeed ?? 0;
+      const speed = Math.abs(velocity) * unit;
       const engineOff = Boolean(source.engineOff || vehicle?.engineOff || source.broken || source.emptyTank);
       if (engineOff && (speed < 0.12 || !['car','van','motorcycle','scooter'].includes(type))) return;
       const level=((engineOff ? 0 : 0.12)+0.27*Math.min(1,speed/12))*(1-gap/36)**2;
       const score=level*(id===previous ? 1.22 : 1);
       if (score<=strongest || level<0.003) return;
       strongest=score;
-      best={id,type,model:source.model,engineOff,speed,distanceM:gap,level,pan:0.91*screenPan(dx,dy,yaw,gap)};
+      best={id,type,model:vehicle?.model ?? source.model,engineOff,speed,distanceM:gap,level,
+        motorId:source.vehicleId ?? id,reverse:velocity<0 || Boolean(vehicle?.reverse || source.reverse),
+        gear:vehicle?.gear ?? source.gear,boost:Boolean(source.nitroActive || vehicle?.nitro),
+        pan:0.91*screenPan(dx,dy,yaw,gap)};
     }
     if(players) for(const player of players) {
       if (player.mode==='car' || player.mode==='transport') consider(player,
@@ -237,6 +241,30 @@
       consider(vehicle,vehicle.type || 'car',poses?.get(vehicle.id) || vehicle);
     }
     return best;
+  }
+
+  // Snapshots give us velocity, sometimes a selected gear, but no throttle.
+  // Smooth the speed derivative across network ticks before estimating demand.
+  function passingDrive(state,source,dt) {
+    const model=source?.type==='car' && !source.engineOff && Object.hasOwn(cars,source.model)
+      && window.DriveCars?.models?.[source.model];
+    if (!model || !window.DrivePhysics?.engineState) {
+      state.model=null;
+      return null;
+    }
+    const id=source.motorId ?? source.id;
+    const speed=source.speed;
+    if (state.model!==model || state.id!==id || !(dt>0 && dt<=.25) || Math.abs(speed-state.speed)>5) {
+      state.model=null;
+      state.acceleration=0;
+    } else {
+      state.acceleration+=((speed-state.speed)/dt-state.acceleration)*(1-Math.exp(-dt/.16));
+    }
+    const manual=Number.isInteger(source.gear) && source.gear>=-1 && source.gear<=model.gearCount
+      ? source.gear : null;
+    const gas=speed<.35 || manual===0 ? 0 : source.boost ? 1 : limit(.18+state.acceleration/4);
+    return window.DrivePhysics.engineState(state,model,{id,manual,boost:source.boost,
+      speed:source.reverse ? -speed : speed,pedal:source.reverse && manual===null ? -gas : gas},dt);
   }
 
   function create(context) {
@@ -299,7 +327,14 @@
       if(last){last.value=value;last.decay=decay;}
       else targets.set(parameter,{value,decay});
     }
-    let engineFilter;
+    let engineFilter, outsideFilter;
+    function motorFilter() {
+      const filter=context.createBiquadFilter();
+      filter.type='lowpass';
+      filter.Q.value=-3;
+      filter.connect(master);
+      return filter;
+    }
 
     // Never replay a late event. The existing synth covers cold and failed loads.
     const cache = new Map(), pending = [], loops = new Map();
@@ -315,14 +350,15 @@
         return 1;
       }
       const delta = lastDistance - source.distanceM;
-      if (lastDistance == null || lastSource !== source.id || dt <= 0 || dt > 0.25 || Math.abs(delta)>5) {
+      const id=source.motorId ?? source.id;
+      if (lastDistance == null || lastSource !== id || dt <= 0 || dt > 0.25 || Math.abs(delta)>5) {
         radialSpeed = 0;
       } else {
         const velocity = Math.max(-40,Math.min(40,delta/dt));
         radialSpeed += (velocity-radialSpeed)*(1-Math.exp(-dt/0.115));
       }
       lastDistance = source.distanceM;
-      lastSource = source.id;
+      lastSource = id;
       return 343/(343-radialSpeed);
     }
     let loading = 0, voices = 0, warmed = false, stepIndex = 0;
@@ -503,8 +539,9 @@
       enclosed=!!indoor;
       time += dt;
       aim(master.gain, volume * 0.75);
-      const distant = !type && remote;
-      const neighbour = volume && !indoor && remote;
+      const neighbour = volume && vehicles && !indoor && remote;
+      const distant = !type && neighbour;
+      const passing=passingDrive(remoteState,neighbour,dt);
       const passingPitch = passBy(neighbour,dt);
       const doppler = distant ? passingPitch : 1;
       const cabin = type === 'car' || type === 'van' || type === 'tractor';
@@ -517,10 +554,15 @@
       passingMotor=nextPass;
       const bleed = vehicles * (cabin ? 0.43 : 0.87);
       if (nextPass) {
-        const pitch=otherCar ? otherCar[2]*(0.92+Math.min(0.94,remote.speed/20)) :
+        const rpm=passing && limit((passing.rpm-850)/5550);
+        const colour=passing && engineTone(rpm,passing.load,passing.cut>0);
+        const pitch=otherCar ? otherCar[2]*(colour ? colour.rate : 0.92+Math.min(0.94,remote.speed/20)) :
           exterior[1]+exterior[2]*limit(remote.speed/exterior[4]);
-        bed(nextPass,remote.level*profiles[remote.type][2]*(otherCar?.[3]||exterior[3])*bleed,
-          pitch*passingPitch,remote.pan,'outside');
+        const power=passing ? (.67+.33*rpm)*(.86+.44*passing.load)*(passing.cut>0 ? .72 : 1) : 1;
+        if (passing) outsideFilter??=motorFilter();
+        if (outsideFilter) aim(outsideFilter.frequency,Math.min(context.sampleRate*.46,colour?.cutoff ?? 18000),.11);
+        bed(nextPass,remote.level*profiles[remote.type][2]*(otherCar?.[3]||exterior[3])*bleed*power,
+          pitch*passingPitch,remote.pan,'outside',outsideFilter);
       }
       const tyresOutside=neighbour && ['car','van','motorcycle','scooter'].includes(remote.type);
       if (tyresOutside || loops.has('passingRoad')) {
@@ -540,11 +582,7 @@
       const spec = profile && engines[vehicle];
       const modelId = distant ? remote.model : model;
       const car = vehicle === 'car' && profile && Object.hasOwn(cars,modelId) && cars[modelId];
-      if (car && distant && window.DrivePhysics && window.DriveCars) {
-        const gain = remoteState.model && remoteState.id === remote.id ? remote.speed - remoteState.speed : 0;
-        engineState = window.DrivePhysics.engineState(remoteState, window.DriveCars.models[modelId],
-          {id:remote.id, speed:remote.speed, pedal:limit(0.18 + gain / Math.max(dt * 4,0.01))},dt);
-      }
+      if (distant) engineState=passing;
       const drive = car && engineState;
       const revs = drive ? limit((drive.rpm - 850) / 5550) :
         profile ? limit((distant ? remote.speed : speed) / (spec?.[4] || 32)) : 0;
@@ -569,14 +607,9 @@
       // Both engine recordings share one filter. Opening the throttle
       // brings back upper harmonics without turning up tyres or rain.
       const tone=drive && engineTone(revs,demand,drive.cut>0);
-      if(car && volume && !engineFilter){
-        engineFilter=context.createBiquadFilter();
-        engineFilter.type='lowpass';
-        engineFilter.Q.value=-3;
-        engineFilter.connect(master);
-      }
+      if(car && volume) engineFilter??=motorFilter();
       if(engineFilter)aim(engineFilter.frequency,Math.min(context.sampleRate*.46,
-        tone && !distant ? tone.cutoff : 18000),.11);
+        tone ? tone.cutoff : 18000),.11);
       const power = drive ? limit(revs * 1.8 + demand * 0.32) * (0.22 + demand * 0.78) : 0;
       // Keep the loaded loop through shifts and small throttle fluctuations.
       const threshold = activePower && drive && activePower === car[1] ? 0.012 : 0.045;

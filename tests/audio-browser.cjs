@@ -138,6 +138,17 @@ async function main() {
         }
         carChecks.push([model,started.slice(start)]);
       }
+      // Same road speed, different gear. The passing engine and road loop
+      // are independent of the listener's parked, switched-off car.
+      const exteriorChecks=[];
+      for (const gear of [2,4]) {
+        const seat={type:'car',model:'vaz2107',engineOff:true};
+        update(seat);
+        const start=started.length;
+        const remote={id:'pass',model:seat.model,type:'car',speed:12,gear,level:.3,pan:0,distanceM:3};
+        for(let i=0;i<60;i++)update({...seat,remote});
+        exteriorChecks.push(started.slice(start));
+      }
       await ctx.resume();
       const mixed=await rendered;
       const peak=mixed.getChannelData(0).reduce((max,x)=>Math.max(max,Math.abs(x)),0);
@@ -201,7 +212,7 @@ async function main() {
       const urls=new Set(loaded.map(x=>x[0]));
       const missing=Array.from(document.querySelectorAll('option'),o=>'sfx-'+o.value+'.mp3').filter(url=>!urls.has(url));
       const total=loaded.length, bad=loaded.filter(x=>x[1]!==200||x[2]!=='audio/mpeg');
-      return {carChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true),coast:await pass(false,true)};
+      return {carChecks,exteriorChecks,peak,actions,seconds:decoded.reduce((sum,b)=>sum+b.duration,0),expected,checkpoints,missing,muted,total,bad,events,loops,left:await shot(1),off:await shot(0),drive:await drive(),street:await pass(false),cabin:await pass(true),coast:await pass(false,true)};
     })()`);
     const steps=await evaluate(`(async()=>{
       const c=new OfflineAudioContext(2,48000*2,48000), m=GameAudio.create(c);
@@ -274,6 +285,13 @@ async function main() {
     }
     assert(result.coast[0][2]<result.street[0][2],'a coasting vehicle retains road hiss without its engine');
     assert(result.cabin[0][2]<result.street[0][2],'closed cabin attenuates passing traffic');
+    const [second,fourth]=result.exteriorChecks;
+    for (const pair of [second,fourth]) {
+      assert.equal(pair.length,2,'one engine and one road loop across 60 updates');
+      assert(pair.every(entry=>entry[1] && entry[3]));
+    }
+    assert(second[0][2]>fourth[0][2],'gear affects the passing motor inside a vehicle');
+    assert.equal(second[1][2],fourth[1][2],'gear does not retune the tyres');
     assert.deepEqual(result.missing,[]);
     assert.deepEqual(errors,[]);
     assert(result.peak>0 && result.peak<1);

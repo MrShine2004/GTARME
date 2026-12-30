@@ -96,3 +96,57 @@ test('nearby motor follows the audible driver, never a passenger, a parked car o
   const local={segment:{},speed:11,x:6,y:0};
   assert.equal(pick([],[local]).id,local);
 });
+
+test('one passing transmission follows the same car on foot and in a cabin, resets after cuts and source changes',()=>{
+  const states=[];
+  const window={DriveCars:{models},DrivePhysics:{engineState(...args){
+    const state=engineState(...args);
+    states.push({...state});
+    return state;
+  }}};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync('dist/game-audio.js','utf8'),{window});
+  const param=()=>({setTargetAtTime(value){assert(Number.isFinite(value));}});
+  const node=()=>({gain:param(),frequency:param(),Q:{},connect(next){return next;},start(){}});
+  let filters=0;
+  const mix=window.GameAudio.create({currentTime:0,sampleRate:8000,createGain:node,createOscillator:node,
+    createBufferSource:node,createBiquadFilter(){filters++;return node();},
+    createBuffer:(_,length)=>({getChannelData:()=>new Float32Array(length)})});
+  const car={id:'driver',vehicleId:'one',mode:'car',model:'vaz2107',x:3,y:0,speed:12,gear:2};
+  function update(type='car',elapsed=dt){
+    const remote=window.GameAudio.nearbyMotor({x:0,y:0},1,[car]);
+    mix.update({dt:elapsed,volume:1,speed:0,footSpeed:0,windSpeed:0,windLevel:0,surface:'pavement',
+      type,model:car.model,engineOff:true,remote});
+    return states.at(-1);
+  }
+  const second=update();
+  assert.equal(second.rpm,transmission(models.vaz2107,2,12).rpm);
+  car.gear=4;
+  const fourth=update(null);
+  assert(fourth.cut>0 && fourth.rpm<second.rpm);
+  const count=filters;
+  for(let i=0;i<60;i++)update();
+  assert.equal(states.length,62);
+  assert.equal(filters,count);
+  car.engineOff=true;
+  update(null);update();
+  assert.equal(states.length,62);
+  car.engineOff=false;
+  car.gear=null;
+  car.speed=0;
+  assert.equal(update().rpm,850);
+  assert.equal(states.at(-1).load,0);
+  car.speed=-2;
+  assert.equal(update().gear,-1);
+  car.speed=3;
+  car.vehicleId='another';
+  const fresh=update();
+  assert.equal(fresh.gear,1);
+  assert.equal(fresh.cut,0);
+  assert.equal(fresh.acceleration,0);
+  for(let i=0;i<15;i++){if(i%3===0)car.speed+=.3;update();}
+  assert(states.at(-1).load>fresh.load);
+  assert.equal(update('car',.8).acceleration,0);
+  car.speed=2;
+  car.reverse=true;
+  assert.equal(update().gear,-1);
+});
