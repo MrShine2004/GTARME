@@ -508,7 +508,7 @@ async function main() {
       }
     }
     if (revision && process.env.GTA_PROFILE_GPU) {
-      for (const asset of ['gpu-world.js','gpu-geometry.js','perspective.js','survey-camera.js','world-actors.js','game-audio.js','survival-view.js']) {
+      for (const asset of ['gpu-world.js','gpu-geometry.js','perspective.js','survey-camera.js','world-actors.js','world-sight.js','game-audio.js','survival-view.js']) {
         sources.set(asset, Buffer.from(await sourceOf(asset)).toString('base64'));
       }
     }

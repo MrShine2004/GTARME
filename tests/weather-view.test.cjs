@@ -304,6 +304,34 @@ test('the nearest cabinet is painted after the shadow, without repainting an obs
   mask.paint(ctx, bounds, observer, 300, 1, () => assert.fail('an unchanged scene should reuse the mask'));
 });
 
+test('switching from 3D visibility to a 2D mask uses the latest rays without a second wall query', () => {
+  const mask = sight.create();
+  const eye = { x: 0, y: 0, range: 10 };
+  const box = { left: -12, top: -12, right: 12, bottom: 12 };
+  const paints = [], outlines = [];
+  const noop = () => {};
+  const ctx = { save: noop, restore: noop, beginPath: noop, rect: noop, lineTo: noop,
+    closePath: noop, arc: noop, clip: noop, fill: noop, moveTo(x, y) { if (x > 0) outlines.push([x, y]); } };
+  const panels = [2, 4, 6].map(x => [x, -2, 0, 4, { paint() { paints.push(x); } }]);
+  const noQuery = () => assert.fail('an unchanged scene should not cast again on a view switch');
+  mask.update(eye, 0, 1, () => [panels[0]]);
+  assert(!mask.contains({ x: 3, y: 0 }));
+  mask.update(eye, 50, 2, () => [panels[1]]);
+  assert(mask.contains({ x: 3, y: 0 }));
+  assert(!mask.contains({ x: 5, y: 0 }));
+  mask.paint(ctx, box, eye, 51, 2, noQuery);
+  mask.shade(ctx, box);
+  mask.update(eye, 100, 3, () => [panels[2]]);
+  assert(mask.contains({ x: 5, y: 0 }));
+  mask.paint(ctx, box, eye, 101, 3, noQuery);
+  assert.deepEqual(paints, [4, 4, 6]);
+  assert.deepEqual(outlines, [[4, 0], [5.2, 0], [4, 0], [5.2, 0], [6, 0], [7.2, 0]]);
+  const hits = [];
+  const polygon = sight.trace(eye, panels, hits);
+  assert.equal(hits.length, polygon.length);
+  assert.deepEqual(hits[0], [0, panels[0][4]]);
+});
+
 test('actor visibility follows the same real aperture and beam as the softened mask', () => {
   const mask = sight.create();
   const observer = { x: 0, y: 0, angle: 0, range: 4, beamRange: 12 };

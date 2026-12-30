@@ -2,6 +2,7 @@
   'use strict';
 
   const turn = Math.PI * 2;
+  const baseAngles = Array.from({ length: 144 }, (_, index) => index * turn / 144);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const wrap = (angle) => (angle % turn + turn) % turn;
 
@@ -60,17 +61,25 @@
     return first;
   }
 
-  function trace({ x, y, angle = 0, range, beamRange = range, beamCos = 0.82, cone = Math.PI, close = 0 }, edges, hits) {
+  function castRays({ x, y, angle = 0, range, beamRange = range, beamCos = 0.82, cone = Math.PI, close = 0 }, edges, collect) {
     const maxRange = Math.max(range, beamRange);
-    const angles = Array.from({ length: 144 }, (_, index) => index * turn / 144);
+    const angles = baseAngles.slice();
     const corners = new Map();
+    const limit = (maxRange + 0.2) ** 2;
+    function corner(px, py) {
+      const distance = (px - x) ** 2 + (py - y) ** 2;
+      if (distance > limit) return;
+      corners.set(`${px.toFixed(3)},${py.toFixed(3)}`, { px, py, distance });
+    }
+    let endX, endY;
     for (const edge of edges) {
       const [ax, ay, dx, dy] = edge;
-      for (const [px, py] of [[ax, ay], [ax + dx, ay + dy]]) {
-        const distance = (px - x) ** 2 + (py - y) ** 2;
-        if (distance > (maxRange + 0.2) ** 2) continue;
-        corners.set(`${px.toFixed(3)},${py.toFixed(3)}`, { px, py, distance });
-      }
+      // Consecutive walls usually share a vertex. Keep the rounded key for
+      // non-adjacent walls and for corners reconstructed with rounding error.
+      if (ax !== endX || ay !== endY) corner(ax, ay);
+      endX = ax + dx;
+      endY = ay + dy;
+      corner(endX, endY);
     }
     for (const { px, py } of [...corners.values()].sort((a, b) => a.distance - b.distance).slice(0, 160)) {
       const corner = Math.atan2(py - y, px - x);
@@ -86,11 +95,11 @@
     angles.sort((a, b) => a - b);
     const cosines = angles.map((heading) => Math.cos(heading));
     const sines = angles.map((heading) => Math.sin(heading));
-    const reaches = angles.map((heading) => {
+    const reaches = cone === Math.PI && maxRange === range ? new Array(angles.length).fill(range) : angles.map((heading) => {
       const facing = Math.cos(heading - angle) + 1e-9;
       return facing < minCos ? close : facing >= beamCos ? maxRange : range;
     });
-    const blockers = hits ? new Array(angles.length) : null;
+    const blockers = collect ? new Array(angles.length) : null;
 
     function cast(first, last, rx, ry, sx, sy, blocker) {
       const epsilon = 1e-9;
@@ -122,23 +131,27 @@
         cast(last, turn, rx, ry, sx, sy, blocker);
       }
     }
-    return angles.map((heading, index) => {
-      if (hits) hits.push([heading, blockers[index]]);
-      return [x + cosines[index] * reaches[index], y + sines[index] * reaches[index]];
-    });
+    const polygon = reaches.map((reach, index) => [x + cosines[index] * reach, y + sines[index] * reach]);
+    return { polygon, headings: angles, blockers };
   }
 
-  function visibleSurfaces(hits) {
+  function trace(sight, edges, hits) {
+    const { polygon, headings, blockers } = castRays(sight, edges, hits);
+    if (hits) for (let i = 0; i < headings.length; i++) hits.push([headings[i], blockers[i]]);
+    return polygon;
+  }
+
+  function visibleSurfaces(headings, blockers) {
     const surfaces = new Map();
     const split = (i) => {
-      const left = i ? hits[i - 1][0] : hits[hits.length - 1][0] - turn;
-      const right = i < hits.length ? hits[i][0] : hits[0][0] + turn;
+      const left = i ? headings[i - 1] : headings[headings.length - 1] - turn;
+      const right = i < headings.length ? headings[i] : headings[0] + turn;
       return (left + right) / 2;
     };
-    for (let start = 0; start < hits.length;) {
-      const surface = hits[start][1];
+    for (let start = 0; start < headings.length;) {
+      const surface = blockers[start];
       let end = start + 1;
-      while (end < hits.length && hits[end][1] === surface) end++;
+      while (end < headings.length && blockers[end] === surface) end++;
       if (surface) {
         if (!surfaces.has(surface)) surfaces.set(surface, []);
         surfaces.get(surface).push([split(start), split(end)]);
@@ -161,7 +174,7 @@
   }
 
   function create() {
-    let last, polygon, surfaces, headings, feather;
+    let last, polygon, surfaces, headings, blockers, feather;
 
     function update(sight, time, revision, getWalls) {
       if (!last || revision !== last.revision ||
@@ -169,11 +182,8 @@
           Math.cos((sight.angle || 0) - (last.angle || 0)) < 0.999 && time - last.time >= 24 ||
           sight.range !== last.range || sight.beamRange !== last.beamRange || sight.beamCos !== last.beamCos || sight.cone !== last.cone) {
         last = { ...sight, time, revision };
-        const hits = [];
-        polygon = trace(sight, getWalls(), hits);
-        surfaces = visibleSurfaces(hits);
-        headings = hits.map(([heading]) => heading);
-        feather = polygon.map(([x, y], index) => [x + Math.cos(headings[index]) * 1.2, y + Math.sin(headings[index]) * 1.2]);
+        ({ polygon, headings, blockers } = castRays(sight, getWalls(), true));
+        surfaces = feather = null;
       }
     }
 
@@ -191,6 +201,13 @@
 
     function shade(ctx, box) {
       if (!last) return;
+      // The 3D view only calls contains(). Keep enough information to switch
+      // to 2D on the same frame without asking the world for geometry again.
+      if (!surfaces) {
+        surfaces = visibleSurfaces(headings, blockers);
+        blockers = null;
+        feather = polygon.map(([x, y], index) => [x + Math.cos(headings[index]) * 1.2, y + Math.sin(headings[index]) * 1.2]);
+      }
       ctx.save();
       function tint(outline, color) {
         ctx.beginPath();
